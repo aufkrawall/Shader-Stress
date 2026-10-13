@@ -1,5 +1,6 @@
 // Gui.cpp - Windows GDI GUI, button handling, painting
 #include "engine/AuxStress.h"
+#include "engine/BenchProof.h"
 #include "engine/Scheduler.h"
 #include "core/Topology.h"
 #include "engine/Verification.h"
@@ -244,6 +245,13 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       if (g_App.benchComplete && g_App.benchWinner != -1) {
         part1 +=
             L"\n\nWINNER: Interval " + std::to_wstring(g_App.benchWinner + 1);
+        const BenchResultSummary online = LastBenchResult();
+        if (online.written) {
+          part1 += L"\nOnline score: " + FmtFixed(online.onlineScore, 1) + L" Jobs/s";
+          if (online.avgWatts > 0)
+            part1 += L" @ " + FmtFixed(online.avgWatts, 1) + L" W = " +
+                     FmtFixed(online.onlineScore / online.avgWatts, 2) + L" Jobs/s/W";
+        }
         part1 += L"\n(Results written to ShaderStress.log)";
       }
     }

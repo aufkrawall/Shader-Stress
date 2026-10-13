@@ -1,6 +1,6 @@
 # Online Leaderboard and Verifiable Benchmark Results
 
-Last verified: 2026-10-13 (Phase 1 in progress: proof primitives implemented and self-tested; nothing uploads yet). Stale-risk: high (feature under construction).
+Last verified: 2026-10-13 (Phase 1 in progress: proof primitives, job recorder and result file implemented and tested; nothing uploads yet). Stale-risk: high (feature under construction).
 
 ## Summary
 
@@ -62,6 +62,37 @@ Hash domains: every SHA-256 input starts with a distinct domain byte + 4-char
 tag (leaf `SSPL`, node `SSPN`, pad `SSPP`, commitment `SSPC`, sample `SSPS`,
 seed `SSRS`, local randomness `SSLR`).
 
+## Benchmark integration (src/engine/BenchProof.*)
+
+- Run seed: `ResetVerification` takes a pending challenge (`SetBenchChallenge`,
+  CLI `--challenge`) once, else the clock seed; logs `Job stream: run seed 0x..`
+  `(from benchmark challenge)` and resets the recorder.
+- Recording: `RunComputeJob` calls `ProofRecord(spec.run, type, seq, result)` for
+  every counted job in benchmark mode (one uncontended lock per job of tens of
+  ms; stragglers of an old run and jobs after the cut are ignored; a workload
+  change marks the proof unusable).
+- Cut: `FinishBenchProof` (watchdog) at the 180 s mark (`FinishBenchmark`), or at
+  the end of a `--bench-window` run (incomplete). Under the recorder lock it
+  reads `IssuedComputeJobs()`; issued but unrecorded jobs become holes (in
+  flight at the cut). Jobs issued before the watchdog's first tick count too
+  (<= 250 ms, same for everyone; the server time bound covers it).
+- Power: the watchdog adds every reading inside the window
+  (`BenchPowerStats`, admin + PawnIO only); average W, effective MHz, max
+  temperature, average Vcore.
+- Online score = completed jobs / window seconds (180 for a complete run).
+  Efficiency = online score / average W (jobs/s per W = jobs per joule).
+- Output: `ShaderStress-result.json` in the working directory (format
+  `shaderstress-result` v1; app version/build/os/arch/simModel, CPU brand and
+  thread counts, benchmark minutes/jobs/online score/errors/hash, power,
+  proof: challenge, runSeed, workload, threads, jobs, holes, root, commitment,
+  problem, randomness {source, value}, 256 openings {seq, done, result, path}),
+  ~170 KB. No user/host names. Log line `Proof: N jobs (M issued, H unfinished)`
+  `over S s = X jobs/s | power ... | commitment <16 hex> | proof OK|UNUSABLE: why`.
+- Power windows (`RunOptions::powerWindow`) never write a result.
+- `scripts/result_proof.py`: independent Python reference of every check except
+  job recomputation (commitment, challenge -> seed, shape, sample positions,
+  Merkle paths, holes). Tests cross-check it against C++-written files.
+
 ## Threat model (what the proof does and does not establish)
 
 - Established: the claimed number of jobs of *this* challenge's run was really
@@ -86,9 +117,9 @@ cut divided by 180 (jobs/s), shown in the GUI as the online score.
 
 ## Planned phases
 
-1. Client (no accounts): primitives (done), run seed from `--challenge`, job
-   recorder + cut + commitment, average power, result file, `--verify-submission`,
-   SS4 hash with power, user key pair.
+1. Client (no accounts): primitives, run seed from `--challenge`, job recorder +
+   cut + commitment, average power, result file (done); `--verify-result`
+   (recompute), SS4 hash with power, user key pair (open).
 2. Owner creates Cloudflare account, GitHub App, staging data repo; Worker,
    Actions validator, Pages leaderboard.
 3. GUI opt-in at benchmark start (needed to fetch the challenge before the run),
@@ -98,7 +129,12 @@ cut divided by 180 (jobs/s), shown in the GUI as the online score.
 
 - `VerifyWorkProof` returns the first failure with the sample number and job.
 - Self-tests: `src/app/SelfTestProof.cpp` (NIST SHA-256 vectors, tree openings,
-  shape rules, tampering cases).
+  shape rules, tampering cases, JSON reader/writer).
+- Smoke (`tests/run_tests.py --stress`): 2 s / 2-thread `--bench-window` run with
+  a challenge; result fields, Python cross-check, six tampering cases; power
+  window writes no result. CLI contract tests for both new options.
+- Measured 2026-10-13 (5700X, 2 threads, 3 s): 307 jobs, 2 unfinished, 168
+  distinct jobs among the 256 samples, file 174 KB.
 
 ## Open questions / stale-risk
 

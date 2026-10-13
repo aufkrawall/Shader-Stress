@@ -79,7 +79,7 @@ def load_version():
 SRC_COMMON = [
     "src/core/Common.cpp", "src/core/CpuFeatures.cpp", "src/core/Topology.cpp",
     "src/core/Platform.cpp", "src/core/PowerMeasure.cpp", "src/core/CpuGuard.cpp",
-    "src/core/Sha256.cpp",
+    "src/core/Sha256.cpp", "src/core/Json.cpp",
     "src/workloads/SynthKernels.cpp", "src/workloads/SynthKernelsX86.cpp",
     "src/workloads/WorkloadRealistic.cpp", "src/workloads/WorkloadRealisticV5.cpp",
     "src/workloads/WorkloadRealisticV5Corpus.cpp", "src/workloads/WorkloadRealisticV5Encode.cpp",
@@ -92,7 +92,7 @@ SRC_COMMON = [
     "src/workloads/WorkloadRealisticV5Ra.cpp", "src/workloads/WorkloadRealisticV5Sched.cpp", "src/workloads/WorkloadRealisticV5Asm.cpp",
     "src/workloads/Decompress.cpp",
     "src/engine/Verification.cpp", "src/engine/Worker.cpp", "src/engine/Scheduler.cpp",
-    "src/engine/Patterns.cpp", "src/engine/WorkProof.cpp",
+    "src/engine/Patterns.cpp", "src/engine/WorkProof.cpp", "src/engine/BenchProof.cpp",
     "src/engine/Watchdog.cpp", "src/engine/RamStress.cpp", "src/engine/IoStress.cpp",
     "src/app/CliArgs.cpp", "src/app/CliRun.cpp", "src/app/SelfTest.cpp", "src/app/SelfTestAux.cpp",
     "src/app/SelfTestPatterns.cpp", "src/app/SelfTestProof.cpp",

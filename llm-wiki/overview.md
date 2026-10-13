@@ -30,6 +30,8 @@ ShaderStress, SelfTest, Gui, TerminalUtils), `launcher/` (cli_launcher.c). Other
 | `Decompress.h/.cpp` | LZ77 codec, data generator, `HashBytes`, self-verifying decompression job |
 | `Sha256.h/.cpp` | Portable SHA-256 (work proof) |
 | `WorkProof.h/.cpp` | Benchmark work proof: Merkle commitment over job results, sampling, openings, verification ([online-leaderboard.md](online-leaderboard.md)) |
+| `BenchProof.h/.cpp` | Benchmark job recorder, cut at the scored window, average power, `ShaderStress-result.json` |
+| `Json.h/.cpp` | Minimal strict JSON reader/writer (result files; numbers kept as text) |
 | `Verification.h/.cpp` | Job stream (pair ids), `PairTable`, error accounting per source/CPU, stats |
 | `Worker.cpp` | Worker thread loop, compute job + pairing + golden checks, decompress job, stream job (decompress + `IoStreamer::Service`), RAM slice dispatch |
 | `Scheduler.h/.cpp` | `SetWork`/`PlanWork`, event-driven role waits, pause/pulse control (`PauseWork`, `SetPulse`, `PulseNow`), aux release, `StartModeWork` |
@@ -47,13 +49,14 @@ ShaderStress, SelfTest, Gui, TerminalUtils), `launcher/` (cli_launcher.c). Other
 | `scripts/build_options.py` / `build_kernels.py` / `build_msvc.py` | Target table + aliases; non-LTO no-SLP kernel objects; MSVC discovery (manifest, vswhere, vcvarsall) and build |
 | `scripts/power_measure.py` (+ `power_host.py`, `measure.ps1`, `sweep_power.ps1`) | Manual power measurement: UAC self-elevation, baseline snapshots, interleaved A/B + sweeps, paired-delta summaries ([power-optimization.md](power-optimization.md)) |
 | `scripts/kernel_codegen.py` | Static disassembly audit of the synthetic kernels (PDB + llvm-objdump) |
+| `scripts/result_proof.py` | Independent Python reference check of a result file's proof (no recompute) |
 | `tests/run_tests.py` | Test runner (lightweight / `--stress` smoke / `--sanitize`) |
 
 ## Modes (`RunMode`)
 
 - `MODE_DYNAMIC` (2, default): 14 phases x 8 s (~112 s loop, `DynamicPhaseName`, `src/engine/Patterns.cpp`): heat soak (heavy), all units + RAM/IO, synchronized pulses heavy (20 ms/5 ms/1 ms/250 us, random 30-70% duty), idle->load steps (pause), compiler sim all threads, SMT mix (sim on primaries + decompress on siblings), pulses light ISA, 1-2 sim threads on random cores, single-core bursts from idle, single-core sweep (sim / light alternating per loop), random mix, staircase, decompress + RAM/IO, 50 ms whole-system square wave. ISA per phase only when the selection is Auto (`DynamicPhaseIsaClass` + `PatternWorkloadFor`): heavy synthetic SIMD ~64% of compute phases (user priority 2026-10-08), compiler sim ~24%, light ~12%; light-load/single-core phases rotate per loop (sim first). Pattern seed logged; per-phase summary line (jobs, aborted, pairs, golden, parks, errors, RAM/I/O).
 - `MODE_STEADY` (1): `cpu - min(4, cpu/2)` compute + decompress, RAM + IO testers. Aux roles take worker slots first (16 LPs: 9 compute + 4 decompress + 1 I/O stream + 2 RAM).
-- `MODE_BENCHMARK` (0): all workers compute, 180 s, no RAM/IO; default ISA scalar-sim.
+- `MODE_BENCHMARK` (0): all workers compute, 180 s, no RAM/IO; default ISA scalar-sim. Writes `ShaderStress-result.json` (online score, average power, work proof; [online-leaderboard.md](online-leaderboard.md)); `--bench-window` shortens it for tests (incomplete), `--challenge` seeds it.
 - `MODE_CORE_CYCLE` (3): one compute worker on each physical core's primary thread for `--dwell` seconds (default 60), fastest cores first.
 
 ## Build

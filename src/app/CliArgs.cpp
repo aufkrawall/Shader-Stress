@@ -74,6 +74,8 @@ void AddError(std::vector<std::wstring> &errors, const std::wstring &msg) {
 
 // Parses "<flag> <positive int>" into `out`; returns false (and records an
 // error) when the value is missing or invalid.
+constexpr size_t kMaxChallengeChars = 512;
+
 bool TakePositiveInt(const std::vector<std::wstring> &args, size_t &i, const wchar_t *flag,
                      int minValue, int maxValue, int &out,
                      std::vector<std::wstring> &errors) {
@@ -130,6 +132,8 @@ void PrintCliHelp() {
       << "  --max-duration <sec>     Alias of --duration.\n"
       << "  --power-window <sec>     Benchmark job mix for 1-23 s, compute only; no score/hash.\n"
       << "  --benchmark              Shortcut for --mode benchmark (180 s, defaults to scalar-sim).\n"
+      << "  --challenge <token>      Benchmark: derive the job stream from a leaderboard challenge.\n"
+      << "  --bench-window <sec>     Benchmark: score only 1-180 s (testing; result is incomplete).\n"
       << "  --threads <n>            Use at most N worker threads (fastest cores first).\n"
       << "  --dwell <sec>            Core-cycle time per core (default 60).\n"
       << "  --no-ram                 Never run the RAM tester.\n"
@@ -243,6 +247,31 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
       }
       continue;
     }
+    if (lowered == L"--bench-window") {
+      int v = 0;
+      if (TakePositiveInt(args, i, L"--bench-window", 1, BENCHMARK_DURATION_SEC, v,
+                          result.errors)) {
+        o.benchWindowSeconds = (uint64_t)v;
+        o.runRequested = true;
+      }
+      continue;
+    }
+    if (lowered == L"--challenge") {
+      if (i + 1 >= args.size()) {
+        AddError(result.errors, L"Missing value for --challenge.");
+        break;
+      }
+      const std::wstring &token = args[++i];
+      bool printable = !token.empty() && token.size() <= kMaxChallengeChars;
+      for (wchar_t c : token) printable = printable && c > 0x20 && c < 0x7F;
+      if (!printable) {
+        AddError(result.errors, L"--challenge requires 1-" + std::to_wstring(kMaxChallengeChars) +
+                                    L" printable ASCII characters without spaces.");
+        continue;
+      }
+      o.challenge = ToNarrow(token);
+      continue;
+    }
     if (lowered == L"--threads") {
       int v = 0;
       if (TakePositiveInt(args, i, L"--threads", 1, 4096, v, result.errors)) {
@@ -326,6 +355,11 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
     AddError(result.errors, L"--power-window requires --mode benchmark and cannot be combined "
                             L"with duration, wizard or diagnostic commands.");
   }
+  if ((o.benchWindowSeconds || !o.challenge.empty()) &&
+      (!o.hasMode || o.mode != MODE_BENCHMARK || o.powerWindowSeconds || o.forceWizard)) {
+    AddError(result.errors, L"--challenge and --bench-window require --mode benchmark and cannot "
+                            L"be combined with --power-window or --wizard.");
+  }
   if (o.verifyRequested && o.reproRequested)
     AddError(result.errors, L"--verify and --repro cannot be combined.");
 
@@ -383,6 +417,7 @@ void ApplyCliDefaults(CliOptions &options) {
     options.run.noDecomp = true;
     options.run.noRam = true;
     options.run.noIo = true;
+    options.run.powerWindow = true;
   }
 }
 
@@ -390,7 +425,7 @@ uint64_t CliRunDurationSeconds(const CliOptions &options) {
   if (options.powerWindowSeconds)
     return options.powerWindowSeconds;
   if (options.mode == MODE_BENCHMARK)
-    return BENCHMARK_DURATION_SEC;
+    return options.benchWindowSeconds ? options.benchWindowSeconds : BENCHMARK_DURATION_SEC;
   return options.hasDuration ? options.durationSeconds : 0;
 }
 

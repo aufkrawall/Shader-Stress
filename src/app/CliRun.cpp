@@ -1,6 +1,7 @@
 // CliRun.cpp - Runtime bring-up, CLI commands and the live terminal dashboard
 #include "engine/AuxStress.h"
 #include "app/Cli.h"
+#include "engine/BenchProof.h"
 #include "engine/Scheduler.h"
 #include "core/Topology.h"
 #include "engine/Verification.h"
@@ -328,6 +329,18 @@ static void PrintFinalResults(const CliOptions &options) {
   if (g_App.mode == MODE_BENCHMARK && !options.powerWindowSeconds) {
     std::wstring finalHash = g_App.GetBenchHash();
     if (!finalHash.empty()) std::cout << "Benchmark Hash: " << ToNarrow(finalHash) << "\n";
+    const BenchResultSummary r = LastBenchResult();
+    if (r.written || !r.commitment.empty()) {
+      std::cout << "Online Score: " << ToNarrow(FmtFixed(r.onlineScore, 2)) << " jobs/s ("
+                << r.jobs << " verifiable jobs)\n";
+      if (r.avgWatts > 0)
+        std::cout << "Avg CPU Power: " << ToNarrow(FmtFixed(r.avgWatts, 1))
+                  << " W | Efficiency: " << ToNarrow(FmtFixed(r.onlineScore / r.avgWatts, 3))
+                  << " jobs/s per W\n";
+      std::cout << "Result File: "
+                << (r.written ? ToNarrow(r.path) : std::string("write FAILED"))
+                << (r.proofUsable ? "" : " (proof unusable: " + r.proofProblem + ")") << "\n";
+    }
   }
 }
 
@@ -341,6 +354,7 @@ static int RunStressCommand(const CliOptions &options, const CliEnvironment &env
   SetFpuFlushMode();
   InitGoldenValues();
   DetectBestConfig();
+  if (!options.challenge.empty()) SetBenchChallenge(options.challenge);
   ResetVerification();
   const int cpu = CreateWorkerPool();
 

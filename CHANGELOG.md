@@ -40,6 +40,7 @@ Target version: 3.6.0 (`VERSION`).
 
 ### New
 
+- **Verifiable benchmark results (groundwork for an online leaderboard):** every benchmark run now writes `ShaderStress-result.json` next to the log, and the result report shows an **online score** (all finished jobs over the 180 s window, in jobs/s), the **average CPU package power** over the window (when the power sensor is available, i.e. with admin rights) and **efficiency** (jobs/s per W). The file carries a proof of the work: a cryptographic commitment to every job result plus 256 randomly sampled jobs that a verifier can recompute. Nothing is uploaded; the file contains no user or machine names (CPU model, thread count, OS/architecture and build only). The GUI score (best minute) and the hash are unchanged. New CLI options: `--challenge <token>` derives the run's jobs from a leaderboard challenge, `--bench-window <sec>` scores a shortened window for testing (marked incomplete). Power windows (`--power-window`) write no result file.
 - **New realistic V5 workload, now the default Scalar (Realistic) load:**
   every build's Realistic Compiler Sim now runs a DXIL-style shader-compiler
   model instead of the V3 sim. Scalar (Realistic) benchmark scores and

@@ -1,5 +1,19 @@
 # Recent Changes Log
 
+## 2026-10-13 — Online leaderboard Phase 1: verifiable benchmark results
+
+- User goal: free, account-less online leaderboard for scalar-sim (V5) with
+  score, power, efficiency, unique names, 3DMark-like tamper resistance.
+  Decisions: Cloudflare Worker relay (owner account only), GitHub repo + Actions
+  + Pages as database/site, only scalar-sim eligible, nothing secret in the
+  client. Design + threat model: [online-leaderboard.md](../online-leaderboard.md).
+- Done: SHA-256 + Merkle work proof (`WorkProof.*`), benchmark recorder/cut,
+  average power, result file, `--challenge`, `--bench-window`, Python reference
+  checker, tests. Online score = all finished jobs / 180 s (provable), GUI score
+  unchanged.
+- Open: `--verify-result` (recompute), SS4 hash with power, user key pair,
+  ARM64 bit-exactness, Phase 2 server pieces.
+
 ## 2026-10-13 — Upstream prompt-templates parity: security installer, discovery docs, tool-paths overrides
 
 - Merged security audit and secret scanner path overrides (`GITLEAKS_PATH`, `TRUFFLEHOG_PATH`, `CHECKSEC_PATH`, `SEMGREP_PATH`, `OSV_SCANNER_PATH`, `FLAWFINDER_PATH`) into root `tool-paths.example.env`.

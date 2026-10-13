@@ -36,6 +36,8 @@ struct CliOptions {
   WorkloadType workload = WL_AUTO;
   uint64_t durationSeconds = 0;
   uint64_t powerWindowSeconds = 0; // bounded benchmark job mix, not a scored benchmark
+  uint64_t benchWindowSeconds = 0; // shortened benchmark (testing): proof marked incomplete
+  std::string challenge;           // leaderboard challenge token (benchmark run seed)
   uint64_t reproSeed = 0;
   int reproComplexity = 0;
   std::wstring verifyHash;

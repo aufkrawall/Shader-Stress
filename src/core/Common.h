@@ -302,6 +302,8 @@ std::wstring FmtNum(uint64_t v);
 std::wstring FmtTime(uint64_t s);
 std::wstring FmtBytes(uint64_t bytes);
 std::wstring FmtHex64(uint64_t v);
+// Fixed-point decimal with '.', independent of the process locale.
+std::wstring FmtFixed(double v, int decimals);
 // Lossless UTF-8 <-> wide conversion; malformed input becomes U+FFFD.
 std::string ToNarrow(const std::wstring &value);
 std::wstring ToWide(const std::string &value);
@@ -341,6 +343,7 @@ struct RunOptions {
   uint64_t ramBytes = 0;        // 0 = automatic (70% of available RAM, max 16 GiB)
   uint64_t ioBytes = IO_FILE_SIZE_DEFAULT;
   int coreCycleDwellSec = CORE_CYCLE_DEFAULT_DWELL_SEC;
+  bool powerWindow = false;     // --power-window: no score, no result file
 };
 extern RunOptions g_RunOpts;
 

@@ -1,6 +1,7 @@
 // Verification.cpp - Redundant job verification and hardware-error accounting
 #include "engine/Verification.h"
 #include "core/Topology.h"
+#include "engine/BenchProof.h"
 #include <map>
 
 namespace {
@@ -46,6 +47,8 @@ JobSpec NextComputeJob(int mode) {
   s.run = runSeed;
   return s;
 }
+
+uint64_t IssuedComputeJobs() { return s_jobSeq.load(std::memory_order_relaxed); }
 
 void PairTable::MakeRoom() {
   if (pending_.size() < kMaxPending) return;
@@ -144,8 +147,14 @@ void ResetVerification() {
   uint64_t t = (uint64_t)std::chrono::steady_clock::now().time_since_epoch().count();
   uint64_t seed = Mix64(t ^ 0xD6E8FEB86659FD93ull);
   if (!seed) seed = GOLDEN_RATIO;
-  // Table first: an old-stream job finishing in between counts as a straggler.
+  uint64_t challengeSeed = 0;
+  const bool fromChallenge = TakeBenchChallengeSeed(challengeSeed);
+  if (fromChallenge) seed = challengeSeed;
+  // Recorder and table first: an old-stream job finishing in between is a straggler.
+  ProofRecorderReset(seed);
   GlobalPairTable().Reset(seed);
+  g_App.Log(L"Job stream: run seed " + FmtHex64(seed) +
+            (fromChallenge ? L" (from benchmark challenge)" : L""));
   s_runSeed = seed;
   s_goldenChecks = 0;
   s_pairsSameCore = 0;

@@ -83,6 +83,13 @@ std::wstring FmtHex64(uint64_t v) {
   return Fmt("0x%016llx", (unsigned long long)v);
 }
 
+std::wstring FmtFixed(double v, int decimals) {
+  std::wostringstream o;
+  o.imbue(std::locale::classic());
+  o << std::fixed << std::setprecision(decimals) << v;
+  return o.str();
+}
+
 std::wstring GetModeName(int mode) {
   switch (mode) {
   case MODE_BENCHMARK: return L"Benchmark";

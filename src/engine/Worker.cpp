@@ -2,6 +2,7 @@
 // self-verifying decompression jobs, the I/O stream slot and RAM tester slots.
 // Every role runs on its own pinned worker (one per logical CPU).
 #include "engine/AuxStress.h"
+#include "engine/BenchProof.h"
 #include "workloads/Decompress.h"
 #include "engine/Scheduler.h"
 #include "core/Topology.h"
@@ -85,6 +86,8 @@ void RunComputeJob(int idx, Worker &w, int lp) {
   }
 
   const uint64_t count = w.localShaders.fetch_add(1, std::memory_order_relaxed) + 1;
+  if (mode == MODE_BENCHMARK) // every counted benchmark job enters the work proof
+    ProofRecord(spec.run, (uint32_t)type, spec.seq, result);
 
   PairPeer peer;
   const PairOutcome outcome =

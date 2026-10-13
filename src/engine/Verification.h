@@ -21,6 +21,8 @@ int ComplexityForPair(uint64_t pairId, uint64_t runSeed, int mode);
 uint64_t SeedForPair(uint64_t pairId, uint64_t runSeed);
 // Takes the next job from the global compute stream.
 JobSpec NextComputeJob(int mode);
+// Sequence numbers handed out since the last ResetVerification.
+uint64_t IssuedComputeJobs();
 
 // Stored: waiting for the partner. Unpaired: can never be compared (partner
 // aborted or ran another workload, or the job outlived its run).

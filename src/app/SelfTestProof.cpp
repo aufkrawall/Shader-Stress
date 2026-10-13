@@ -1,7 +1,9 @@
-// SelfTestProof.cpp - --self-test units for SHA-256 and the benchmark work
-// proof (Merkle commitment, sampling, openings, verification). Pure
-// computation on synthetic job results: no workload runs here.
+// SelfTestProof.cpp - --self-test units for SHA-256, the benchmark work
+// proof (Merkle commitment, sampling, openings, verification) and the JSON
+// reader/writer of result files. Pure computation on synthetic job results:
+// no workload runs here.
 #include "core/Common.h"
+#include "core/Json.h"
 #include "engine/WorkProof.h"
 #include <algorithm>
 #include <cstring>
@@ -239,6 +241,46 @@ void TestProofVerify(Checker check) {
   check(local != rnd && VerifyHonestOpenings(honest, local).ok,
         "proof verify: local (offline) randomness round trip");
 }
+void TestJson(Checker check) {
+  JsonValue v;
+  std::string err;
+  const std::string doc =
+      "{\"a\": [1, 18446744073709551615, -2.5e3, true, false, null],"
+      " \"s\": \"x\\\"\\\\\\n\\u00e9\\ud83d\\ude00\", \"h\": \"00ff\", \"o\": {}}";
+  const bool ok = ParseJson(doc, v, &err);
+  uint64_t big = 0, one = 0, hex = 0, neg = 0;
+  const JsonValue *a = v.Find("a"), *s = v.Find("s"), *h = v.Find("h");
+  check(ok && a && a->items.size() == 6 && a->items[0].GetU64(one) && one == 1 &&
+            a->items[1].GetU64(big) && big == UINT64_MAX && !a->items[2].GetU64(neg) &&
+            a->items[3].boolean && !a->items[4].boolean && a->items[5].IsNull() && s &&
+            s->text == "x\"\\\n\xC3\xA9\xF0\x9F\x98\x80" && h && h->GetHexU64(hex) &&
+            hex == 0xFF && v.Find("o") && v.Find("missing") == nullptr,
+        "json: values, exact u64, escapes, surrogate pair, hex accessor", err);
+  const char *bad[] = {"",          "{",           "{\"a\":1,}",       "[1 2]",
+                       "01",        "1.",          "\"\\x\"",          "\"a\nb\"",
+                       "{\"a\":1} x", "{\"a\":1,\"a\":2}", "\"\\ud83d\"", "tru",
+                       "-"};
+  int rejected = 0;
+  for (const char *b : bad) rejected += ParseJson(b, v) ? 0 : 1;
+  check(rejected == (int)(sizeof(bad) / sizeof(bad[0])),
+        "json: malformed documents, duplicate keys, lone surrogates rejected",
+        std::to_string(rejected) + " of " + std::to_string(sizeof(bad) / sizeof(bad[0])));
+  std::string deep(40, '[');
+  deep += std::string(40, ']');
+  check(!ParseJson(deep, v, &err) && err.find("deep") != std::string::npos,
+        "json: nesting depth limited", err);
+  JsonValue n;
+  uint64_t over = 0;
+  check(ParseJson("18446744073709551616", n) && !n.GetU64(over) &&
+            ParseJson("\"0123456789abcdef0\"", n) && !n.GetHexU64(over) &&
+            ParseJson("\"ABCD\"", n) && !n.GetHexU64(over),
+        "json: u64 overflow, long or upper-case hex rejected");
+  JsonValue back;
+  const std::string tricky = "q\"b\\s\x01\n\xC3\xA9";
+  check(ParseJson(JsonQuote(tricky), back) && back.text == tricky &&
+            JsonHex64(0x1234) == "\"0000000000001234\"",
+        "json: writer quotes round-trip, fixed-width hex");
+}
 } // namespace
 
 void RunProofSelfTests(SelfCheckFn fn) {
@@ -247,4 +289,5 @@ void RunProofSelfTests(SelfCheckFn fn) {
   TestProofTree(check);
   TestProofShape(check);
   TestProofVerify(check);
+  TestJson(check);
 }

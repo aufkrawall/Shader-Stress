@@ -175,6 +175,19 @@ INVALID_ARGS = [
     (["--mode", "benchmark", "--power-window", "23", "--wizard"], 2, None, "power window conflicting wizard"),
     (["--mode", "benchmark", "--power-window", "23", "--self-test"], 2, None, "power window conflicting diagnostics"),
     (["--benchmark", "--mode", "steady"], 2, None, "--benchmark + other mode"),
+    (["--challenge", "abc"], 2, None, "--challenge without benchmark mode"),
+    (["--mode", "steady", "--challenge", "abc", "--duration", "1"], 2, None, "--challenge with steady mode"),
+    (["--mode", "benchmark", "--challenge"], 2, None, "--challenge missing value"),
+    (["--mode", "benchmark", "--challenge", "a b"], 2, None, "--challenge with a space"),
+    (["--mode", "benchmark", "--challenge", "x" * 513], 2, None, "--challenge longer than 512"),
+    (["--mode", "benchmark", "--challenge", "café"], 2, None, "--challenge non-ASCII"),
+    (["--mode", "benchmark", "--bench-window", "0"], 2, None, "--bench-window 0"),
+    (["--mode", "benchmark", "--bench-window", "181"], 2, None, "--bench-window above 180"),
+    (["--mode", "steady", "--bench-window", "5"], 2, None, "--bench-window outside benchmark"),
+    (["--mode", "benchmark", "--power-window", "5", "--bench-window", "5"], 2, None,
+     "--bench-window + --power-window"),
+    (["--mode", "benchmark", "--power-window", "5", "--challenge", "abc"], 2, None,
+     "--challenge + --power-window"),
 ]
 
 
@@ -628,6 +641,106 @@ def test_smoke_compute_only(b):
           "--no-decompress turns decompressors into compute workers", out)
 
 
+def _result_proof():
+    sys.path.insert(0, os.path.join(PROJECT_ROOT, "scripts"))
+    import result_proof
+    return result_proof
+
+
+def _leaks_identity(text):
+    """True if text contains this machine's user, host or home-directory name."""
+    names = {os.environ.get(k, "") for k in ("USERNAME", "USER", "COMPUTERNAME", "HOSTNAME")}
+    names.add(os.path.basename(os.path.expanduser("~")))
+    names.add(platform.node())
+    text = text.lower()
+    return any(len(n) >= 3 and n.lower() in text for n in names)
+
+
+def _bench_result(b, challenge, threads="2", window="2"):
+    path = os.path.join(WORK_DIR, "ShaderStress-result.json")
+    if os.path.exists(path):
+        os.remove(path)
+    args = ["--mode", "benchmark", "--bench-window", window, "--threads", threads, "--quiet"]
+    if challenge:
+        args += ["--challenge", challenge]
+    ret, out, err = run(b, args)
+    data = None
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    return ret, out + err, data
+
+
+def test_smoke_benchmark_proof(b):
+    rp = _result_proof()
+    ret, out, data = _bench_result(b, "smoke-proof-1")
+    ok = (ret == 0 and data is not None and "Online Score:" in out and
+          "Result File: ShaderStress-result.json" in out)
+    check(ok, "benchmark window 2 s (2 threads) writes a result file", out)
+    if not ok:
+        return
+    p, bench = data["proof"], data["benchmark"]
+    summary = json.dumps({k: v for k, v in p.items() if k != "openings"})[:600]
+    check(bench["complete"] is False and bench["workload"] == "scalar-sim" and
+          p["challenge"] == "smoke-proof-1" and p["problem"] is None and p["threads"] == 2 and
+          len(p["holes"]) <= 2 and bench["jobs"] > 0 and len(p["openings"]) == 256 and
+          data["app"]["simModel"] == "v5" and not _leaks_identity(json.dumps(data)),
+          "result file: incomplete scalar-sim window, challenge, usable proof, 256 openings",
+          summary)
+    check(p["runSeed"] == "%016x" % rp.run_seed_from_challenge("smoke-proof-1"),
+          "run seed is derived from the challenge (C++ and Python agree)", summary)
+    problem, recompute = rp.check_result(data)
+    check(problem is None and len(recompute) > 0,
+          "python reference accepts the C++ commitment, sample positions and Merkle paths",
+          str(problem))
+    log = open(os.path.join(WORK_DIR, "ShaderStress.log"), encoding="utf-8", errors="replace").read()
+    check(re.search(r"Proof: \d+ jobs \(\d+ issued, \d+ unfinished\).*proof OK", log) and
+          "Job stream: run seed 0x" + p["runSeed"] + " (from benchmark challenge)" in log,
+          "log records the run seed origin and a one-line proof summary", log[-800:])
+
+    first_done = next(i for i, o in enumerate(p["openings"]) if o["done"])
+
+    def flip_result(d):
+        o = d["proof"]["openings"][first_done]
+        o["result"] = "%016x" % (int(o["result"], 16) ^ 1)
+
+    def inflate_jobs(d):
+        d["proof"]["jobs"] += 100
+        d["benchmark"]["jobs"] += 100
+
+    def drop_hole(d):
+        d["proof"]["holes"] = d["proof"]["holes"][:-1] if d["proof"]["holes"] else [0]
+
+    def other_challenge(d):
+        d["proof"]["challenge"] = "smoke-proof-2"
+
+    def own_randomness(d):
+        d["proof"]["randomness"]["value"] = "00" * 32
+
+    def bench_jobs(d):
+        d["benchmark"]["jobs"] += 1
+
+    for name, mutate in (("changed job result", flip_result), ("inflated job count", inflate_jobs),
+                         ("altered unfinished-job list", drop_hole),
+                         ("swapped challenge", other_challenge),
+                         ("self-chosen randomness", own_randomness),
+                         ("benchmark.jobs above the proof", bench_jobs)):
+        d = json.loads(json.dumps(data))
+        mutate(d)
+        problem, _ = rp.check_result(d)
+        check(problem is not None, f"python reference rejects a {name}", "accepted")
+
+
+def test_smoke_power_window_writes_no_result(b):
+    path = os.path.join(WORK_DIR, "ShaderStress-result.json")
+    if os.path.exists(path):
+        os.remove(path)
+    ret, out, err = run(b, ["--mode", "benchmark", "--power-window", "1", "--threads", "1",
+                            "--quiet"])
+    check(ret == 0 and not os.path.exists(path) and "Online Score" not in out,
+          "power window produces no result file or online score", out + err)
+
+
 def golden_checksums(b):
     result = {}
     for isa in ("scalar", "scalar-sim", "avx2"):
@@ -694,6 +807,8 @@ STRESS_TESTS = [
     test_smoke_corecycle,
     test_smoke_no_ram_no_io,
     test_smoke_compute_only,
+    test_smoke_benchmark_proof,
+    test_smoke_power_window_writes_no_result,
 ]
 
 
