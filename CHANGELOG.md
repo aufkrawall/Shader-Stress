@@ -104,6 +104,9 @@ Target version: 3.6.0 (`VERSION`).
 
 ### Improved
 
+- **Tool discovery documentation and security override examples:**
+  - Added `tools/README.md` documenting the non-mutating Windows debug-tool discovery helper (`tools/discover-debug-tools.ps1`), its outputs (`debug-tool-manifest.json`), and path resolution order.
+  - Merged security audit and secret scanner overrides (`GITLEAKS_PATH`, `TRUFFLEHOG_PATH`, `CHECKSEC_PATH`, `SEMGREP_PATH`, `OSV_SCANNER_PATH`, `FLAWFINDER_PATH`) into `tool-paths.example.env` to align with the mandatory secret-leak prevention workflow.
 - **Agent instructions and discovery test coverage synchronized with upstream templates:**
   - Synchronized `AGENTS.md` with upstream `llm-prompt-templates` (commits `fdc6a2b`, `1bbdd1c`, `bfafdd5`, `338ae94`), adding the test application and process lifecycle contract (`## Test apps and computer use`), economical logging guidelines, task-splitting into reviewable small commits, and deeper change verification.
   - Added automated unit test coverage for `tools/discover-debug-tools.ps1` (`tests/test-debug-tool-discovery.ps1`) integrated into `python tests/run_tests.py`.
