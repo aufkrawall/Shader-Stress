@@ -379,6 +379,31 @@ def test_debug_tool_discovery(b):
           "debug-tool discovery script unit test", out)
 
 
+def test_security_tool_installer(b):
+    if not IS_WINDOWS:
+        return
+    installer = os.path.join(PROJECT_ROOT, "tools", "install-security-audit-tools.ps1")
+    if not os.path.exists(installer):
+        return
+    pwsh_bin = "pwsh"
+    for name, script_name in [
+        ("security installer wizard unit test", "test-installer-wizard.ps1"),
+        ("security installer discovery integration unit test", "test-generic-debug-discovery-integration.ps1"),
+    ]:
+        script = os.path.join(PROJECT_ROOT, "tests", script_name)
+        if not os.path.exists(script):
+            check(False, name, f"{script_name} missing")
+            continue
+        try:
+            r = subprocess.run([pwsh_bin, "-NoProfile", "-File", script, "-InstallerPath", installer],
+                               capture_output=True, timeout=60, cwd=PROJECT_ROOT)
+        except FileNotFoundError:
+            r = subprocess.run(["powershell", "-NoProfile", "-File", script, "-InstallerPath", installer],
+                               capture_output=True, timeout=60, cwd=PROJECT_ROOT)
+        out = r.stdout.decode(errors="replace") + r.stderr.decode(errors="replace")
+        check(r.returncode == 0 and "checks passed" in out, name, out)
+
+
 def test_build_comparisons(b):
     sys.path.insert(0, PROJECT_ROOT) if PROJECT_ROOT not in sys.path else None
     import build
@@ -538,6 +563,7 @@ LIGHTWEIGHT_TESTS = [
     test_cpu_level_guard,
     test_invariant_repo_layout,
     test_debug_tool_discovery,
+    test_security_tool_installer,
 ]
 
 

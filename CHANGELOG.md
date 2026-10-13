@@ -104,6 +104,10 @@ Target version: 3.6.0 (`VERSION`).
 
 ### Improved
 
+- **Security audit and secret tool installer helpers with test coverage:**
+  - Added `tools/install-security-audit-tools.ps1` and `tools/install-security-audit-tools.sh` from upstream templates for optional portable installation of `gitleaks` and SAST/audit tools without system mutations.
+  - Added automated test suite coverage (`tests/test-installer-wizard.ps1`, `tests/test-generic-debug-discovery-integration.ps1`) integrated into `python tests/run_tests.py`.
+  - Documented installer usage in `tools/README.md`.
 - **Tool discovery documentation and security override examples:**
   - Added `tools/README.md` documenting the non-mutating Windows debug-tool discovery helper (`tools/discover-debug-tools.ps1`), its outputs (`debug-tool-manifest.json`), and path resolution order.
   - Merged security audit and secret scanner overrides (`GITLEAKS_PATH`, `TRUFFLEHOG_PATH`, `CHECKSEC_PATH`, `SEMGREP_PATH`, `OSV_SCANNER_PATH`, `FLAWFINDER_PATH`) into `tool-paths.example.env` to align with the mandatory secret-leak prevention workflow.

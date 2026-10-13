@@ -49,3 +49,29 @@ Run from the project root:
 ```
 
 To configure machine-specific paths, copy `tool-paths.example.env` to `tool-paths.env` and fill in the paths. Relative paths are resolved against `-ProjectRoot`. Do not commit `tool-paths.env` or generated manifests to git.
+
+## Security Audit & Secret Tool Installer: `install-security-audit-tools.ps1` / `.sh`
+
+`install-security-audit-tools.ps1` (Windows) and `install-security-audit-tools.sh` (Linux/macOS) are optional helpers to discover and optionally install portable security, SAST, and secret-leak tools.
+
+They can download standalone user-space binaries (such as `gitleaks.exe`, `checksec`, `semgrep`, `osv-scanner`) into `%LOCALAPPDATA%\SecurityAuditTools\bin` without requiring elevation or global system mutations.
+
+### Usage
+
+On Windows:
+
+```powershell
+# Interactive setup wizard:
+.\tools\install-security-audit-tools.ps1
+
+# Non-interactive / targeted (e.g. install gitleaks only):
+.\tools\install-security-audit-tools.ps1 -IncludeGitleaks
+```
+
+On Linux / macOS:
+
+```sh
+chmod +x ./tools/install-security-audit-tools.sh
+./tools/install-security-audit-tools.sh --install-small --include-gitleaks
+```
+
