@@ -1,5 +1,13 @@
 # Recent Changes Log
 
+## 2026-10-13 — Upstream prompt-templates parity: security installer, discovery docs, tool-paths overrides
+
+- Merged security audit and secret scanner path overrides (`GITLEAKS_PATH`, `TRUFFLEHOG_PATH`, `CHECKSEC_PATH`, `SEMGREP_PATH`, `OSV_SCANNER_PATH`, `FLAWFINDER_PATH`) into root `tool-paths.example.env`.
+- Added `tools/README.md` documenting non-mutating Windows debug-tool discovery (`tools/discover-debug-tools.ps1`), output artifacts (`debug-tool-manifest.json`), and architecture resolution.
+- Imported portable security audit and secret tool installer helpers (`tools/install-security-audit-tools.ps1` and `tools/install-security-audit-tools.sh`) from upstream `security-audit-template/` for optional user-space installation of portable tools (`gitleaks`, `checksec`, `semgrep`, `osv-scanner`).
+- Added automated regression tests `tests/test-installer-wizard.ps1` and `tests/test-generic-debug-discovery-integration.ps1` and integrated them into `tests/run_tests.py` (total 173 lightweight tests passing).
+- Documented installer commands in `tools/README.md` and updated `CHANGELOG.md` under Unreleased.
+
 ## 2026-10-08 — Review fixes: lost RAM/pair errors, job admission, ISA override, power verdicts
 
 - External review of 45 commits (09-24..10-08) raised 7 findings; all confirmed
