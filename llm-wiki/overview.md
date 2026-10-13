@@ -28,6 +28,8 @@ ShaderStress, SelfTest, Gui, TerminalUtils), `launcher/` (cli_launcher.c). Other
 | `WorkloadRealistic.cpp` | `RunRealisticCompilerSim_V3` (user-pinned, source-hash tested) |
 | `WorkloadRealisticV5*.cpp` | DXIL shader-compiler model V5, the default `scalar-sim` (Ops.h op table, Corpus generator + Gen.h program types, Encode bitstream/corpus storage, Front, Lower, Fold, Opt, Back, Isel/Mopt/Sched/Ra/Asm machine back end, Alloc memory); V3 only in the `x64-zig-v3-simv3` comparison build, self-tested everywhere ([opt-audit.md](opt-audit.md)) |
 | `Decompress.h/.cpp` | LZ77 codec, data generator, `HashBytes`, self-verifying decompression job |
+| `Sha256.h/.cpp` | Portable SHA-256 (work proof) |
+| `WorkProof.h/.cpp` | Benchmark work proof: Merkle commitment over job results, sampling, openings, verification ([online-leaderboard.md](online-leaderboard.md)) |
 | `Verification.h/.cpp` | Job stream (pair ids), `PairTable`, error accounting per source/CPU, stats |
 | `Worker.cpp` | Worker thread loop, compute job + pairing + golden checks, decompress job, stream job (decompress + `IoStreamer::Service`), RAM slice dispatch |
 | `Scheduler.h/.cpp` | `SetWork`/`PlanWork`, event-driven role waits, pause/pulse control (`PauseWork`, `SetPulse`, `PulseNow`), aux release, `StartModeWork` |
@@ -39,7 +41,7 @@ ShaderStress, SelfTest, Gui, TerminalUtils), `launcher/` (cli_launcher.c). Other
 | `Platform.cpp` | Power request + 1 ms timer (Windows), throttling opt-out, FTZ/DAZ, crash handlers |
 | `PowerMeasure.cpp` | LHM `PowerReader.exe` sampling of package power, effective clock, temperature, Vcore (Windows, admin); reader-line parser + `Power sample` log format |
 | `Cli.h`, `CliArgs.cpp`, `CliRun.cpp`, `ShaderStress.cpp` | CLI parsing/help/wizard, commands + dashboard, entry points |
-| `SelfTest.cpp` / `SelfTestAux.cpp` | `--self-test` in-binary unit tests (Aux: slot planner, RAM chains, I/O streamer round trip) |
+| `SelfTest.cpp` / `SelfTestAux.cpp` / `SelfTestPatterns.cpp` / `SelfTestProof.cpp` | `--self-test` in-binary unit tests (Aux: slot planner, RAM chains, I/O streamer round trip; Proof: SHA-256 vectors, work proof) |
 | `Gui.cpp` | Windows GDI UI |
 | `build.py` | Build orchestration (LLVM MinGW + Zig from `toolchains/`, optional native MSVC), sanitizers, symbols, archives |
 | `scripts/build_options.py` / `build_kernels.py` / `build_msvc.py` | Target table + aliases; non-LTO no-SLP kernel objects; MSVC discovery (manifest, vswhere, vcvarsall) and build |

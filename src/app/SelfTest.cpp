@@ -694,6 +694,8 @@ void TestFormatting() {
 void RunAuxSelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
 // SelfTestPatterns.cpp: dynamic pattern pause/pulse, phase ISA plan.
 void RunPatternSelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
+// SelfTestProof.cpp: SHA-256 and the benchmark work proof.
+void RunProofSelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
 
 int RunSelfTests() {
   g_pass = g_fail = 0;
@@ -711,6 +713,7 @@ int RunSelfTests() {
   TestPatterns();
   RunAuxSelfTests(CheckFn);
   RunPatternSelfTests(CheckFn);
+  RunProofSelfTests(CheckFn);
   TestLz();
   std::cout << "Self-test: " << g_pass << " passed, " << g_fail << " failed"
             << (g_fail == 0 ? " - ALL PASSED" : "") << '\n';
