@@ -21,6 +21,7 @@ struct CliOptions {
   bool runRequested = false;
   bool benchmarkRequested = false;
   bool verifyRequested = false;
+  bool verifyResultRequested = false;
   bool reproRequested = false;
   bool hashRoundtripRequested = false;
   bool perfStatsRequested = false;
@@ -41,6 +42,7 @@ struct CliOptions {
   uint64_t reproSeed = 0;
   int reproComplexity = 0;
   std::wstring verifyHash;
+  std::wstring verifyResultPath;
   RunOptions run; // --threads, --no-ram, --no-io, --ram-mb, --io-mb, --dwell
   bool hasRunTuning = false;
 };
@@ -86,6 +88,9 @@ bool WasInterrupted();
 void ResetInterrupted();
 void InstallInterruptHandlers();
 void RemoveInterruptHandlers();
+
+// --verify-result <file>: recomputes a result file's sampled jobs (CliResult.cpp).
+int RunVerifyResultCommand(const CliOptions &options);
 
 // In-process unit tests (--self-test). Returns the number of failures.
 int RunSelfTests();

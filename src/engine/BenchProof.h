@@ -6,6 +6,9 @@
 #include "core/Common.h"
 #include "engine/WorkProof.h"
 
+// Realistic sim model of this build ("v5", or "v3" in the comparison build).
+const char *BenchSimModel();
+
 // Challenge for the next run (empty: none). The next ResetVerification takes
 // it: the job stream's run seed becomes RunSeedFromChallenge(challenge).
 void SetBenchChallenge(const std::string &challenge);

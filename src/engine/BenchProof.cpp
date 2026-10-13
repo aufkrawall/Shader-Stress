@@ -48,14 +48,6 @@ const char *WorkloadKey(uint32_t w) {
   }
 }
 
-const char *SimModel() {
-#ifdef SHADERSTRESS_REALISTIC_V3
-  return "v3";
-#else
-  return "v5";
-#endif
-}
-
 const char *OsKey() {
 #ifdef PLATFORM_WINDOWS
   return "windows";
@@ -78,6 +70,14 @@ std::string Fixed(double v, int decimals) {
 
 std::string HexDigest(const Sha256Digest &d) { return JsonQuote(DigestHex(d)); }
 } // namespace
+
+const char *BenchSimModel() {
+#ifdef SHADERSTRESS_REALISTIC_V3
+  return "v3";
+#else
+  return "v5";
+#endif
+}
 
 void SetBenchChallenge(const std::string &challenge) {
   std::lock_guard<std::mutex> lk(s_challengeMtx);
@@ -197,7 +197,7 @@ BenchResultSummary FinishBenchProof(const BenchRunInfo &info) {
   j << "  \"app\": {\"version\": " << JsonQuote(ToNarrow(APP_VERSION))
     << ", \"build\": " << JsonQuote(SHADERSTRESS_BUILD_LABEL) << ", \"os\": " << JsonQuote(OsKey())
     << ", \"arch\": " << JsonQuote(ToNarrow(GetArchName())) << ", \"simModel\": "
-    << JsonQuote(SimModel()) << "},\n";
+    << JsonQuote(BenchSimModel()) << "},\n";
   j << "  \"cpu\": {\"brand\": " << JsonQuote(ToNarrow(g_Cpu.brand))
     << ", \"logicalCpus\": " << std::thread::hardware_concurrency()
     << ", \"computeThreads\": " << info.threads << "},\n";

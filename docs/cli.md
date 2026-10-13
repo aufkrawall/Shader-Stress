@@ -32,6 +32,7 @@ Windows ships one GUI executable plus a tiny `.com` launcher for the CLI path.
 | `--mode` | `dynamic`, `steady`, `benchmark`, `corecycle` | no | Windows `.com` launcher, Linux, macOS | Starts a run without prompting. |
 | `--benchmark` | none | no | Windows `.com` launcher, Linux, macOS | Shortcut for benchmark mode. |
 | `--verify` | `<hash>` | no | Windows `.com` launcher, Linux, macOS | Validates and decodes a benchmark hash. |
+| `--verify-result` | `<file>` | no | Windows `.com` launcher, Linux, macOS | Checks a benchmark result file's work proof and recomputes its sampled jobs (combine only with `--threads`, `--quiet`). Exits 4 if the proof fails. |
 | `--repro` | `<seed> <complexity>` | no | Windows `.com` launcher, Linux, macOS | Runs one workload case twice on one thread, prints the checksum, exits 5 if the runs differ. |
 | `--self-test` | none | no | Windows `.com` launcher, Linux, macOS | Runs the built-in unit tests (single-threaded, well under a second of work). |
 | `--perf-stats` | none | no | Windows `.com` launcher, Linux, macOS | Single-thread cost and numeric health (energy drift, max value, non-finite count) of each kernel. |
@@ -86,7 +87,7 @@ The wizard is intentionally limited to interactive terminal sessions.
 - Runtime logs are written to `ShaderStress.log` in the current working directory.
 - Interactive terminal sessions show a live ANSI dashboard unless `--quiet` is used.
 - Non-interactive output remains plain text and ends with final summary lines.
-- Benchmark runs print the final benchmark hash when available.
+- Benchmark runs print the final benchmark hash when available, the online score (all finished jobs over the scored window, jobs/s), the average CPU package power and efficiency (jobs/s per W; power needs admin rights and the sensor) and write `ShaderStress-result.json` (work proof for the planned online leaderboard; no user or host names) to the working directory. Power windows write no result file.
 - `--verify` prints decoded hash contents and returns a dedicated exit code if validation fails.
 - Final results list verified job pairs, golden checks, decompression passes, verified RAM/I/O bytes, errors per source (CPU/RAM/I/O) and the logical CPUs blamed for CPU errors.
 
@@ -98,7 +99,7 @@ The wizard is intentionally limited to interactive terminal sessions.
 | `1` | `--self-test` failed |
 | `2` | Invalid arguments |
 | `3` | Environment or setup error |
-| `4` | Benchmark hash verification failed |
+| `4` | Benchmark hash or result-file verification failed |
 | `5` | Hardware errors detected (CPU, RAM or I/O verification failed, or `--repro` re-run differed) |
 | `130` | Interrupted by Ctrl+C or termination signal |
 
@@ -124,6 +125,15 @@ ShaderStress.com --mode steady --isa avx2 --duration 60
 ```text
 ShaderStress.com --benchmark
 ./shaderstress --benchmark
+```
+
+Benchmark-only options: `--challenge <token>` derives the run's jobs from a
+leaderboard challenge (1-512 printable ASCII characters); `--bench-window <sec>`
+scores only 1-180 s for testing (the result is marked incomplete and is never
+leaderboard-eligible). Check a result file:
+
+```text
+ShaderStress.com --verify-result ShaderStress-result.json --threads 4
 ```
 
 For power comparisons matching the GUI benchmark, use only compiler-sim/compute

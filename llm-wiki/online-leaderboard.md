@@ -91,7 +91,17 @@ seed `SSRS`, local randomness `SSLR`).
 - Power windows (`RunOptions::powerWindow`) never write a result.
 - `scripts/result_proof.py`: independent Python reference of every check except
   job recomputation (commitment, challenge -> seed, shape, sample positions,
-  Merkle paths, holes). Tests cross-check it against C++-written files.
+  Merkle paths, holes) plus a tree builder (`build_tree`, `open_path`). Tests
+  cross-check it against C++-written files and use it to forge self-consistent
+  files with fabricated results.
+- `--verify-result <file>` (`src/app/CliResult.cpp`): parses the file, checks
+  commitment digest, benchmark.jobs vs proof, local randomness derivation, sim
+  model (`BenchSimModel()`), CPU support for the workload, then recomputes the
+  distinct finished sampled jobs on `--threads` threads (default 1) and runs
+  `VerifyWorkProof`. Prints `=== PROOF OK ===` + eligibility reasons, or
+  `=== RESULT INVALID ===` + reason (exit 4). Log: `Verify result: proof OK (N`
+  `jobs recomputed)`. Randomness sources other than `local` are refused until the
+  server receipt check exists (Phase 2).
 
 ## Threat model (what the proof does and does not establish)
 
@@ -115,11 +125,20 @@ The GUI score remains the best 60 s minute (unchanged 180 s contract and SS3
 hash). The online score is the provable one: finished jobs over the whole 180 s
 cut divided by 180 (jobs/s), shown in the GUI as the online score.
 
+## User names (user requirement 2026-10-13)
+
+The leaderboard name is a free display name the user types when publishing;
+never the OS account name. Planned: a key pair generated locally on first
+publish (Windows CNG ECDSA P-256, DPAPI-protected under `%APPDATA%`) binds the
+name first-come; later submissions are signed with it. Result files never
+contain user/host names (smoke test `_leaks_identity`).
+
 ## Planned phases
 
 1. Client (no accounts): primitives, run seed from `--challenge`, job recorder +
-   cut + commitment, average power, result file (done); `--verify-result`
-   (recompute), SS4 hash with power, user key pair (open).
+   cut + commitment, average power, result file, `--verify-result` (done); SS4
+   hash with power (open). User key pair moved to Phase 2 (what is signed
+   depends on the upload message format).
 2. Owner creates Cloudflare account, GitHub App, staging data repo; Worker,
    Actions validator, Pages leaderboard.
 3. GUI opt-in at benchmark start (needed to fetch the challenge before the run),

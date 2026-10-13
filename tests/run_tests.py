@@ -176,6 +176,11 @@ INVALID_ARGS = [
     (["--mode", "benchmark", "--power-window", "23", "--self-test"], 2, None, "power window conflicting diagnostics"),
     (["--benchmark", "--mode", "steady"], 2, None, "--benchmark + other mode"),
     (["--challenge", "abc"], 2, None, "--challenge without benchmark mode"),
+    (["--verify-result"], 2, None, "--verify-result missing value"),
+    (["--verify-result", "x.json", "--mode", "benchmark"], 2, None, "--verify-result + --mode"),
+    (["--verify-result", "x.json", "--repro", "1", "1"], 2, None, "--verify-result + --repro"),
+    (["--verify-result", "x.json", "--no-ram"], 2, None, "--verify-result + --no-ram"),
+    (["--verify-result", "no-such-result.json"], 4, "Cannot read", "--verify-result missing file"),
     (["--mode", "steady", "--challenge", "abc", "--duration", "1"], 2, None, "--challenge with steady mode"),
     (["--mode", "benchmark", "--challenge"], 2, None, "--challenge missing value"),
     (["--mode", "benchmark", "--challenge", "a b"], 2, None, "--challenge with a space"),
@@ -731,6 +736,77 @@ def test_smoke_benchmark_proof(b):
         check(problem is not None, f"python reference rejects a {name}", "accepted")
 
 
+def _forge(rp, template, result_of):
+    """A structurally consistent result file whose job results come from result_of(seq)."""
+    d = json.loads(json.dumps(template))
+    p = d["proof"]
+    jobs, holes = p["jobs"], set(p["holes"])
+
+    def result(seq):
+        return 0 if seq in holes else result_of(seq)
+
+    levels = rp.build_tree([rp.leaf_hash(s, s not in holes, result(s)) for s in range(jobs)])
+    root = levels[-1][0]
+    commitment = rp.commitment_digest(int(p["runSeed"], 16), p["workload"], p["threads"], jobs,
+                                      p["holes"], root)
+    randomness = rp.local_randomness(commitment)
+    p["root"], p["commitment"] = root.hex(), commitment.hex()
+    p["randomness"] = {"source": "local", "value": randomness.hex()}
+    p["openings"] = [{"seq": s, "done": s not in holes, "result": "%016x" % result(s),
+                      "path": [h.hex() for h in rp.open_path(levels, s)]}
+                     for s in rp.sample_indices(randomness, jobs)]
+    return d
+
+
+def _write_work(name, data):
+    with open(os.path.join(WORK_DIR, name), "w", encoding="utf-8") as f:
+        json.dump(data, f)
+
+
+def test_smoke_verify_result(b):
+    rp = _result_proof()
+    ret, out, data = _bench_result(b, "smoke-verify-1")
+    check(data is not None, "benchmark window for --verify-result", out)
+    if data is None:
+        return
+    ret, out, err = run(b, ["--verify-result", "ShaderStress-result.json", "--threads", "2"],
+                        timeout=180)
+    check(ret == 0 and "=== PROOF OK ===" in out and "not eligible" in out and
+          "shortened window" in out and "local randomness" in out,
+          "--verify-result recomputes the sampled jobs of an honest run (not leaderboard-eligible)",
+          out + err)
+    log = open(os.path.join(WORK_DIR, "ShaderStress.log"), encoding="utf-8", errors="replace").read()
+    check(re.search(r"Verify result: proof OK \(\d+ jobs recomputed\)", log) is not None,
+          "--verify-result logs its verdict and recompute count", log[-600:])
+
+    forged = _forge(rp, data, lambda s: (s * 0x9E3779B97F4A7C15 + 1) & 0xFFFFFFFFFFFFFFFF)
+    check(rp.check_result(forged)[0] is None,
+          "fabricated job results with a fresh tree pass the structural checks (python)")
+    _write_work("forged-result.json", forged)
+    ret, out, err = run(b, ["--verify-result", "forged-result.json", "--threads", "2"], timeout=180)
+    check(ret == 4 and "does not match the recomputed job" in out,
+          "--verify-result rejects fabricated job results by recomputing them", out + err)
+
+    tampered = json.loads(json.dumps(data))
+    o = next(o for o in tampered["proof"]["openings"] if o["done"])
+    o["result"] = "%016x" % (int(o["result"], 16) ^ 1)
+    _write_work("tampered-result.json", tampered)
+    ret, out, err = run(b, ["--verify-result", "tampered-result.json"], timeout=180)
+    check(ret == 4 and "Merkle path" in out, "--verify-result rejects an edited job result", out + err)
+
+    server = json.loads(json.dumps(data))
+    server["proof"]["randomness"]["source"] = "server"
+    _write_work("server-result.json", server)
+    ret, out, err = run(b, ["--verify-result", "server-result.json"])
+    check(ret == 4 and "cannot be checked offline" in out,
+          "--verify-result refuses randomness it cannot check", out + err)
+
+    _write_work("garbage-result.json", {"format": "something-else"})
+    ret, out, err = run(b, ["--verify-result", "garbage-result.json"])
+    check(ret == 4 and "not a ShaderStress result file" in out,
+          "--verify-result rejects foreign JSON", out + err)
+
+
 def test_smoke_power_window_writes_no_result(b):
     path = os.path.join(WORK_DIR, "ShaderStress-result.json")
     if os.path.exists(path):
@@ -808,6 +884,7 @@ STRESS_TESTS = [
     test_smoke_no_ram_no_io,
     test_smoke_compute_only,
     test_smoke_benchmark_proof,
+    test_smoke_verify_result,
     test_smoke_power_window_writes_no_result,
 ]
 

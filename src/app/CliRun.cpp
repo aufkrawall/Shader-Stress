@@ -425,6 +425,7 @@ int RunCliCommand(CliOptions options, const CliEnvironment &environment, bool im
   if (options.hashRoundtripRequested) return RunHashRoundtripCommand();
   if (options.perfStatsRequested) return RunPerfStatsCommand();
   if (options.verifyRequested) return RunVerifyCommand(options);
+  if (options.verifyResultRequested) return RunVerifyResultCommand(options);
   if (options.reproRequested) return RunReproCommand(options);
   if (options.runRequested || needsWizard) return RunStressCommand(options, environment);
 

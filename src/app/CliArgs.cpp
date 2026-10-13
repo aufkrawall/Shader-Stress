@@ -142,6 +142,8 @@ void PrintCliHelp() {
       << "  --ram-mb <n>             RAM tester size (default 70% of free RAM, max 16 GiB).\n"
       << "  --io-mb <n>              Storage tester file size (default 512).\n"
       << "  --verify <hash>          Decode and validate a benchmark hash.\n"
+      << "  --verify-result <file>   Check a result file's work proof by recomputing its sampled\n"
+      << "                           jobs (seconds; --threads N to parallelize).\n"
       << "  --repro <seed> <complexity>\n"
       << "                           Run one job twice and compare (exit 5 on mismatch).\n"
       << "  --self-test              Run the built-in unit tests (fast, no stress).\n"
@@ -160,7 +162,7 @@ void PrintCliHelp() {
             << "  1   Self-test failed\n"
             << "  2   Invalid arguments\n"
             << "  3   Environment/setup problem\n"
-            << "  4   Hash verification failed\n"
+            << "  4   Hash or result verification failed\n"
             << "  5   Hardware errors detected (CPU, RAM or I/O verification failed)\n"
             << "  130 Interrupted by Ctrl+C or a termination signal\n";
   std::cout << "\nExamples:\n"
@@ -245,6 +247,15 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
         o.powerWindowSeconds = (uint64_t)v;
         o.runRequested = true;
       }
+      continue;
+    }
+    if (lowered == L"--verify-result") {
+      if (i + 1 >= args.size()) {
+        AddError(result.errors, L"Missing value for --verify-result.");
+        break;
+      }
+      o.verifyResultPath = args[++i];
+      o.verifyResultRequested = true;
       continue;
     }
     if (lowered == L"--bench-window") {
@@ -360,6 +371,12 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
     AddError(result.errors, L"--challenge and --bench-window require --mode benchmark and cannot "
                             L"be combined with --power-window or --wizard.");
   }
+  if (o.verifyResultRequested &&
+      (o.verifyRequested || o.reproRequested || o.forceWizard || o.runRequested || o.hasMode ||
+       o.hasIsa || o.selfTestRequested || o.hashRoundtripRequested || o.noAvx512 || o.noAvx2 ||
+       o.run.noRam || o.run.noIo || o.run.noDecomp || o.run.ramBytes)) {
+    AddError(result.errors, L"--verify-result only combines with --threads and --quiet.");
+  }
   if (o.verifyRequested && o.reproRequested)
     AddError(result.errors, L"--verify and --repro cannot be combined.");
 
@@ -388,7 +405,8 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
   if (o.hasDwell && !(o.hasMode && o.mode == MODE_CORE_CYCLE) && !o.forceWizard)
     AddError(result.errors, L"--dwell only applies to --mode corecycle.");
 
-  const bool hasPrimaryAction = o.forceWizard || o.verifyRequested || o.reproRequested ||
+  const bool hasPrimaryAction = o.forceWizard || o.verifyRequested || o.verifyResultRequested ||
+                                o.reproRequested ||
                                 o.runRequested || o.selfTestRequested ||
                                 o.hashRoundtripRequested;
   const bool hasOnlyModifiers =
@@ -403,7 +421,7 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
 
 void ApplyCliDefaults(CliOptions &options) {
   if (options.showHelp || options.showVersion || options.verifyRequested ||
-      options.reproRequested)
+      options.verifyResultRequested || options.reproRequested)
     return;
   if (!options.hasMode)
     options.mode = MODE_DYNAMIC;

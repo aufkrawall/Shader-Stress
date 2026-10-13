@@ -50,6 +50,30 @@ def node_hash(left, right):
     return h.digest()
 
 
+def pad_hash():
+    return _tagged(DOM_PAD, b"SSPP").digest()
+
+
+def build_tree(leaf_hashes):
+    """Merkle levels (leaves first) padded to a power of two, as ProofTree::Build."""
+    n = 1
+    while n < len(leaf_hashes):
+        n <<= 1
+    levels = [list(leaf_hashes) + [pad_hash()] * (n - len(leaf_hashes))]
+    while len(levels[-1]) > 1:
+        below = levels[-1]
+        levels.append([node_hash(below[i], below[i + 1]) for i in range(0, len(below), 2)])
+    return levels
+
+
+def open_path(levels, index):
+    path = []
+    for level in levels[:-1]:
+        path.append(level[index ^ 1])
+        index >>= 1
+    return path
+
+
 def path_length(jobs):
     n, depth = 1, 0
     while n < jobs:

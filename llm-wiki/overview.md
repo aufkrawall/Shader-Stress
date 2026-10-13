@@ -42,7 +42,7 @@ ShaderStress, SelfTest, Gui, TerminalUtils), `launcher/` (cli_launcher.c). Other
 | `RateMeter.h` | Live jobs/s display: sliding window (benchmark 10 s, other modes 2 s) over 250 ms watchdog samples; heavy-tailed job sizes made 1 s windows swing ~±6% (simulated). Scores use benchmark minutes, not this |
 | `Platform.cpp` | Power request + 1 ms timer (Windows), throttling opt-out, FTZ/DAZ, crash handlers |
 | `PowerMeasure.cpp` | LHM `PowerReader.exe` sampling of package power, effective clock, temperature, Vcore (Windows, admin); reader-line parser + `Power sample` log format |
-| `Cli.h`, `CliArgs.cpp`, `CliRun.cpp`, `ShaderStress.cpp` | CLI parsing/help/wizard, commands + dashboard, entry points |
+| `Cli.h`, `CliArgs.cpp`, `CliRun.cpp`, `CliResult.cpp`, `ShaderStress.cpp` | CLI parsing/help/wizard, commands + dashboard, `--verify-result`, entry points |
 | `SelfTest.cpp` / `SelfTestAux.cpp` / `SelfTestPatterns.cpp` / `SelfTestProof.cpp` | `--self-test` in-binary unit tests (Aux: slot planner, RAM chains, I/O streamer round trip; Proof: SHA-256 vectors, work proof) |
 | `Gui.cpp` | Windows GDI UI |
 | `build.py` | Build orchestration (LLVM MinGW + Zig from `toolchains/`, optional native MSVC), sanitizers, symbols, archives |
