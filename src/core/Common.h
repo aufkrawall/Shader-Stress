@@ -657,17 +657,32 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l);
 #endif
 void DetectBestConfig();
 
-// Benchmark hash validation
+// Shareable benchmark hash codes (BenchHash.cpp): SS4 written, SS3 still decoded.
+// Obfuscated, not signed: the result file's work proof is what verifies a run.
 struct HashResult {
   bool valid = false;
+  int format = 0; // 3 (legacy: minute rates only) or 4
   uint8_t versionMajor = 0;
   uint8_t versionMinor = 0;
   uint8_t os = 0;   // 0=Windows, 1=Linux, 2=macOS, 3=Other
   uint8_t arch = 0; // 0=x86/x64, 1=ARM64
   uint8_t cpuHash = 0;
   uint64_t r0 = 0, r1 = 0, r2 = 0;
+  // SS4 only:
+  double onlineScore = 0; // jobs/s over the window, 0.01 resolution (0 = not yet known)
+  bool hasPower = false;
+  double avgWatts = 0;    // 0.1 W resolution
+  bool complete = false;  // full 180 s window
+  bool challenge = false; // run used a leaderboard challenge
+};
+struct BenchHashInput {
+  uint64_t r0 = 0, r1 = 0, r2 = 0; // GUI minute rates
+  double onlineScore = 0;          // <= 0: unknown (during the run)
+  double avgWatts = -1;            // <= 0: no power reading
+  bool complete = false;
+  bool challenge = false;
 };
 std::wstring GetOsName(uint8_t os);
 std::wstring GetArchNameFromCode(uint8_t arch);
-std::wstring GenerateBenchmarkHash(uint64_t r0, uint64_t r1, uint64_t r2);
+std::wstring GenerateBenchmarkHash(const BenchHashInput &in);
 HashResult ValidateBenchmarkHash(const std::wstring &hash);

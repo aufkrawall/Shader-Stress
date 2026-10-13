@@ -531,7 +531,7 @@ LRESULT CALLBACK HashDialogProc(HWND hwnd, UINT msg, WPARAM wParam,
 
     // Input label
     RECT labelRect = {S(20), S(40), S(380), S(60)};
-    DrawTextW(ps.hdc, L"Enter hash (format: SS3-XXXXXXXXXXXXXXXX):", -1, &labelRect,
+    DrawTextW(ps.hdc, L"Enter hash (SS4-... or legacy SS3-...):", -1, &labelRect,
               DT_LEFT);
 
     // Result area - extended to show all content
@@ -579,7 +579,7 @@ LRESULT CALLBACK HashDialogProc(HWND hwnd, UINT msg, WPARAM wParam,
               L"Arch: " + GetArchNameFromCode(g_DecodedHash.arch) + L"\n";
           g_HashResult +=
               L"CPU Hash: " + std::to_wstring(g_DecodedHash.cpuHash) + L"\n";
-          g_HashResult += L"Algorithm: Base62 + FNV1a Checksum\n\n";
+          g_HashResult += g_DecodedHash.format == 4 ? L"Format: SS4\n\n" : L"Format: legacy SS3\n\n";
 
           g_HashResult += L"Rates:\n";
           g_HashResult +=
@@ -588,6 +588,14 @@ LRESULT CALLBACK HashDialogProc(HWND hwnd, UINT msg, WPARAM wParam,
               L"R1: " + std::to_wstring(g_DecodedHash.r1) + L" Jobs/s\n";
           g_HashResult +=
               L"R2: " + std::to_wstring(g_DecodedHash.r2) + L" Jobs/s\n";
+          if (g_DecodedHash.format == 4 && g_DecodedHash.onlineScore > 0) {
+            g_HashResult += L"Online score: " + FmtFixed(g_DecodedHash.onlineScore, 2) + L" Jobs/s";
+            if (g_DecodedHash.hasPower)
+              g_HashResult += L" @ " + FmtFixed(g_DecodedHash.avgWatts, 1) + L" W = " +
+                              FmtFixed(g_DecodedHash.onlineScore / g_DecodedHash.avgWatts, 2) +
+                              L" Jobs/s/W";
+            g_HashResult += g_DecodedHash.complete ? L"\n" : L" (incomplete)\n";
+          }
 
           if (g_DecodedHash.versionMajor != APP_VERSION_MAJOR ||
               g_DecodedHash.versionMinor != APP_VERSION_MINOR) {

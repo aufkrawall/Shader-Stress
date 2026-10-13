@@ -66,7 +66,7 @@ ShaderStress.com --mode steady --isa avx2 --duration 600
 ShaderStress.com --mode steady --no-ram --no-io --no-decompress     (pure FP load on all threads)
 ShaderStress.com --mode corecycle --isa scalar --dwell 120          (per-core stability)
 ShaderStress.com --benchmark
-ShaderStress.com --verify SS3-XXXXXXXXXXXXXXXX
+ShaderStress.com --verify SS4-XXXXXXXXXXXXXXXXXXXXXX
 ShaderStress.com --repro 12345 1000 --isa avx2
 
 ./shaderstress --mode dynamic --duration 1800 --quiet

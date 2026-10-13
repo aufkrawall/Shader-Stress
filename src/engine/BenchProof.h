@@ -51,6 +51,7 @@ struct BenchResultSummary {
   double onlineScore = 0;   // jobs/s over the window
   double avgWatts = -1;
   std::string commitment;   // hex
+  std::wstring hash;        // final SS4 hash (also set as the app's bench hash)
 };
 
 // Freezes the record (jobs finishing later are ignored), builds the commitment

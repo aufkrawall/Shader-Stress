@@ -14,8 +14,9 @@
 - `--verify-result` recomputes sampled jobs (2-thread verify of a 2 s window:
   ~168 jobs, a few seconds); forged self-consistent files are rejected.
 - User: names are user-chosen display names, never the system account name.
-- Open: SS4 hash with power, user key pair (Phase 2), ARM64 bit-exactness,
-  Phase 2 server pieces.
+- SS4 hash (score + power + flags); hash code moved from Common.cpp to
+  `src/core/BenchHash.cpp`.
+- Open: user key pair (Phase 2), ARM64 bit-exactness, Phase 2 server pieces.
 
 ## 2026-10-13 — Upstream prompt-templates parity: security installer, discovery docs, tool-paths overrides
 

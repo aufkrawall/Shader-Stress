@@ -160,10 +160,20 @@ static int RunPerfStatsCommand() {
 }
 
 static int RunHashRoundtripCommand() {
-  const uint64_t r0 = 12345, r1 = 23456, r2 = 34567;
-  std::wstring hash = GenerateBenchmarkHash(r0, r1, r2);
+  BenchHashInput in;
+  in.r0 = 12345;
+  in.r1 = 23456;
+  in.r2 = 34567;
+  in.onlineScore = 270.42;
+  in.avgWatts = 110.3;
+  in.complete = true;
+  in.challenge = true;
+  std::wstring hash = GenerateBenchmarkHash(in);
   HashResult decoded = ValidateBenchmarkHash(hash);
-  if (!decoded.valid || decoded.r0 != r0 || decoded.r1 != r1 || decoded.r2 != r2) {
+  if (!decoded.valid || decoded.format != 4 || decoded.r0 != in.r0 || decoded.r1 != in.r1 ||
+      decoded.r2 != in.r2 || std::fabs(decoded.onlineScore - in.onlineScore) > 0.005 ||
+      !decoded.hasPower || std::fabs(decoded.avgWatts - in.avgWatts) > 0.05 ||
+      !decoded.complete || !decoded.challenge) {
     std::cerr << "Hash roundtrip FAILED: " << ToNarrow(hash) << '\n';
     return (int)CliExitCode::InvalidArguments;
   }
@@ -185,6 +195,24 @@ static int RunVerifyCommand(const CliOptions &options) {
             << "CPU Hash: " << (int)result.cpuHash << '\n'
             << "R0: " << result.r0 << " jobs/s\nR1: " << result.r1 << " jobs/s\nR2: "
             << result.r2 << " jobs/s\n";
+  if (result.format == 4) {
+    std::cout << "Online score: "
+              << (result.onlineScore > 0 ? ToNarrow(FmtFixed(result.onlineScore, 2)) + " jobs/s"
+                                         : std::string("n/a (hash taken during the run)"))
+              << '\n'
+              << "Avg CPU power: "
+              << (result.hasPower ? ToNarrow(FmtFixed(result.avgWatts, 1)) + " W"
+                                  : std::string("n/a"))
+              << '\n';
+    if (result.hasPower && result.onlineScore > 0)
+      std::cout << "Efficiency: " << ToNarrow(FmtFixed(result.onlineScore / result.avgWatts, 3))
+                << " jobs/s per W\n";
+    std::cout << "Window: " << (result.complete ? "complete 180 s" : "incomplete")
+              << " | Challenge: " << (result.challenge ? "yes" : "no") << '\n'
+              << "Note: hashes are not signed; the result file proves the run.\n";
+  } else {
+    std::cout << "Format: legacy SS3 (no online score or power)\n";
+  }
   return (int)CliExitCode::Success;
 }
 

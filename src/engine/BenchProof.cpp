@@ -189,6 +189,16 @@ BenchResultSummary FinishBenchProof(const BenchRunInfo &info) {
   sum.onlineScore = info.durationSec > 0 ? (double)sum.jobs / info.durationSec : 0.0;
   sum.avgWatts = info.power.AvgWatts();
   sum.commitment = DigestHex(commitment);
+  BenchHashInput hin;
+  hin.r0 = info.minuteRates[0];
+  hin.r1 = info.minuteRates[1];
+  hin.r2 = info.minuteRates[2];
+  hin.onlineScore = sum.onlineScore;
+  hin.avgWatts = sum.avgWatts;
+  hin.complete = info.complete;
+  hin.challenge = !challenge.empty();
+  sum.hash = GenerateBenchmarkHash(hin);
+  g_App.SetBenchHash(sum.hash);
 
   const BenchPowerStats &p = info.power;
   std::ostringstream j;
@@ -206,7 +216,7 @@ BenchResultSummary FinishBenchProof(const BenchRunInfo &info) {
     << ", \"complete\": " << (info.complete ? "true" : "false") << ", \"minuteRates\": ["
     << info.minuteRates[0] << ", " << info.minuteRates[1] << ", " << info.minuteRates[2]
     << "], \"jobs\": " << sum.jobs << ", \"onlineScore\": " << Fixed(sum.onlineScore, 3)
-    << ", \"errors\": " << info.errors << ", \"hash\": " << JsonQuote(ToNarrow(g_App.GetBenchHash()))
+    << ", \"errors\": " << info.errors << ", \"hash\": " << JsonQuote(ToNarrow(sum.hash))
     << "},\n";
   j << "  \"power\": {\"samples\": " << p.samples;
   if (p.samples) {

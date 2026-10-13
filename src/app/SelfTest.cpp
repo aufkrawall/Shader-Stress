@@ -682,11 +682,7 @@ void TestFormatting() {
             normalBench.options.workload == WL_SCALAR_SIM && steady.errors.empty() &&
             CliRunDurationSeconds(steady.options) == 7,
         "power window preserves normal benchmark and timed-run duration contracts");
-  std::wstring hash = GenerateBenchmarkHash(1, 2, 3);
-  HashResult hr = ValidateBenchmarkHash(hash);
-  Check(hr.valid && hr.r0 == 1 && hr.r1 == 2 && hr.r2 == 3 &&
-            hr.versionMajor == (APP_VERSION_MAJOR & 0xF),
-        "benchmark hash roundtrip");
+  // Benchmark hash (SS4 / legacy SS3): SelfTestProof.cpp TestBenchHash.
 }
 } // namespace
 

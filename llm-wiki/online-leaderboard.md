@@ -125,6 +125,17 @@ The GUI score remains the best 60 s minute (unchanged 180 s contract and SS3
 hash). The online score is the provable one: finished jobs over the whole 180 s
 cut divided by 180 (jobs/s), shown in the GUI as the online score.
 
+## Hash codes (src/core/BenchHash.cpp)
+
+SS4 = `SS4-` + 22 Base62 chars of 128 bits: hi = SS3 header + minute rates
+`[Major:4][Minor:4][OS:2][Arch:1][CPU:5][R0:16][R1:16][R2:16]`; lo =
+`[Score:22 (0.01 jobs/s)][Watts:13 (0.1 W, 0 = n/a)][Complete:1][Challenge:1]`
+`[Check:27]`, check = SHA-256("SS4H", hi, lo without check) low 27 bits; three
+Feistel rounds of `Mix64` obfuscate it. Minute hashes during the run carry
+score/power 0; the final one is set by `FinishBenchProof`. Legacy SS3 still
+decodes (self-test vector `SS3-N3SPo3OHZ3cRH9RF`). Not signed: anyone can mint
+a code; it is for sharing, the result file is the proof.
+
 ## User names (user requirement 2026-10-13)
 
 The leaderboard name is a free display name the user types when publishing;
@@ -136,8 +147,8 @@ contain user/host names (smoke test `_leaks_identity`).
 ## Planned phases
 
 1. Client (no accounts): primitives, run seed from `--challenge`, job recorder +
-   cut + commitment, average power, result file, `--verify-result` (done); SS4
-   hash with power (open). User key pair moved to Phase 2 (what is signed
+   cut + commitment, average power, result file, `--verify-result`, SS4 hash
+   (done). User key pair moved to Phase 2 (what is signed
    depends on the upload message format).
 2. Owner creates Cloudflare account, GitHub App, staging data repo; Worker,
    Actions validator, Pages leaderboard.

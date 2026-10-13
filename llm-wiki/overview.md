@@ -20,7 +20,8 @@ ShaderStress, SelfTest, Gui, TerminalUtils), `launcher/` (cli_launcher.c). Other
 
 | File | Purpose |
 |------|---------|
-| `Common.h/.cpp` | Shared types, `AppState g_App`, `RunOptions g_RunOpts`, `WorkAssignment` packing, formatting + UTF-8 (`ToNarrow`/`ToWide`) helpers, `MulHi64`, workload resolution, golden init, benchmark hash |
+| `Common.h/.cpp` | Shared types, `AppState g_App`, `RunOptions g_RunOpts`, `WorkAssignment` packing, formatting + UTF-8 (`ToNarrow`/`ToWide`) helpers, `MulHi64`, workload resolution, golden init |
+| `BenchHash.cpp` | Benchmark hash codes: SS4 (rates, online score, power, flags), legacy SS3 decode |
 | `Workloads.h` | Kernel API, tuning knobs (`SYNTH_BUF_KIB`, `SYNTH_ROUNDS`, `SYNTH_BLOCKS_*`), `JobContext`, `StopRequested()` |
 | `SynthKernel.inc` | ISA-generic kernel body (macro-parameterized; included per ISA) |
 | `SynthKernels.cpp` | Shared kernel helpers, 128-bit kernel (SSE2 / NEON / scalar), `RunComputeWorkload` dispatcher, `--perf-stats`, job context |

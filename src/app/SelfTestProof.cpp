@@ -6,6 +6,7 @@
 #include "core/Json.h"
 #include "engine/WorkProof.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <string>
 
@@ -281,6 +282,56 @@ void TestJson(Checker check) {
             JsonHex64(0x1234) == "\"0000000000001234\"",
         "json: writer quotes round-trip, fixed-width hex");
 }
+void TestBenchHash(Checker check) {
+  BenchHashInput in;
+  in.r0 = 1;
+  in.r1 = 2;
+  in.r2 = 65535;
+  in.onlineScore = 270.426;
+  in.avgWatts = 110.34;
+  in.complete = true;
+  in.challenge = true;
+  const std::wstring h = GenerateBenchmarkHash(in);
+  const HashResult r = ValidateBenchmarkHash(h);
+  check(h.size() == 26 && h.compare(0, 4, L"SS4-") == 0 && r.valid && r.format == 4 &&
+            r.r0 == 1 && r.r1 == 2 && r.r2 == 65535 && r.versionMajor == (APP_VERSION_MAJOR & 0xF) &&
+            std::fabs(r.onlineScore - 270.43) < 1e-9 && r.hasPower &&
+            std::fabs(r.avgWatts - 110.3) < 1e-9 && r.complete && r.challenge,
+        "bench hash: SS4 round trip keeps rates, online score (0.01), power (0.1 W), flags",
+        ToNarrow(h));
+  BenchHashInput during; // minute hash during the run: score and power unknown
+  during.r0 = 300;
+  const HashResult d = ValidateBenchmarkHash(GenerateBenchmarkHash(during));
+  BenchHashInput huge = in;
+  huge.r0 = 1u << 20;
+  huge.onlineScore = 1e9;
+  huge.avgWatts = 5000;
+  const HashResult c = ValidateBenchmarkHash(GenerateBenchmarkHash(huge));
+  check(d.valid && d.r0 == 300 && d.onlineScore == 0 && !d.hasPower && !d.complete &&
+            c.valid && c.r0 == 65535 && std::fabs(c.onlineScore - 41943.03) < 1e-6 &&
+            std::fabs(c.avgWatts - 819.1) < 1e-9,
+        "bench hash: unknown values encode as n/a, oversized values saturate");
+  int rejected = 0, tried = 0;
+  for (size_t pos = 4; pos < h.size(); ++pos) {
+    std::wstring t = h;
+    t[pos] = t[pos] == L'z' ? L'y' : L'z';
+    ++tried;
+    rejected += ValidateBenchmarkHash(t).valid ? 0 : 1;
+  }
+  check(rejected == tried, "bench hash: every single-character SS4 edit is rejected",
+        std::to_string(rejected) + "/" + std::to_string(tried));
+  check(!ValidateBenchmarkHash(L"SS4-zzzzzzzzzzzzzzzzzzzzzz").valid &&
+            !ValidateBenchmarkHash(h.substr(0, 25)).valid &&
+            !ValidateBenchmarkHash(L"SS5" + h.substr(3)).valid,
+        "bench hash: 128-bit overflow, short code and unknown prefix rejected");
+  // Legacy SS3 vector produced by v3.6.0 before SS4 (5700X brand hash = 5).
+  const HashResult legacy = ValidateBenchmarkHash(L"SS3-N3SPo3OHZ3cRH9RF");
+  check(legacy.valid && legacy.format == 3 && legacy.versionMajor == 3 &&
+            legacy.versionMinor == 6 && legacy.os == 0 && legacy.arch == 0 &&
+            legacy.cpuHash == 5 && legacy.r0 == 12345 && legacy.r1 == 23456 &&
+            legacy.r2 == 34567 && !ValidateBenchmarkHash(L"SS3-N3SPo3OHZ3cRH9RG").valid,
+        "bench hash: legacy SS3 codes still decode, edits rejected");
+}
 } // namespace
 
 void RunProofSelfTests(SelfCheckFn fn) {
@@ -290,4 +341,5 @@ void RunProofSelfTests(SelfCheckFn fn) {
   TestProofShape(check);
   TestProofVerify(check);
   TestJson(check);
+  TestBenchHash(check);
 }

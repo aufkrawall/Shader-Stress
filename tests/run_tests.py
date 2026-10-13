@@ -131,12 +131,17 @@ def test_self_test(b):
 
 def test_hash_roundtrip(b):
     ret, out, _ = run(b, ["--hash-roundtrip"])
-    check(ret == 0 and "roundtrip OK" in out, "--hash-roundtrip")
+    check(ret == 0 and "roundtrip OK: SS4-" in out, "--hash-roundtrip (SS4 with score and power)", out)
+    ret, out, _ = run(b, ["--verify", "SS3-N3SPo3OHZ3cRH9RF"])
+    check(ret == 0 and "R0: 12345 jobs/s" in out and "legacy SS3" in out,
+          "--verify still decodes a legacy SS3 hash", out)
 
 
 INVALID_ARGS = [
     (["--verify", "SS3-0000000000000000"], 4, "INVALID", "--verify invalid hash"),
     (["--verify", "not-a-hash"], 4, None, "--verify malformed"),
+    (["--verify", "SS4-zzzzzzzzzzzzzzzzzzzzzz"], 4, "INVALID", "--verify SS4 overflow"),
+    (["--verify", "SS4-0000000000000000000000"], 4, "INVALID", "--verify SS4 bad check bits"),
     (["--verify", ""], 4, None, "--verify empty"),
     (["--verify", "XX3-0000000000000000"], 4, None, "--verify bad prefix"),
     (["--nonexistent"], 2, None, "unknown option"),
@@ -692,6 +697,12 @@ def test_smoke_benchmark_proof(b):
           data["app"]["simModel"] == "v5" and not _leaks_identity(json.dumps(data)),
           "result file: incomplete scalar-sim window, challenge, usable proof, 256 openings",
           summary)
+    ret, vout, _ = run(b, ["--verify", bench["hash"]])
+    check(bench["hash"].startswith("SS4-") and ret == 0 and
+          "Online score: %.2f jobs/s" % bench["onlineScore"] in vout and
+          "Window: incomplete | Challenge: yes" in vout,
+          "result hash is SS4 and decodes to the file's online score and flags",
+          bench["hash"] + " " + vout)
     check(p["runSeed"] == "%016x" % rp.run_seed_from_challenge("smoke-proof-1"),
           "run seed is derived from the challenge (C++ and Python agree)", summary)
     problem, recompute = rp.check_result(data)

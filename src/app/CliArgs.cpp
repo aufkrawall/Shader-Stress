@@ -498,7 +498,7 @@ bool RunCliWizard(CliOptions &options) {
   if (!modeChoice) return false;
 
   if (*modeChoice == 5) {
-    auto hash = AskWizardText("Enter hash (SS3-XXXXXXXXXXXXXXXX): ");
+    auto hash = AskWizardText("Enter hash (SS4-... or legacy SS3-...): ");
     if (!hash) return false;
     options.verifyRequested = true;
     options.verifyHash = *hash;

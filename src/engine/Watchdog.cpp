@@ -50,9 +50,9 @@ static void FinishBenchmark(const BenchPowerStats &power) {
   else if (r1 >= r0 && r1 >= r2) g_App.benchWinner = 1;
   else g_App.benchWinner = 2;
 
-  std::wstring finalHash = GenerateBenchmarkHash(r0, r1, r2);
-  g_App.SetBenchHash(finalHash);
+  // The proof cut sets the final SS4 hash (online score + power).
   const BenchResultSummary proof = CutBenchProof(power, BENCHMARK_DURATION_SEC, true);
+  const std::wstring finalHash = proof.hash;
 
   std::wstringstream report;
   report << L"\n========================================\n";
@@ -191,8 +191,11 @@ void Watchdog() {
             uint64_t diff = g_App.shaders - benchIntervalStartShaders;
             g_App.benchRates[lastBenchIntervalIndex] = diff / 60;
             benchIntervalStartShaders = g_App.shaders;
-            std::wstring hash = GenerateBenchmarkHash(
-                g_App.benchRates[0], g_App.benchRates[1], g_App.benchRates[2]);
+            BenchHashInput in;
+            in.r0 = g_App.benchRates[0];
+            in.r1 = g_App.benchRates[1];
+            in.r2 = g_App.benchRates[2];
+            std::wstring hash = GenerateBenchmarkHash(in);
             g_App.SetBenchHash(hash);
             g_App.Log(L"Benchmark Minute " + std::to_wstring(lastBenchIntervalIndex + 1) +
                       L": " + FmtNum(g_App.benchRates[lastBenchIntervalIndex]) +
