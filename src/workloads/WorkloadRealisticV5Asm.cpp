@@ -12,6 +12,7 @@
 #include "workloads/WorkloadRealisticV5Alloc.h"
 #include "workloads/WorkloadRealisticV5Mach.h"
 #include "workloads/WorkloadRealisticV5Replica.h"
+#include <algorithm>
 #include <array>
 
 namespace simv5 {
@@ -317,8 +318,9 @@ uint64_t AssembleAndHash(Fn &f, Mach &m) {
   }
   m.bytes.resize((size_t)pc * 4 + 16);
   uint32_t *buf = reinterpret_cast<uint32_t *>(m.bytes.data()), *out = buf;
-  // SPI_SHADER_PGM_RSRC1/2-like header: register counts, shader statistics.
-  *out++ = ((m.vgprs + 3) / 4) | ((m.sgprs + 7) / 8) << 6 | 0xC0u << 12;
+  // SPI_SHADER_PGM_RSRC1/2-like header: register counts, scratch dwords per
+  // lane (spills), shader statistics.
+  *out++ = ((m.vgprs + 3) / 4) | ((m.sgprs + 7) / 8) << 6 | 0xC0u << 12 | std::min(m.scratchDwords, 0xFFFu) << 20;
   *out++ = (uint32_t)m.code.size() | f.info.stores << 20;
   *out++ = f.info.phis | f.info.divergent << 16;
   *out++ = (uint32_t)f.info.inputsRead ^ (uint32_t)(f.info.inputsRead >> 32);

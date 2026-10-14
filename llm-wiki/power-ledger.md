@@ -321,6 +321,23 @@ CPU/steady-only rankings as proof of a global optimum.
 
 Newest first. Copy the template.
 
+### P073 — V5 M7: real spill / reload code (power not measured)
+
+- Date: 2026-10-14. Type: workload realism (external audit: "spilling is
+  not fully modeled"; full register files left temporaries on s0 / v0).
+- Change: allocator rounds with spill weights; spilled temporaries get
+  scratch MUBUF (VGPR) or v_writelane / v_readlane (SGPR) code, interval
+  slot sharing (see opt-audit M7). Self-test golden (42, 1000) unchanged
+  (no spilling shader); new corpus golden `0x043733173e3ac8ef`
+  (Zig/LLVM/MSVC identical). Corpus: 524 spilled temporaries (492 SGPR),
+  701 stores, 2297 reloads (1.3% of machine instructions), 10 extra rounds.
+- `--perf-stats` (single thread, two alternating runs each, 5700X):
+  6404 / 6872 -> 6999 / 7333 cycles/complexity (+7-9%); regalloc phase
+  10% -> 17%; 2 of 32 shaders spill.
+- Expected: power roughly unchanged (pointer/bitset-heavy allocator work is
+  the least power-dense part, P062-P064); lower scores.
+- Result: **not measured** (no power session run for this change).
+
 ### P072 — V5 M6: 8 code replicas of the hot workers (~110 W, user reading)
 
 - Date: 2026-10-07. Type: workload realism (benchmark validity: real

@@ -173,6 +173,12 @@ struct SimV5Diag {
   uint64_t demandSgprPeak = 0, demandVgprPeak = 0; // register demand (max over shaders, dwords)
   uint64_t wavesSum = 0;                        // occupancy (waves per SIMD) summed over shaders
   uint64_t mschedMoved = 0, mschedDistance = 0, mschedScanned = 0; // machine scheduler: loads moved / slots / visited
+  uint64_t spillsSgpr = 0;                      // spilled SGPR temporaries (of `spills`)
+  uint64_t spillStores = 0, spillReloads = 0;   // spill code: scratch stores / v_writelane, loads / v_readlane
+  uint64_t spillRounds = 0;                     // extra allocation rounds after rewriting spills
+  uint64_t scratchPeak = 0, laneSlotsPeak = 0;  // per shader: scratch dwords per lane / SGPR lane slots
+  uint64_t spillFailures = 0, spillErrors = 0;  // diag (must stay 0): unspillable pressure / bad slot reads
+  uint64_t spillOffsetOverflow = 0;             // scratch offsets beyond MUBUF's 12 bits (must stay 0)
   uint64_t corpusValues = 0, corpusUnused = 0; // generated values / values without a use
   uint64_t phaseNs[kSimV5Phases] = {};  // wall time per phase
   bool aborted = false;
@@ -186,6 +192,9 @@ uint32_t RunRealisticCompilerSimV5MachineTest();
 uint32_t RealisticV5CodeReplicas();
 // Register demand and machine scheduler on hand-built code: failed-check bits.
 uint32_t RunRealisticCompilerSimV5SchedTest();
+// Spilling on hand-built code above both register files (spill code,
+// slot sharing, simulated register contents): failed-check bits.
+uint32_t RunRealisticCompilerSimV5SpillTest();
 // Loop unrolling on a hand-built counted loop (values leaving the loop, exit
 // phis): failed-check bits.
 uint32_t RunRealisticCompilerSimV5LoopTest();

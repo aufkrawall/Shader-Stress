@@ -1,5 +1,25 @@
 # Recent Changes Log
 
+## 2026-10-14 — Realistic V5: real register spilling (M7, P073)
+
+- Trigger: external realism audit (pasted by the user) found that a full
+  register file only marked temporaries spilled and encoded s0 / v0; user
+  asked to implement real spill/reload insertion.
+- Done: allocation rounds with spill weights (`..Ra.cpp`), spill rewrite /
+  slots / patching / slot-dataflow validator / unit test
+  (`..Spill.cpp`), new machine ops `v_readlane_b32`, `v_writelane_b32`,
+  `p_start_linear_vgpr`, scratch dwords in the program header, `spill=`
+  stats + `--perf-stats` line, corpus golden `0x043733173e3ac8ef`.
+  Details: [opt-audit.md](../opt-audit.md) M7, ledger P073.
+- Corpus: 524 spilled temps (492 SGPR), 2297 reloads, 0 validator errors;
+  `--perf-stats` +7-9% cycles/complexity. The (42, 1000) golden is unchanged
+  because that job compiles no spilling shader, but benchmark jobs with
+  large shaders change: Scalar (Realistic) scores and job results differ
+  from earlier builds (`simModel` stays `v5`; no leaderboard results exist yet).
+- Open: power not measured; ARM64 bit-exactness of the new corpus golden
+  unverified (x64 Zig/LLVM/MSVC identical); possible pre-existing phi-copy /
+  terminator-range register overlap (opt-audit M7, unverified).
+
 ## 2026-10-13 — Online leaderboard Phase 1: verifiable benchmark results
 
 - User goal: free, account-less online leaderboard for scalar-sim (V5) with

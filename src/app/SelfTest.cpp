@@ -130,7 +130,11 @@ std::string SimV5Stats(const SimV5Diag &d) {
          " pool=" + std::to_string(d.instPoolPeak) + " demand=" + std::to_string(d.demandSgprPeak) + "/" +
          std::to_string(d.demandVgprPeak) + " waves=" + std::to_string(d.wavesSum) +
          " msched=" + std::to_string(d.mschedMoved) + "/" + std::to_string(d.mschedDistance) + "/" +
-         std::to_string(d.mschedScanned);
+         std::to_string(d.mschedScanned) + " spill=" + std::to_string(d.spillsSgpr) + "s/" +
+         std::to_string(d.spillStores) + "st/" + std::to_string(d.spillReloads) + "ld/" +
+         std::to_string(d.spillRounds) + "r scratch=" + std::to_string(d.scratchPeak) +
+         " lanes=" + std::to_string(d.laneSlotsPeak) + " spillErrors=" + std::to_string(d.spillErrors) + "/" +
+         std::to_string(d.spillFailures) + "/" + std::to_string(d.spillOffsetOverflow);
 }
 
 void TestRealisticV5() {
@@ -173,6 +177,13 @@ void TestRealisticV5() {
   const uint32_t sc = RunRealisticCompilerSimV5SchedTest();
   Check(sc == 0, "realistic V5 register demand + scheduler: SMEM/VMEM hoisting, dependencies, exec, occupancy limit",
         "failed checks " + std::to_string(sc));
+  // Regression: a full register file used to leave temporaries without a
+  // register (encoded as s0 / v0, no spill code); now they are stored after
+  // the definition and reloaded before every use (scratch for VGPRs, linear
+  // VGPR lanes for SGPRs).
+  const uint32_t sp = RunRealisticCompilerSimV5SpillTest();
+  Check(sp == 0, "realistic V5 spilling: scratch / lane spill code, slot reuse, simulated register contents, encodings",
+        "failed checks " + std::to_string(sp));
   // Regression (review of 7917db4): unrolling left exit-block phis on the
   // first iteration's copy; structural IR validation cannot see that.
   const uint32_t lt = RunRealisticCompilerSimV5LoopTest();
@@ -196,7 +207,7 @@ void TestRealisticV5() {
                     d.machErrors == 0 && d.unselected == 0 && d.machInsts > d.nodes / 2 &&
                     d.waitcnts > 0 && d.literals > 0 && d.copies > 0 && d.swaps > 0 &&
                     d.vgprPeak > 8 && d.sgprPeak > 8 && d.sgprPeak <= 101 && d.vgprPeak <= 256 &&
-                    d.spills * 100 < d.machInsts &&
+                    d.spills * 100 < d.machInsts && d.spillFailures == 0 && d.spillErrors == 0 &&
                     // ACO-style back end: demand-bounded load scheduling, occupancy, instruction pool
                     // (instructions no longer come from the thread heap: P069 scattered them)
                     d.mschedMoved > 0 && d.mschedScanned >= d.mschedDistance &&
@@ -208,10 +219,18 @@ void TestRealisticV5() {
   // Every corpus shader decodes and fits the arena bound (overflow = memory
   // corruption in the benchmark).
   SimV5Diag all;
-  RunRealisticCompilerSimV5AllShaders(&all);
+  const uint64_t corpusGolden = RunRealisticCompilerSimV5AllShaders(&all);
+  // The (42, 1000) golden above compiles no shader that spills; this one pins
+  // the spill code of the corpus's large shaders across compilers too.
+  Check(corpusGolden == 0x043733173e3ac8efull, "realistic V5 corpus golden checksum incl. spilling shaders (all compilers)",
+        Hex(corpusGolden));
   Check(all.readErrors == 0 && all.irErrors == 0 && all.arenaOverflows == 0 && all.arenaPeak <= all.arenaCap &&
             all.functions >= all.corpusShaders / 32 && all.corpusShaders >= 4000 &&
-            all.branchesFolded > 0 && all.deadBlocks > 0 && all.machErrors == 0 && all.unselected == 0,
+            all.branchesFolded > 0 && all.deadBlocks > 0 && all.machErrors == 0 && all.unselected == 0 &&
+            // spilled shaders get real spill code; every reload reads its slot
+            all.spills > 0 && all.spillsSgpr > 0 && all.spillStores >= all.spills &&
+            all.spillReloads >= all.spills && all.spillFailures == 0 && all.spillErrors == 0 &&
+            all.spillOffsetOverflow == 0,
         "realistic V5 corpus: every shader decodes, IR validates, arena bound holds, spec constants fold branches",
         SimV5Stats(all));
   // Regression: the generator once dropped values (pending overflow, if-arm

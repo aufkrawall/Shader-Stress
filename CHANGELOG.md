@@ -87,7 +87,15 @@ Target version: 3.6.0 (`VERSION`).
   instruction caches and stronger front ends are rewarded as in real shader
   compiles; results are unchanged, scores drop by roughly 7-9% on a Ryzen 7
   5700X (single-thread `--perf-stats`). Power stays at about 110 W (user's
-  manual test, not a paired comparison).
+  manual test, not a paired comparison). Register spilling is now real:
+  when a shader needs more registers than the GPU has, the compiler stores
+  values to scratch memory (vector registers) or to lanes of a reserved
+  vector register (scalar registers) and reloads them before each use,
+  instead of silently reusing register 0. Large shaders now pay a real
+  compiler's spill cost (extra allocation rounds, liveness and spill code:
+  about 1.3% more machine instructions over the corpus); Scalar (Realistic)
+  results and scores change again, by roughly 7-9% fewer jobs per second on
+  a Ryzen 7 5700X (single-thread `--perf-stats`). Power effect not measured.
 
 - **Redundant job verification.** Every compute job is executed twice, normally on two different cores, and the results are compared. On a mismatch the job is re-run to name the faulty CPU, and the log gives a `--repro` command.
 - **Per-CPU error attribution** in the GUI, CLI dashboard, final results and log ("Error CPUs: CPU 6 (core 3) x2").

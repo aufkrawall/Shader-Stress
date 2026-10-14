@@ -420,5 +420,12 @@ NOINLINE void RunPerfStats() {
          d.mschedMoved ? (double)d.mschedDistance / d.mschedMoved : 0.0, d.mschedScanned / fns,
          d.wavesSum / fns, (unsigned long long)d.demandSgprPeak, (unsigned long long)d.demandVgprPeak,
          (unsigned long long)(d.instPoolPeak >> 10));
+  printf("              spills: temps=%llu (sgpr %llu) stores=%llu reloads=%llu (%.2f%% of insts) "
+         "extra-rounds=%llu scratch peak=%llu dwords lanes peak=%llu failures=%llu overflow=%llu\n",
+         (unsigned long long)d.spills, (unsigned long long)d.spillsSgpr, (unsigned long long)d.spillStores,
+         (unsigned long long)d.spillReloads,
+         d.machInsts ? 100.0 * (d.spillStores + d.spillReloads) / d.machInsts : 0.0,
+         (unsigned long long)d.spillRounds, (unsigned long long)d.scratchPeak, (unsigned long long)d.laneSlotsPeak,
+         (unsigned long long)d.spillFailures, (unsigned long long)d.spillOffsetOverflow);
   fflush(stdout);
 }

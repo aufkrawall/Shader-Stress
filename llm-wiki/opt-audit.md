@@ -1,6 +1,6 @@
 # Power / Heat Design ("opt-audit")
 
-Last verified: 2026-10-06. Stale-risk: medium (P058 128-bit far stream + P045 wide far pair adopted — see [power-ledger.md](power-ledger.md); scalar/avx2 targets in band, realistic target unmet inside the pinned sim source; AVX2 run variability unresolved; codegen verified by disassembly).
+Last verified: 2026-10-14 (V5 M7 spilling section; rest 2026-10-06). Stale-risk: medium (P058 128-bit far stream + P045 wide far pair adopted — see [power-ledger.md](power-ledger.md); scalar/avx2 targets in band, realistic target unmet inside the pinned sim source; AVX2 run variability unresolved; codegen verified by disassembly).
 History before 3.6.0: [log/archive/opt-audit-2026-05-to-06.md](log/archive/opt-audit-2026-05-to-06.md) — its power comparisons are confounded (kernels ran on `inf`).
 
 2026-10-04 protocol correction: older short/steady-mode power deltas and compiler
@@ -190,6 +190,39 @@ Intel P/E cores and ARM64, while every result stays verifiable. Principles:
   exe +0.59 MB, `--perf-stats` +7-9% cycles/complexity on the 5700X
   (front-end misses, as in real compilers). Larger footprints: raise
   kReplicas (16 ~ 1.3 MB).
+  **M7 spilling (P073, 2026-10-14, power not measured):** before, a full
+  register file only marked the temporary `kPhysSpill` and `Code()` encoded
+  s0 / v0 (no spill code). Now `AllocateRegisters` (`..Ra.cpp`) runs rounds:
+  `ScanRegisters` spills the live temporary of the class with the lowest
+  spill weight (uses / interval length, LLVM-like; first version picked the
+  latest end: 13.4k reloads on the corpus vs 2.3k), `RewriteSpills`
+  (`..Spill.cpp`) stores after the definition (phi defs after the phis,
+  shader inputs after the scratch descriptor) and reloads into a new
+  `kSpillReload` temporary before every use (phi operands before the
+  predecessor's terminator), `MachineLiveness`, next round (<= 6; spill
+  code is never spilled again). VGPRs: `buffer_store/load_dword` with a
+  scratch descriptor `s_load_dwordx4` from s[0:1] after the inputs, 12-bit
+  byte offsets; SGPRs: `v_writelane/v_readlane_b32` on linear VGPRs
+  (`p_start_linear_vgpr`, interval forced to the program end). Slots shared
+  by interval scan in original positions (`MInst::pad`, strict `<`).
+  `FinishSpills` patches offsets / lanes; header word 0 bits 20+ = scratch
+  dwords. Invariants: spill code carries the spilled temp in `MInst::aux`;
+  temporaries with `spill != kSpillNone` are never victims; `MTemp::def` is
+  the first definition (reloads of wide temps define several dwords).
+  Diagnostics: `ValidateSpills` (diag runs: slot contents over the linear
+  CFG, every reload checked; a slot-sharing mutation gave 2042 errors),
+  `ValidateMachine` after allocation, stats `spill=` in self-test lines and
+  a `spills:` line in `--perf-stats`, trace knob `SIMV5_SPILL_TRACE`.
+  Self-tests: `RunRealisticCompilerSimV5SpillTest` (hand-built pressure
+  above both files: spill code, slot reuse, simulated register / scratch /
+  lane contents, encodings 0xD28A / 0xD289 / MUBUF), corpus checks
+  (`spillErrors/spillFailures/spillOffsetOverflow == 0`), corpus golden.
+  Limits: the validator checks slots only (not register contents across
+  control flow; VGPR lanes under exec masks are not modeled). Open question
+  (unverified, from reading the allocator): phi copies are emitted at the
+  predecessor's terminator while phi definitions start in the successor,
+  so a copy may target a register still read in the terminator range
+  (pre-existing; spill reloads for terminator operands sit after the copies).
 - LZ decompression: real decoder (overlapping matches, wild copies) + per-64-byte DIV in
   the verification hash. Targets the failure class of game-asset decompression crashes
   on degraded/unstable cores.

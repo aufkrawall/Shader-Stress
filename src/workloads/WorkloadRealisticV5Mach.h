@@ -108,14 +108,14 @@ enum MFlags : uint16_t {
   X(v_med3_f32, kFVop3, 0x1D6, kMFloat) X(v_lshl_add_u32, kFVop3, 0x1FD, 0)              \
   X(v_add3_u32, kFVop3, 0x1FF, 0) X(v_mul_lo_u32, kFVop3, 0x285, kMComm)                 \
   X(v_mul_hi_u32, kFVop3, 0x286, kMComm) X(v_mul_hi_i32, kFVop3, 0x287, kMComm)          \
-  X(v_bcnt_u32_b32, kFVop3, 0x28B, 0)                                                      \
+  X(v_readlane_b32, kFVop3, 0x289, 0) X(v_writelane_b32, kFVop3, 0x28A, 0)                   X(v_bcnt_u32_b32, kFVop3, 0x28B, 0)                                                      \
   X(v_interp_p1_f32, kFVintrp, 0, kMFloat) X(v_interp_p2_f32, kFVintrp, 1, kMFloat)       \
   X(buffer_load_dword, kFMubuf, 0x14, kMVmem) X(buffer_load_dwordx4, kFMubuf, 0x17, kMVmem) \
   X(buffer_store_dword, kFMubuf, 0x1C, kMVmem | kMStore)                                   \
   X(image_load, kFMimg, 0x00, kMVmem) X(image_sample, kFMimg, 0x20, kMVmem)               \
   X(exp, kFExp, 0, kMExpCnt | kMStore)                                                     \
   X(p_startpgm, kFPseudo, 0, 0) X(p_phi, kFPseudo, 1, 0) X(p_parallelcopy, kFPseudo, 2, 0) \
-  X(p_create_vector, kFPseudo, 3, 0) X(p_as_uniform, kFPseudo, 4, 0)
+  X(p_create_vector, kFPseudo, 3, 0) X(p_as_uniform, kFPseudo, 4, 0)                       X(p_start_linear_vgpr, kFPseudo, 5, 0)
 
 enum MOp : uint16_t {
 #define SIMV5_MENUM(name, fmt, code, flags) m_##name,
@@ -165,8 +165,8 @@ struct MInst {
   uint32_t block;        // machine block
   uint16_t pdef[2];      // register source codes after allocation
   uint16_t pop[4];
-  uint32_t aux;          // branch target machine block
-  uint32_t pad;
+  uint32_t aux;          // branch target machine block; spill code: the spilled temporary
+  uint32_t pad;          // register allocation: original position (spill code: its anchor's)
 };
 static_assert(sizeof(MInst) == 64, "machine instructions are one cache line");
 
@@ -215,8 +215,18 @@ private:
 constexpr uint8_t kMfOffset = 1, kMfOffen = 2, kMfDone = 4, kMfVm = 8, kMfGlc = 16;
 
 enum RegClass : uint8_t { kSgpr, kVgpr };
+// Spilling (WorkloadRealisticV5Spill.cpp): only kSpillNone temporaries may be
+// chosen; the others have short ranges or must stay in registers.
+enum SpillState : uint8_t {
+  kSpillNone,    // ordinary temporary
+  kSpillPending, // chosen by the current allocation round, not yet rewritten
+  kSpillDone,    // rewritten: register only from its definition to the stores
+  kSpillReload,  // reload in front of a use (reloadOf: the spilled temporary)
+  kSpillLinear,  // VGPR whose lanes hold spilled SGPRs (live for the whole program)
+  kSpillRsrc,    // scratch buffer descriptor of VGPR spills
+};
 struct MTemp {
-  uint32_t def;      // defining instruction (index at selection)
+  uint32_t def;      // defining instruction (first definition)
   uint32_t end;      // live-range end (instruction position)
   uint32_t start;
   uint32_t hint;     // preferred register (kNone)
@@ -224,7 +234,11 @@ struct MTemp {
   uint8_t cls, size; // RegClass, dwords
   uint32_t uses;
   uint32_t fixed;    // precolored register (kNone)
-  uint32_t pad;
+  uint32_t pad;      // allocator: released flag
+  uint8_t spill;     // SpillState
+  uint32_t slot;     // spilled: first scratch dword (VGPR) / lane slot (SGPR)
+  uint32_t obeg, oend; // spilled: live range in original instruction positions (MInst::pad)
+  uint32_t reloadOf; // kSpillReload: the spilled temporary
 };
 
 // Machine blocks form the linear CFG (what executes: both sides of a
@@ -275,6 +289,15 @@ struct Mach {
   uint32_t demandS = 0, demandV = 0; // program maximum (occupancy)
   uint32_t waves = 0;                // waves per SIMD the register demand allows
   uint32_t sgprs = 0, vgprs = 0;     // registers used (shader resource descriptor)
+  // Spilling: scratch descriptor, linear VGPRs for SGPR lanes, slot use.
+  struct PhiReload {
+    uint32_t pred, temp, k, reload;
+    MInst *phi;
+  };
+  uint32_t spillRsrc = kNone;
+  uint32_t scratchDwords = 0, laneSlots = 0;
+  std::vector<uint32_t> spillLanes, spillOrder, slotEnd;
+  std::vector<PhiReload> phiReloads;
 };
 
 inline void BeginCompile(Mach &m) { // drop the previous compile's instructions
@@ -287,7 +310,10 @@ void OptimizeMachine(Fn &f, Mach &m);     // labels, constants / modifiers, comb
 void MachineLiveness(Fn &f, Mach &m);     // block live-in / live-out bitsets (linear CFG)
 void ComputeRegisterDemand(Fn &f, Mach &m); // liveness + per-instruction demand + occupancy
 void ScheduleMachine(Fn &f, Mach &m);     // ACO-style SMEM / VMEM hoisting within the demand limit
-void AllocateRegisters(Fn &f, Mach &m);   // linear scan (needs MachineLiveness)
+void AllocateRegisters(Fn &f, Mach &m);   // linear scan + spilling rounds (needs MachineLiveness)
+void RewriteSpills(Fn &f, Mach &m);       // spill stores after definitions, reloads before uses
+void FinishSpills(Fn &f, Mach &m);        // final slots: scratch offsets, lanes, linear VGPRs
+uint32_t ValidateSpills(const Fn &f, const Mach &m); // diag: every reload reads its temporary's slot
 void LowerToHw(Fn &f, Mach &m);           // phis / parallel copies / pseudos -> moves
 void InsertWaitcnt(Fn &f, Mach &m);       // s_waitcnt from outstanding counters
 uint64_t AssembleAndHash(Fn &f, Mach &m); // GFX9 encodings, branch offsets, hash

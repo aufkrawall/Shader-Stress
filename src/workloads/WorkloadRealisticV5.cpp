@@ -241,6 +241,7 @@ uint64_t CompileShader(ThreadState &t, const Corpus &corpus, const ShaderRef &s,
   ValidateMach(f, m, "machine scheduling");
   RunPhase(kPhaseRegAlloc, ar, [&] { AllocateRegisters(f, m); });
   clock.Lap(f.st, kPhaseRegAlloc);
+  ValidateMach(f, m, "register allocation");
   uint64_t acc = 0;
   RunPhase(kPhaseEmit, ar, [&] {
     LowerToHw(f, m);

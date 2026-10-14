@@ -3,7 +3,9 @@
 // register_allocation and lower_to_hw_instr in spirit): dense-bitset block
 // liveness over temporaries with phi operands live out of their machine
 // predecessor, single-interval linear scan per register file with dword
-// alignment, precolored shader inputs, phi affinity hints and kill reuse,
+// alignment, precolored shader inputs, phi affinity hints and kill reuse;
+// a full register file spills the live interval with the lowest spill weight
+// and the round repeats on the rewritten code (WorkloadRealisticV5Spill.cpp);
 // then phis become parallel copies at the end of each predecessor (critical
 // edges were split at selection), sequenced with swap cycles.
 #include "workloads/WorkloadRealisticV5Mach.h"
@@ -138,16 +140,29 @@ uint16_t Code(const Mach &m, uint32_t o, uint32_t &literal) {
 }
 } // namespace
 
-// Needs MachineLiveness of the current code (ComputeRegisterDemand; the
-// machine scheduler only moves instructions within blocks, so block live sets
-// stay valid).
-void AllocateRegisters(Fn &f, Mach &m) {
+namespace {
+constexpr uint32_t kMaxSpillRounds = 6;
+
+// Spill weight uses / (end - start + 1); a lower weight is the cheaper spill.
+inline bool Cheaper(const MTemp &a, const MTemp &b) {
+  const uint64_t wa = (uint64_t)a.uses * (b.end - b.start + 1), wb = (uint64_t)b.uses * (a.end - a.start + 1);
+  return wa != wb ? wa < wb : a.end > b.end;
+}
+
+// One linear-scan round over the current code. A register file that is full
+// spills the live temporary of that class with the lowest spill weight (uses
+// per instruction of its interval, as LLVM's spill weights; ties: the later
+// end), the one being allocated included; spilled temporaries are rewritten by
+// RewriteSpills and the next round allocates the short ranges left over.
+// Returns true when this round chose new spills.
+bool ScanRegisters(Fn &f, Mach &m) {
   const uint32_t nt = (uint32_t)m.temps.size(), words = m.liveWords;
   // Intervals: definition to last use; live-out extends to the block end.
   for (uint32_t t = 0; t < nt; ++t) {
     MTemp &x = m.temps[t];
     x.start = x.end = x.def == kNone ? 0 : x.def;
     x.pad = 0;
+    x.uses = 0;
   }
   for (uint32_t b = 0; b < m.blocks.size(); ++b) {
     const MBlock &mb = m.blocks[b];
@@ -155,12 +170,15 @@ void AllocateRegisters(Fn &f, Mach &m) {
       const MInst &mi = m.code[i];
       if (mi.op == m_p_phi) {
         if (IsTempOp(mi.defs[0])) m.temps[TempOf(mi.defs[0])].start = mb.start;
+        for (uint32_t k = 0; k < mi.nops; ++k) // copies at the end of the predecessor
+          if (IsTempOp(mi.ops[k])) m.temps[TempOf(mi.ops[k])].uses++;
         continue;
       }
       for (uint32_t k = 0; k < mi.nops; ++k)
         if (IsTempOp(mi.ops[k])) {
           MTemp &x = m.temps[TempOf(mi.ops[k])];
           x.end = std::max(x.end, i);
+          x.uses++;
         }
     }
     const uint64_t *out = &m.liveOut[(size_t)b * words];
@@ -171,6 +189,8 @@ void AllocateRegisters(Fn &f, Mach &m) {
         x.end = std::max(x.end, last);
       }
   }
+  // Linear VGPRs hold SGPR lanes across all control flow (ACO's linear VGPR).
+  for (uint32_t t : m.spillLanes) m.temps[t].end = m.code.size() ? (uint32_t)m.code.size() - 1 : 0;
   // Phi affinity: a phi and its operands prefer one register (no copy).
   for (const MInst &mi : m.code) {
     if (mi.op != m_p_phi || !IsTempOp(mi.defs[0])) continue;
@@ -184,12 +204,25 @@ void AllocateRegisters(Fn &f, Mach &m) {
   Files files{};
   files.Mark(kSgpr, kSgprScratch, 128 - kSgprScratch, true); // scratch, flat_scratch, xnack, vcc, m0, exec, ...
   uint32_t nactive = 0;
+  bool spilled = false;
   m.sgprs = m.vgprs = 0;
   auto release = [&](uint32_t t) {
     MTemp &x = m.temps[t];
     if (x.pad || x.phys == kPhysSpill) return;
     x.pad = 1;
     files.Mark(x.cls, x.cls == kSgpr ? x.phys : x.phys - kRegVgpr, x.size, false);
+  };
+  auto spill = [&](uint32_t t) { // whole interval: stored after the definition, reloaded at every use
+    MTemp &x = m.temps[t];
+    release(t);
+    x.pad = 1;
+    x.phys = kPhysSpill;
+    x.spill = kSpillPending;
+    x.obeg = m.code[x.start].pad;
+    x.oend = m.code[x.end].pad;
+    f.st.spills++;
+    if (x.cls == kSgpr) f.st.spillsSgpr++;
+    spilled = true;
   };
   auto allocate = [&](uint32_t t) {
     MTemp &x = m.temps[t];
@@ -203,12 +236,26 @@ void AllocateRegisters(Fn &f, Mach &m) {
                          : ht.phys == kPhysSpill ? kPhysSpill : ht.phys + ((x.hint >> 24) & 0x3F);
       if (h != kPhysSpill && h >= base && h - base + x.size <= limit && files.Free(x.cls, h - base, x.size)) r = h - base;
     }
-    for (uint32_t c = 0; r == kNone && c + x.size <= limit; c += align)
-      if (files.Free(x.cls, c, x.size)) r = c;
-    if (r == kNone) {
-      x.phys = kPhysSpill;
-      f.st.spills++;
-      return;
+    for (;;) {
+      for (uint32_t c = 0; r == kNone && c + x.size <= limit; c += align)
+        if (files.Free(x.cls, c, x.size)) r = c;
+      if (r != kNone) break;
+      // Register file full: spill the live temporary with the lowest weight.
+      // The new definition's interval still lies ahead: count it from here.
+      uint32_t v = x.spill == kSpillNone ? t : kNone;
+      for (uint32_t k = 0; k < nactive; ++k) {
+        const uint32_t a = m.heap[k];
+        const MTemp &y = m.temps[a];
+        if (y.pad || y.cls != x.cls || y.spill != kSpillNone) continue;
+        if (v == kNone || Cheaper(y, m.temps[v])) v = a;
+      }
+      if (v == kNone) { // nothing spillable (diag: must stay 0)
+        x.phys = kPhysSpill;
+        f.st.spillFailures++;
+        return;
+      }
+      spill(v);
+      if (v == t) return;
     }
     files.Mark(x.cls, r, x.size, true);
     x.phys = (uint16_t)(base + r);
@@ -229,6 +276,31 @@ void AllocateRegisters(Fn &f, Mach &m) {
         if (m.temps[t].start == i || mi.op == m_p_phi) allocate(t);
       }
   }
+  return spilled;
+}
+} // namespace
+
+// Needs MachineLiveness of the current code (ComputeRegisterDemand; the
+// machine scheduler only moves instructions within blocks, so block live sets
+// stay valid). Rounds: allocate; if registers ran out, rewrite the chosen
+// temporaries with spill code, recompute liveness and allocate again (the
+// spill code's short ranges can force further spills).
+void AllocateRegisters(Fn &f, Mach &m) {
+  m.spillRsrc = kNone;
+  m.spillLanes.clear();
+  m.scratchDwords = m.laneSlots = 0;
+  for (uint32_t i = 0; i < m.code.size(); ++i) m.code[i].pad = i; // original positions (spill slot ranges)
+  for (uint32_t round = 0; ScanRegisters(f, m); ++round) {
+    if (round + 1 == kMaxSpillRounds) { // keeps the base-register fallback in Code() (diag: must stay 0)
+      f.st.spillFailures++;
+      break;
+    }
+    RewriteSpills(f, m);
+    MachineLiveness(f, m);
+    f.st.spillRounds++;
+  }
+  FinishSpills(f, m);
+  if (f.diag) f.st.spillErrors += ValidateSpills(f, m);
   // Register codes into the instructions.
   for (MInst &mi : m.code) {
     uint32_t lit = 0;
@@ -387,7 +459,7 @@ void HwLowering::Run() {
       }
       const MInst &mi = m_.code[i];
       switch (mi.op) {
-      case m_p_startpgm: case m_p_phi: break;
+      case m_p_startpgm: case m_p_phi: case m_p_start_linear_vgpr: break;
       case m_p_create_vector: {
         uint32_t n = 0;
         for (uint32_t k = 0; k < mi.nops; ++k)
