@@ -115,6 +115,44 @@ void TestRandomChains(SelfCheckFn check) {
         "ram: random reads per pass (words/32, min 4096)");
 }
 
+// Regression: VerifyPattern re-read a chunk after a hit and returned 0 when
+// the re-read was clean, so a fault that showed in one read only was lost.
+// The scan buffer carries the fault, the re-scan buffer is the clean memory.
+void TestTransientRead(SelfCheckFn check) {
+  auto Check = [check](bool ok, const char *name, const std::string &detail = {}) {
+    check(ok, name, detail);
+  };
+  const uint64_t base = 77, seed = 0x5EED;
+  std::vector<uint64_t> clean(8 * RAM_VERIFY_BLOCK_WORDS), scan; // 4096 words
+  FillPattern(clean.data(), clean.size(), base, seed, ~0ull);
+  scan = clean;
+  scan[1234] ^= (1ull << 5) | (1ull << 63);
+  PatternError rec[4];
+  size_t n = 0;
+  size_t bad = VerifyPattern(scan.data(), scan.size(), base, seed, ~0ull, rec, 4, &n, clean.data());
+  Check(bad == 1 && n == 1 && rec[0].transient && rec[0].index == base + 1024 &&
+            (rec[0].expected ^ rec[0].actual) == ((1ull << 5) | (1ull << 63)),
+        "ram: one-read fault reported as a transient error (block offset + flipped-bit mask)",
+        std::to_string(bad) + " error(s)");
+  // Fault stored in memory, plus one more bit seen only by the first read:
+  // the stored word is located, the extra bit is a transient error.
+  std::vector<uint64_t> stored = clean;
+  stored[3000] ^= 1ull << 9;
+  scan = stored;
+  scan[3000] ^= 1ull << 10;
+  n = 0;
+  bad = VerifyPattern(scan.data(), scan.size(), base, seed, ~0ull, rec, 4, &n, stored.data());
+  Check(bad == 2 && n == 2 && !rec[0].transient && rec[0].index == base + 3000 &&
+            (rec[0].expected ^ rec[0].actual) == (1ull << 9) && rec[1].transient &&
+            rec[1].index == base + (3000 / RAM_VERIFY_BLOCK_WORDS) * RAM_VERIFY_BLOCK_WORDS &&
+            rec[1].actual == (1ull << 10),
+        "ram: stored fault located, extra first-read bits reported as transient",
+        std::to_string(bad) + " error(s)");
+  n = 0;
+  Check(VerifyPattern(clean.data(), clean.size(), base, seed, ~0ull, rec, 4, &n) == 0 && n == 0,
+        "ram: clean blocks verify without a re-read error");
+}
+
 void TestIoPattern(SelfCheckFn check) {
   auto Check = [check](bool ok, const char *name, const std::string &detail = {}) {
     check(ok, name, detail);
@@ -213,6 +251,7 @@ void TestRamInterruptedPass(SelfCheckFn check) {
 void RunAuxSelfTests(SelfCheckFn check) {
   TestSlotPlanner(check);
   TestRandomChains(check);
+  TestTransientRead(check);
   TestRamInterruptedPass(check);
   TestIoPattern(check);
   TestIoStreamer(check);

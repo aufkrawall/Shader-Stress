@@ -113,12 +113,18 @@ const wchar_t *PhaseName(RamPhase p) {
 void ReportNew(RamTester &t, int idx, RamPhase found) {
   for (; t.reportedRecords < t.recorded; ++t.reportedRecords, ++t.reported) {
     const PatternError &e = t.records[t.reportedRecords];
-    ReportHardwareError(
-        ErrorSource::Ram, -1,
-        L"tester " + std::to_wstring(idx) + L" pass " + std::to_wstring(t.pass) + L" " +
-            PhaseName(found) + L" offset " + FmtHex64((e.index - t.baseIndex) * 8) +
-            L" expected " + FmtHex64(e.expected) + L" got " + FmtHex64(e.actual) + L" (xor " +
-            FmtHex64(e.expected ^ e.actual) + L")");
+    const std::wstring where = L"tester " + std::to_wstring(idx) + L" pass " +
+                               std::to_wstring(t.pass) + L" " + PhaseName(found) +
+                               L" offset " + FmtHex64((e.index - t.baseIndex) * 8);
+    if (e.transient)
+      ReportHardwareError(ErrorSource::Ram, -1,
+                          L"transient read error: " + where + L" (4 KiB block) flipped bits " +
+                              FmtHex64(e.actual) + L", re-read clean");
+    else
+      ReportHardwareError(ErrorSource::Ram, -1,
+                          where + L" expected " + FmtHex64(e.expected) + L" got " +
+                              FmtHex64(e.actual) + L" (xor " + FmtHex64(e.expected ^ e.actual) +
+                              L")");
   }
   if (t.errors > t.reported) {
     AddHardwareErrors(ErrorSource::Ram, -1, t.errors - t.reported);
@@ -159,20 +165,37 @@ void FillPattern(uint64_t *p, size_t n, uint64_t base, uint64_t seed, uint64_t i
 
 size_t VerifyPattern(const uint64_t *p, size_t n, uint64_t base, uint64_t seed,
                      uint64_t invert, PatternError *records, size_t maxRecords,
-                     size_t *recorded) {
-  // Branch-free accumulation in the hot loop; only rescan on a hit.
-  uint64_t diff = 0;
-  for (size_t i = 0; i < n; ++i)
-    diff |= p[i] ^ (PatternWord(base + i, seed) ^ invert);
-  if (diff == 0)
-    return 0;
+                     size_t *recorded, const uint64_t *rescan) {
+  if (!rescan) rescan = p;
+  auto record = [&](const PatternError &e) {
+    if (records && recorded && *recorded < maxRecords) records[(*recorded)++] = e;
+  };
   size_t bad = 0;
-  for (size_t i = 0; i < n; ++i) {
-    uint64_t exp = PatternWord(base + i, seed) ^ invert;
-    uint64_t got = p[i];
-    if (got != exp) {
-      if (records && recorded && *recorded < maxRecords)
-        records[(*recorded)++] = PatternError{base + i, exp, got};
+  for (size_t b = 0; b < n; b += RAM_VERIFY_BLOCK_WORDS) {
+    const size_t end = std::min(n, b + RAM_VERIFY_BLOCK_WORDS);
+    // Branch-free accumulation in the hot loop; only re-read a block on a hit.
+    uint64_t diff = 0;
+    for (size_t i = b; i < end; ++i)
+      diff |= p[i] ^ (PatternWord(base + i, seed) ^ invert);
+    if (diff == 0) [[likely]]
+      continue;
+    // Compiler barrier: the re-read below must load the words again instead
+    // of reusing values from the accumulation loop.
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+    uint64_t again = 0; // bits that differ in the re-read
+    for (size_t i = b; i < end; ++i) {
+      const uint64_t exp = PatternWord(base + i, seed) ^ invert;
+      const uint64_t got = rescan[i];
+      if (got != exp) {
+        record(PatternError{base + i, exp, got, false});
+        again |= got ^ exp;
+        ++bad;
+      }
+    }
+    // Bits that only the first read saw (all of them when the re-read is
+    // clean) were a transient read error: one error for the block.
+    if (const uint64_t once = diff & ~again) {
+      record(PatternError{base + b, 0, once, true});
       ++bad;
     }
   }

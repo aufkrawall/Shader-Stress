@@ -20,14 +20,29 @@ struct PatternError {
   uint64_t index = 0;     // word index within the verified region
   uint64_t expected = 0;
   uint64_t actual = 0;
+  // Transient read error: the first read of a verify block differed, the
+  // re-read of that block was clean. `index` is the block's first word,
+  // `expected` is 0 and `actual` holds the flipped-bit mask (OR of the first
+  // read's differences), so expected ^ actual still shows the flipped bits.
+  bool transient = false;
 };
 
 // Writes PatternWord(base + i, seed) ^ invert to p[0..n).
 void FillPattern(uint64_t *p, size_t n, uint64_t base, uint64_t seed, uint64_t invert);
-// Verifies p[0..n); returns the mismatch count and records up to maxRecords.
+// Verify granularity: differences are accumulated branch-free per 4 KiB block;
+// a block with a difference is re-read word by word.
+constexpr size_t RAM_VERIFY_BLOCK_WORDS = 4096 / sizeof(uint64_t);
+// Verifies p[0..n); returns the error count and records up to maxRecords.
+// Every mismatching word of the re-read is one error. Bits that differed in
+// the first read but not in the re-read are one extra transient error per
+// block (PatternError::transient): a fault in the load path that a single
+// read can show and the re-read does not (the re-read usually hits the cache,
+// so it separates core/cache-to-register faults from data really stored
+// wrong). `rescan` (default: p) is the memory the re-read uses; only the
+// self-test passes a different buffer, to inject a one-read fault.
 size_t VerifyPattern(const uint64_t *p, size_t n, uint64_t base, uint64_t seed,
                      uint64_t invert, PatternError *records, size_t maxRecords,
-                     size_t *recorded);
+                     size_t *recorded, const uint64_t *rescan = nullptr);
 // Number of independent dependent-read chains walked by RandomVerify.
 constexpr int RAM_RANDOM_CHAINS = 16;
 // Dependent random reads (latency/row-switch stress) over p[0..n), each value
