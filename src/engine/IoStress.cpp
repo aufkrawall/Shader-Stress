@@ -1,15 +1,18 @@
 // IoStress.cpp - Verified storage streamer: writes a pattern file once per run
-// (incrementally, one chunk per service step), then keeps uncached 256 KiB
-// random reads in flight and verifies every word of each completed read. It is
-// driven by the pinned stream worker between its decompression passes, so the
-// worker's logical CPU stays busy while the device works.
+// (incrementally, one chunk per service step), then keeps uncached reads of
+// mixed sizes (4 KiB - 1 MiB, 64 KiB most common) in flight, verifies every
+// word of each completed read and, within a byte budget, rewrites 64 KiB
+// chunks with a new generation of the pattern. It is driven by the pinned
+// stream worker between its decompression passes, so the worker's logical CPU
+// stays busy while the device works. Platform I/O: IoBackend*.cpp.
 #include "engine/AuxStress.h"
+#include "engine/IoBackend.h"
 #include "engine/Verification.h"
 #include "workloads/Workloads.h"
 
 #if !defined(PLATFORM_WINDOWS)
-#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -17,99 +20,31 @@ inline uint64_t IoWord(uint64_t block, size_t word, uint64_t seed) {
   return PatternWord(block * (IO_BLOCK_SIZE / 8) + word, seed);
 }
 
-// Minimal cross-platform file wrapper.
-struct IoFile {
-#ifdef PLATFORM_WINDOWS
-  HANDLE h = INVALID_HANDLE_VALUE;
-  bool Valid() const { return h != INVALID_HANDLE_VALUE; }
-  void Close() {
-    if (Valid()) CloseHandle(h);
-    h = INVALID_HANDLE_VALUE;
-  }
-#else
-  int fd = -1;
-  bool Valid() const { return fd >= 0; }
-  void Close() {
-    if (Valid()) close(fd);
-    fd = -1;
-  }
-#endif
-  ~IoFile() { Close(); }
-};
-
-bool OpenForCreate(const std::wstring &path, IoFile &f) {
-#ifdef PLATFORM_WINDOWS
-  f.h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
-                    FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-#else
-  f.fd = open(ToNarrow(path).c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
-#endif
-  return f.Valid();
-}
-
-bool WriteChunk(IoFile &f, const void *p, size_t len) {
-#ifdef PLATFORM_WINDOWS
-  DWORD written = 0;
-  return WriteFile(f.h, p, (DWORD)len, &written, nullptr) && written == len;
-#else
-  return write(f.fd, p, len) == (ssize_t)len;
-#endif
-}
-
-void FlushFile(IoFile &f) {
-#ifdef PLATFORM_WINDOWS
-  FlushFileBuffers(f.h);
-#else
-  fsync(f.fd);
-#endif
-}
-
-bool OpenUncached(const std::wstring &path, IoFile &f, std::wstring &mode) {
-#ifdef PLATFORM_WINDOWS
-  f.h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                    FILE_FLAG_NO_BUFFERING | FILE_FLAG_OVERLAPPED | FILE_FLAG_RANDOM_ACCESS,
-                    nullptr);
-  mode = L"unbuffered overlapped";
-  return f.Valid();
-#else
-  std::string p = ToNarrow(path);
-#ifdef PLATFORM_LINUX
-  f.fd = open(p.c_str(), O_RDONLY | O_DIRECT);
-  mode = L"O_DIRECT, synchronous";
-  if (f.fd < 0) {
-    // tmpfs and some filesystems reject O_DIRECT; fall back to cached reads
-    // with explicit page-cache eviction after each read.
-    f.fd = open(p.c_str(), O_RDONLY);
-    mode = L"cached+fadvise(DONTNEED), synchronous";
-  }
-#else
-  f.fd = open(p.c_str(), O_RDONLY);
-  if (f.fd >= 0) fcntl(f.fd, F_NOCACHE, 1);
-  mode = L"F_NOCACHE, synchronous";
-#endif
-  return f.Valid();
-#endif
-}
-
-#if !defined(PLATFORM_WINDOWS)
-bool ReadAt(IoFile &f, void *buf, uint64_t offset, size_t len) {
-  ssize_t got = pread(f.fd, buf, len, (off_t)offset);
-#ifdef PLATFORM_LINUX
-  posix_fadvise(f.fd, (off_t)offset, (off_t)len, POSIX_FADV_DONTNEED);
-#endif
-  return got == (ssize_t)len;
-}
-#endif
-
-void DeleteTempFile(const std::wstring &path) {
-#ifdef PLATFORM_WINDOWS
-  DeleteFileW(path.c_str());
-#else
-  unlink(ToNarrow(path).c_str());
-#endif
-}
-
 constexpr int kMaxReadFailures = 8; // consecutive failures before giving up
+constexpr uint16_t kGenUnknown = 0xFFFF; // chunk content unknown: not verified until rewritten
+constexpr size_t kBlocksPerGenChunk = IO_GEN_CHUNK / IO_BLOCK_SIZE;
+
+// Read sizes and their weights (percent): 64 KiB most common, a tail of
+// small and large requests as in asset streaming.
+constexpr uint32_t kReadSizes[] = {4096, 16384, 65536, 131072, 262144, 524288, 1048576};
+constexpr uint32_t kReadWeights[] = {8, 12, 40, 15, 13, 8, 4};
+constexpr int kReadSizeCount = 7;
+static_assert(kReadSizes[kReadSizeCount - 1] == IO_MAX_REQUEST, "largest read fills a slot buffer");
+
+std::mutex &IoDirMutex() {
+  static std::mutex m;
+  return m;
+}
+std::wstring &IoDirStorage() {
+  static std::wstring dir;
+  return dir;
+}
+
+std::wstring FmtBudget(uint64_t perHour) {
+  if (perHour == 0) return L"read-only (--io-readonly)";
+  if (perHour == IO_WRITE_UNLIMITED) return L"budget unlimited (self-test)";
+  return L"budget " + FmtBytes(perHour) + L"/h";
+}
 } // namespace
 
 void FillIoChunk(uint64_t *p, uint64_t firstBlock, size_t blocks, uint64_t seed) {
@@ -138,18 +73,56 @@ size_t VerifyIoChunk(const uint64_t *p, uint64_t firstBlock, size_t blocks, uint
   return bad;
 }
 
-std::wstring IoTempFilePath(const wchar_t *tag) {
+uint64_t IoGenerationSeed(uint64_t seed, uint16_t gen) { return seed ^ ((uint64_t)gen * GOLDEN_RATIO); }
+
+uint32_t IoReadSizeFor(uint64_t r) {
+  uint32_t pick = (uint32_t)(r % 100);
+  for (int i = 0; i < kReadSizeCount; ++i) {
+    if (pick < kReadWeights[i]) return kReadSizes[i];
+    pick -= kReadWeights[i];
+  }
+  return kReadSizes[2];
+}
+
+void SetIoDirectory(const std::wstring &dir) {
+  std::lock_guard<std::mutex> lk(IoDirMutex());
+  IoDirStorage() = dir;
+}
+
+std::wstring IoDirectory() {
+  std::lock_guard<std::mutex> lk(IoDirMutex());
+  return IoDirStorage();
+}
+
+bool IsUsableIoDirectory(const std::wstring &dir) {
+  if (dir.empty()) return false;
 #ifdef PLATFORM_WINDOWS
-  wchar_t dir[MAX_PATH];
-  DWORD n = GetTempPathW(MAX_PATH, dir);
-  std::wstring base = (n > 0 && n < MAX_PATH) ? std::wstring(dir) : std::wstring(L".\\");
+  const DWORD a = GetFileAttributesW(dir.c_str());
+  return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+#else
+  struct stat st{};
+  return stat(ToNarrow(dir).c_str(), &st) == 0 && S_ISDIR(st.st_mode) &&
+         access(ToNarrow(dir).c_str(), W_OK) == 0;
+#endif
+}
+
+std::wstring IoTempFilePath(const wchar_t *tag) {
+  std::wstring base = IoDirectory();
+#ifdef PLATFORM_WINDOWS
+  if (base.empty()) {
+    wchar_t dir[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, dir);
+    base = (n > 0 && n < MAX_PATH) ? std::wstring(dir) : std::wstring(L".\\");
+  }
+  if (base.back() != L'\\' && base.back() != L'/') base += L'\\';
   return base + L"ShaderStress_" + tag + L"_" + std::to_wstring(GetCurrentProcessId()) + L".tmp";
 #else
-  const char *env = getenv("TMPDIR");
-  std::string dir = (env && *env) ? env : (access("/var/tmp", W_OK) == 0 ? "/var/tmp" : "/tmp");
-  std::string p = dir + "/ShaderStress_" + ToNarrow(tag) + "_" + std::to_string((long)getpid()) +
-                  ".tmp";
-  return ToWide(p);
+  if (base.empty()) {
+    const char *env = getenv("TMPDIR");
+    base = ToWide((env && *env) ? env : (access("/var/tmp", W_OK) == 0 ? "/var/tmp" : "/tmp"));
+  }
+  if (base.back() != L'/') base += L'/';
+  return base + L"ShaderStress_" + tag + L"_" + std::to_wstring((long)getpid()) + L".tmp";
 #endif
 }
 
@@ -160,35 +133,44 @@ struct IoStreamer::Impl {
   enum class Phase { Idle, Create, Read, Disabled };
   struct Slot {
     ScopedMem buf{0};
-    uint64_t firstBlock = 0;
-    bool pending = false;
-    uint64_t issueSeq = 0;         // issue order: blocking waits take the oldest read
-#ifdef PLATFORM_WINDOWS
-    OVERLAPPED ov{};
-    HANDLE ev = nullptr;
-    bool issueFailed = false;
-#endif
+    uint64_t offset = 0;
+    uint32_t len = 0;
+    bool busy = false, write = false;
+    uint64_t chunk = 0; // write: chunk index and the generation it carries
+    uint16_t gen = 0;
   };
 
   Phase phase = Phase::Idle;
   std::wstring path;
-  uint64_t bytes = 0, seed = 0;
+  uint64_t bytes = 0, seed = 0, budgetPerHour = 0;
   int depth = 1;
+  std::unique_ptr<IoBackend> io;
   // Create phase
-  IoFile wf;
+  ScopedMem createBuf{0};
   uint64_t written = 0;
   std::chrono::steady_clock::time_point createStart;
   // Read phase
-  IoFile rf;
-  std::unique_ptr<Slot[]> slots; // fixed addresses: OVERLAPPED must not move
+  std::unique_ptr<Slot[]> slots; // fixed addresses: transfers reference them
   int slotCount = 0;
-  uint64_t issued = 0;
+  ScopedMem rereadBuf{0};
+  std::vector<uint16_t> gens; // generation on the device per IO_GEN_CHUNK
+  uint32_t sector = 4096;
+  bool writable = false, writeInFlight = false;
+  uint64_t writeChunk = 0, readStartTick = 0;
   uint64_t rng = 1, hash = 0;
-  uint64_t blocksRange = 0;      // valid first-block range for a read
   int consecutiveFailures = 0;
   IoStreamStats stats;
-  uint64_t lastLogTick = 0, lastLogReads = 0;
+  uint64_t sizeCount[kReadSizeCount] = {};
+  uint64_t lastLogTick = 0, lastLogReads = 0, lastLogBytes = 0;
   bool fileExists = false;
+  // Self-test fault injection (IoTestFault); one pending fault at a time.
+  IoTestFault fault = IoTestFault::None;
+  bool writesPaused = false; // after an injected write fault: let reads find it
+
+  uint64_t Next() {
+    rng = Mix64(rng + GOLDEN_RATIO);
+    return rng;
+  }
 
   void Disable(const std::wstring &why) {
     g_App.Log(L"I/O streamer: " + why + L", I/O disabled for this run (worker keeps decompressing)");
@@ -199,54 +181,10 @@ struct IoStreamer::Impl {
     AuxStatusSetIo(false, 0);
   }
 
-  bool StartReads() {
-    std::wstring mode;
-    if (!OpenUncached(path, rf, mode)) {
-      Disable(L"could not reopen " + path + L" uncached");
-      return false;
-    }
-#ifdef PLATFORM_WINDOWS
-    slotCount = depth;
-#else
-    slotCount = 1;
-#endif
-    slots = std::make_unique<Slot[]>((size_t)slotCount);
-    for (int i = 0; i < slotCount; ++i) {
-      slots[i].buf = ScopedMem(IO_CHUNK_SIZE); // page aligned (required for uncached I/O)
-      if (!slots[i].buf) {
-        Disable(L"read buffer allocation failed");
-        return false;
-      }
-#ifdef PLATFORM_WINDOWS
-      slots[i].ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-      if (!slots[i].ev) {
-        Disable(L"CreateEvent failed (" + std::to_wstring(GetLastError()) + L")");
-        return false;
-      }
-#endif
-    }
-    blocksRange = bytes / IO_BLOCK_SIZE - IO_CHUNK_SIZE / IO_BLOCK_SIZE + 1;
-    rng = seed | 1u;
-    phase = Phase::Read;
-    stats.ready = true;
-    const double sec =
-        std::chrono::duration<double>(std::chrono::steady_clock::now() - createStart).count();
-    g_App.Log(L"I/O streamer: " + FmtBytes(bytes) + L" pattern file written (" +
-              Fmt("%.0f MiB/s", sec > 0 ? (double)bytes / 1048576.0 / sec : 0.0) +
-              L", interleaved with decompression), reads: " + mode + L", queue depth " +
-              std::to_wstring(slotCount) + L" [" + path + L"]");
-    AuxStatusSetIo(true, 0);
-    lastLogTick = GetTick();
-#ifdef PLATFORM_WINDOWS
-    for (int i = 0; i < slotCount; ++i) Issue(slots[i]);
-#endif
-    return true;
-  }
-
   // Create phase: one chunk per call.
   void CreateStep() {
-    if (!wf.Valid()) {
-      if (!OpenForCreate(path, wf)) {
+    if (!createBuf) {
+      if (!io->CreatePatternFile(path)) {
         Disable(L"could not create " + path);
         return;
       }
@@ -254,170 +192,328 @@ struct IoStreamer::Impl {
       SetCrashCleanupFile(path);
       createStart = std::chrono::steady_clock::now();
       written = 0;
-      slots = std::make_unique<Slot[]>(1);
-      slots[0].buf = ScopedMem(IO_CHUNK_SIZE);
-      if (!slots[0].buf) {
+      createBuf = ScopedMem(IO_CHUNK_SIZE);
+      if (!createBuf) {
         Disable(L"write buffer allocation failed");
         return;
       }
     }
-    uint64_t *p = slots[0].buf.As<uint64_t>();
-    FillIoChunk(p, written / IO_BLOCK_SIZE, IO_CHUNK_SIZE / IO_BLOCK_SIZE, seed);
-    if (!WriteChunk(wf, p, IO_CHUNK_SIZE)) {
+    uint64_t *p = createBuf.As<uint64_t>();
+    FillIoChunk(p, written / IO_BLOCK_SIZE, IO_CHUNK_SIZE / IO_BLOCK_SIZE, seed); // generation 0
+    if (!io->AppendChunk(p, IO_CHUNK_SIZE)) {
       Disable(L"write failed at offset " + FmtHex64(written));
       return;
     }
     written += IO_CHUNK_SIZE;
     if (written >= bytes) {
-      FlushFile(wf); // reads must come from the device, not dirty cache
-      wf.Close();
-      slots.reset();
+      const bool flushed = io->FinishCreate(); // reads must come from the device, not dirty cache
+      createBuf = ScopedMem(0);
+      if (!flushed) {
+        Disable(L"flushing the pattern file failed");
+        return;
+      }
       StartReads();
     }
   }
 
-  uint64_t NextFirstBlock() {
-    rng = Mix64(rng + GOLDEN_RATIO);
-    return rng % blocksRange;
+  void StartReads() {
+    std::wstring mode;
+    writable = budgetPerHour > 0;
+    if (!io->OpenUncached(path, depth, writable, mode)) {
+      Disable(L"could not reopen " + path + L" uncached");
+      return;
+    }
+    sector = io->SectorSize();
+    slotCount = io->Asynchronous() ? depth : 1;
+    slots = std::make_unique<Slot[]>((size_t)slotCount);
+    for (int i = 0; i < slotCount; ++i) {
+      slots[i].buf = ScopedMem(IO_MAX_REQUEST); // page / 64 KiB aligned (uncached I/O)
+      if (!slots[i].buf) {
+        Disable(L"read buffer allocation failed");
+        return;
+      }
+    }
+    rereadBuf = ScopedMem(IO_MAX_REQUEST);
+    if (!rereadBuf) {
+      Disable(L"re-read buffer allocation failed");
+      return;
+    }
+    gens.assign((size_t)(bytes / IO_GEN_CHUNK), 0);
+    rng = seed | 1u;
+    phase = Phase::Read;
+    stats.ready = true;
+    stats.sectorSize = sector;
+    stats.queueDepth = slotCount;
+    const double sec =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - createStart).count();
+    g_App.Log(L"I/O streamer: " + FmtBytes(bytes) + L" pattern file written (" +
+              Fmt("%.0f MiB/s", sec > 0 ? (double)bytes / 1048576.0 / sec : 0.0) +
+              L", interleaved with decompression) on " + io->Describe(path) + L" [" + path + L"]");
+    g_App.Log(L"I/O streamer: " + mode + L"; reads 4 KiB-1 MiB (64 KiB most common), queue depth " +
+              std::to_wstring(slotCount) + L"; writes " +
+              (writable ? L"64 KiB chunk rewrites with a generation tag, " : L"none, ") +
+              FmtBudget(budgetPerHour));
+    AuxStatusSetIo(true, 0);
+    readStartTick = lastLogTick = GetTick();
+    for (int i = 0; i < slotCount && phase == Phase::Read; ++i) Issue(i);
   }
 
-#ifdef PLATFORM_WINDOWS
-  void Issue(Slot &s) {
-    s.firstBlock = NextFirstBlock();
-    const uint64_t off = s.firstBlock * IO_BLOCK_SIZE;
-    HANDLE ev = s.ev;
-    s.ov = OVERLAPPED{};
-    s.ov.hEvent = ev;
-    s.ov.Offset = (DWORD)(off & 0xFFFFFFFFu);
-    s.ov.OffsetHigh = (DWORD)(off >> 32);
-    s.pending = true;
-    s.issueSeq = issued++;
-    s.issueFailed = false;
-    if (!ReadFile(rf.h, s.buf.ptr, (DWORD)IO_CHUNK_SIZE, nullptr, &s.ov) &&
-        GetLastError() != ERROR_IO_PENDING)
-      s.issueFailed = true; // reported when harvested
+  bool OverlapsPendingRead(uint64_t off, uint64_t len) const {
+    for (int i = 0; i < slotCount; ++i) {
+      const Slot &s = slots[i];
+      if (s.busy && !s.write && s.offset < off + len && off < s.offset + s.len) return true;
+    }
+    return false;
   }
 
-  // Returns true when the slot completed (and was processed + re-issued).
-  bool Harvest(Slot &s, bool wait) {
-    if (!s.pending) return false;
-    if (!s.issueFailed && !wait && !HasOverlappedIoCompleted(&s.ov)) return false;
-    DWORD got = 0;
-    const bool ok = !s.issueFailed && GetOverlappedResult(rf.h, &s.ov, &got, wait ? TRUE : FALSE) &&
-                    got == IO_CHUNK_SIZE;
-    s.pending = false;
-    Process(s, ok);
-    if (phase == Phase::Read) Issue(s);
-    return true;
+  bool WriteAllowed() const {
+    if (!writable || writeInFlight || writesPaused) return false;
+    if (budgetPerHour == IO_WRITE_UNLIMITED) return true;
+    const double ms = (double)(GetTick() - readStartTick);
+    return (double)(stats.writeBytes + IO_GEN_CHUNK) <= ms * (double)budgetPerHour / 3600000.0;
   }
-#endif
 
-  void Process(Slot &s, bool ok) {
-    const uint64_t off = s.firstBlock * IO_BLOCK_SIZE;
+  bool TryIssueWrite(int i) {
+    Slot &s = slots[i];
+    for (int attempt = 0; attempt < 8; ++attempt) {
+      const uint64_t c = Next() % gens.size();
+      const uint64_t off = c * IO_GEN_CHUNK;
+      if (OverlapsPendingRead(off, IO_GEN_CHUNK)) continue; // a read would see half of it
+      const uint16_t old = gens[c];
+      const uint16_t gen = old == kGenUnknown ? 1 : (uint16_t)((old + 1) % kGenUnknown);
+      uint64_t *p = s.buf.As<uint64_t>();
+      uint16_t dataGen = gen;
+      if (fault == IoTestFault::LoseNextWrite && old != kGenUnknown) {
+        dataGen = old; // the device "keeps" the old data: a lost write
+        fault = IoTestFault::None;
+        writesPaused = true;
+      }
+      FillIoChunk(p, off / IO_BLOCK_SIZE, kBlocksPerGenChunk, IoGenerationSeed(seed, dataGen));
+      if (fault == IoTestFault::CorruptNextWrite) {
+        p[(IO_GEN_CHUNK / 8) / 3] ^= 1ull << 17;
+        fault = IoTestFault::None;
+        writesPaused = true;
+      }
+      s.busy = true;
+      s.write = true;
+      s.offset = off;
+      s.len = (uint32_t)IO_GEN_CHUNK;
+      s.chunk = c;
+      s.gen = gen;
+      writeInFlight = true;
+      writeChunk = c;
+      io->Submit(i, p, off, s.len, true);
+      return true;
+    }
+    return false;
+  }
+
+  void IssueRead(int i) {
+    Slot &s = slots[i];
+    uint64_t len = IoReadSizeFor(Next());
+    len = std::min<uint64_t>((len + sector - 1) / sector * sector, bytes);
+    const uint64_t positions = (bytes - len) / sector + 1;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+      const uint64_t off = Next() % positions * sector;
+      const uint64_t wOff = writeChunk * IO_GEN_CHUNK;
+      if (writeInFlight && off < wOff + IO_GEN_CHUNK && wOff < off + len) continue;
+      s.busy = true;
+      s.write = false;
+      s.offset = off;
+      s.len = (uint32_t)len;
+      io->Submit(i, s.buf.ptr, off, s.len, false);
+      return;
+    }
+    // Every pick hit the chunk being written: the slot stays idle until the next step.
+  }
+
+  void Issue(int i) {
+    if (WriteAllowed() && TryIssueWrite(i)) return;
+    IssueRead(i);
+  }
+
+  void FinishWrite(Slot &s, bool ok) {
+    writeInFlight = false;
     if (!ok) {
-      ++stats.readFailures;
-      ReportHardwareError(ErrorSource::Io, -1, L"read failed at offset " + FmtHex64(off));
+      ++stats.writeFailures;
+      gens[s.chunk] = kGenUnknown; // partially written: not verifiable until rewritten
+      ReportHardwareError(ErrorSource::Io, -1, L"write failed at offset " + FmtHex64(s.offset));
       if (++consecutiveFailures >= kMaxReadFailures)
-        Disable(std::to_wstring(kMaxReadFailures) + L" consecutive read failures");
+        Disable(std::to_wstring(kMaxReadFailures) + L" consecutive I/O failures");
       return;
     }
     consecutiveFailures = 0;
-    PatternError first;
-    size_t bad = VerifyIoChunk(s.buf.As<uint64_t>(), s.firstBlock, IO_CHUNK_SIZE / IO_BLOCK_SIZE,
-                               seed, hash, first);
-    if (bad) {
-      ReportHardwareError(ErrorSource::Io, -1,
-                          L"data mismatch at file offset " + FmtHex64(first.index) +
-                              L": expected " + FmtHex64(first.expected) + L" got " +
-                              FmtHex64(first.actual) + L" (" + std::to_wstring(bad) +
-                              L" bad words in read)");
-      AddHardwareErrors(ErrorSource::Io, -1, bad - 1);
+    gens[s.chunk] = s.gen;
+    ++stats.writes;
+    stats.writeBytes += s.len;
+  }
+
+  // A verified segment (one generation chunk of a read) mismatched: re-read
+  // it uncached and classify (transient / stale previous generation /
+  // persistent), report once, quarantine data that is wrong on the device.
+  void Classify(Slot &s, uint64_t segOff, uint64_t segLen, uint64_t chunk, uint16_t gen,
+                size_t bad, const PatternError &first) {
+    const uint64_t firstBlock = segOff / IO_BLOCK_SIZE, blocks = segLen / IO_BLOCK_SIZE;
+    const uint64_t *seg = s.buf.As<uint64_t>() + (segOff - s.offset) / 8;
+    uint64_t scratch = 0;
+    PatternError ignored;
+    const bool reread = io->ReadSync(rereadBuf.ptr, segOff, (uint32_t)segLen);
+    const bool cleanAgain = reread && VerifyIoChunk(rereadBuf.As<uint64_t>(), firstBlock, (size_t)blocks,
+                                                    IoGenerationSeed(seed, gen), scratch, ignored) == 0;
+    const bool stale = gen != 0 && gen != kGenUnknown &&
+                       VerifyIoChunk(seg, firstBlock, (size_t)blocks, IoGenerationSeed(seed, gen - 1),
+                                     scratch, ignored) == 0;
+    std::wstring kind;
+    if (!reread) {
+      kind = L"re-read failed";
+    } else if (cleanAgain) {
+      ++stats.transientMismatches;
+      kind = L"re-read clean: transient (transfer or buffer error)";
+    } else if (stale) {
+      ++stats.staleMismatches;
+      kind = L"stale: the device returned the previous generation (lost write)";
+    } else {
+      ++stats.persistentMismatches;
+      kind = L"re-read same: persistent (data wrong on the device)";
     }
-    CountIoVerified(IO_CHUNK_SIZE);
+    const bool quarantine = !cleanAgain;
+    if (quarantine) {
+      gens[chunk] = kGenUnknown;
+      ++stats.quarantinedChunks;
+    }
+    ReportHardwareError(ErrorSource::Io, -1,
+                        L"data mismatch at file offset " + FmtHex64(first.index) + L": expected " +
+                            FmtHex64(first.expected) + L" got " + FmtHex64(first.actual) + L" (" +
+                            std::to_wstring(bad) + L" bad words in the " + FmtBytes(segLen) +
+                            L" segment of a " + FmtBytes(s.len) + L" read at " + FmtHex64(s.offset) +
+                            L", generation " + std::to_wstring(gen) + L"; " + kind +
+                            (quarantine ? L"; chunk excluded until rewritten)" : L")"));
+    AddHardwareErrors(ErrorSource::Io, -1, bad - 1);
+  }
+
+  void FinishRead(Slot &s, bool ok) {
+    if (!ok) {
+      ++stats.readFailures;
+      ReportHardwareError(ErrorSource::Io, -1, L"read failed at offset " + FmtHex64(s.offset));
+      if (++consecutiveFailures >= kMaxReadFailures)
+        Disable(std::to_wstring(kMaxReadFailures) + L" consecutive I/O failures");
+      return;
+    }
+    consecutiveFailures = 0;
+    uint64_t *p = s.buf.As<uint64_t>();
+    if (fault == IoTestFault::CorruptNextRead) {
+      p[s.len / 16] ^= 1ull << 5; // after the transfer: the device copy stays intact
+      fault = IoTestFault::None;
+    }
+    uint64_t verified = 0;
+    for (uint64_t at = s.offset; at < s.offset + s.len;) {
+      const uint64_t chunk = at / IO_GEN_CHUNK;
+      const uint64_t segEnd = std::min<uint64_t>((chunk + 1) * IO_GEN_CHUNK, s.offset + s.len);
+      const uint16_t gen = gens[chunk];
+      if (gen != kGenUnknown) {
+        PatternError first;
+        const size_t bad = VerifyIoChunk(p + (at - s.offset) / 8, at / IO_BLOCK_SIZE,
+                                         (size_t)((segEnd - at) / IO_BLOCK_SIZE),
+                                         IoGenerationSeed(seed, gen), hash, first);
+        if (bad) [[unlikely]]
+          Classify(s, at, segEnd - at, chunk, gen, bad, first);
+        verified += segEnd - at;
+      } else {
+        stats.skippedBytes += segEnd - at;
+      }
+      at = segEnd;
+    }
+    CountIoVerified(verified);
     ++stats.reads;
+    stats.readBytes += s.len;
+    for (int k = 0; k < kReadSizeCount; ++k)
+      if (s.len <= kReadSizes[k]) {
+        ++sizeCount[k];
+        break;
+      }
     if ((stats.reads & 63) == 0) AuxStatusSetIo(true, 64);
   }
 
   void ReadStep(bool block) {
     ++stats.serviceCalls;
-#ifdef PLATFORM_WINDOWS
-    int done = 0;
-    for (int i = 0; i < slotCount && phase == Phase::Read; ++i)
-      if (Harvest(slots[i], false)) ++done;
-    if (phase != Phase::Read) return; // disabled while processing
-    if (done == slotCount) ++stats.drainedCalls;
-    if (done == 0) {
-      ++stats.pendingCalls;
-      if (block) { // no CPU filler: wait for the oldest read in flight
-        int oldest = 0;
-        for (int i = 1; i < slotCount; ++i)
-          if (slots[i].issueSeq < slots[oldest].issueSeq) oldest = i;
-        Harvest(slots[oldest], true);
-      }
+    int busy = 0;
+    for (int i = 0; i < slotCount; ++i) busy += slots[i].busy;
+    IoCompletion done[64];
+    const int n = busy ? io->Reap(done, 64, block) : 0;
+    for (int k = 0; k < n && phase == Phase::Read; ++k) {
+      Slot &s = slots[done[k].slot];
+      s.busy = false;
+      if (s.write) FinishWrite(s, done[k].ok);
+      else FinishRead(s, done[k].ok);
     }
-#else
-    (void)block;
-    Slot &s = slots[0];
-    s.firstBlock = NextFirstBlock();
-    Process(s, ReadAt(rf, s.buf.ptr, s.firstBlock * IO_BLOCK_SIZE, IO_CHUNK_SIZE));
-#endif
+    if (phase != Phase::Read) return; // disabled while processing
+    if (busy && n == 0) ++stats.pendingCalls;
+    if (busy && n == busy) ++stats.drainedCalls;
+    for (int i = 0; i < slotCount && phase == Phase::Read; ++i)
+      if (!slots[i].busy) Issue(i);
     if (phase == Phase::Read) MaybeLog();
+  }
+
+  std::wstring Counters() const {
+    return std::to_wstring(stats.reads) + L" verified reads (" + FmtBytes(stats.readBytes) + L"), " +
+           std::to_wstring(stats.writes) + L" rewrites (" + FmtBytes(stats.writeBytes) + L", " +
+           FmtBudget(budgetPerHour) +
+           Fmt("), read failures %llu, write failures %llu, mismatches transient %llu / stale %llu / "
+               "persistent %llu, quarantined chunks %llu",
+               (unsigned long long)stats.readFailures, (unsigned long long)stats.writeFailures,
+               (unsigned long long)stats.transientMismatches, (unsigned long long)stats.staleMismatches,
+               (unsigned long long)stats.persistentMismatches, (unsigned long long)stats.quarantinedChunks);
   }
 
   void MaybeLog() {
     const uint64_t now = GetTick();
     if (now - lastLogTick < 30000) return;
     const double sec = (double)(now - lastLogTick) / 1000.0;
-    const double mib = (double)(stats.reads - lastLogReads) * (IO_CHUNK_SIZE / 1048576.0);
-    g_App.Log(Fmt("I/O streamer: %llu verified reads, %.0f MiB/s (last %.0f s), service calls "
-                  "%llu: all reads pending %.0f%%, queue drained %.0f%%, read failures %llu",
-                  (unsigned long long)stats.reads, sec > 0 ? mib / sec : 0.0, sec,
+    const double req = (double)(stats.reads - lastLogReads);
+    const double mib = (double)(stats.readBytes - lastLogBytes) / 1048576.0;
+    g_App.Log(L"I/O streamer: " + Counters() +
+              Fmt("; last %.0f s: %.0f reads/s, %.0f MiB/s; service calls %llu: all pending %.0f%%, "
+                  "queue drained %.0f%%",
+                  sec, sec > 0 ? req / sec : 0.0, sec > 0 ? mib / sec : 0.0,
                   (unsigned long long)stats.serviceCalls,
                   stats.serviceCalls ? 100.0 * (double)stats.pendingCalls / (double)stats.serviceCalls : 0.0,
-                  stats.serviceCalls ? 100.0 * (double)stats.drainedCalls / (double)stats.serviceCalls : 0.0,
-                  (unsigned long long)stats.readFailures));
+                  stats.serviceCalls ? 100.0 * (double)stats.drainedCalls / (double)stats.serviceCalls : 0.0));
     lastLogTick = now;
     lastLogReads = stats.reads;
+    lastLogBytes = stats.readBytes;
   }
 
-  // Cancels and drains in-flight reads before any buffer or handle goes away.
+  std::wstring SizeMix() const {
+    static const wchar_t *names[kReadSizeCount] = {L"4K", L"16K", L"64K", L"128K", L"256K", L"512K", L"1M"};
+    std::wstring s;
+    for (int k = 0; k < kReadSizeCount; ++k)
+      s += (k ? L" " : L"") + std::wstring(names[k]) + L":" + std::to_wstring(sizeCount[k]);
+    return s;
+  }
+
+  // Cancels and drains in-flight transfers before any buffer goes away.
   void CloseAll() {
-#ifdef PLATFORM_WINDOWS
-    if (rf.Valid() && slots) {
-      CancelIoEx(rf.h, nullptr);
-      for (int i = 0; i < slotCount; ++i) {
-        Slot &s = slots[i];
-        if (s.pending && !s.issueFailed) {
-          DWORD got = 0;
-          GetOverlappedResult(rf.h, &s.ov, &got, TRUE); // ERROR_OPERATION_ABORTED expected
-        }
-        s.pending = false;
-      }
+    if (io) {
+      io->Close();
+      if (fileExists) io->Delete(path);
     }
-    if (slots)
-      for (int i = 0; i < slotCount; ++i)
-        if (slots[i].ev) {
-          CloseHandle(slots[i].ev);
-          slots[i].ev = nullptr;
-        }
-#endif
-    rf.Close();
-    wf.Close();
-    slots.reset();
-    slotCount = 0;
     if (fileExists) {
-      DeleteTempFile(path);
       SetCrashCleanupFile(L"");
       fileExists = false;
     }
+    slots.reset();
+    slotCount = 0;
+    createBuf = ScopedMem(0);
+    rereadBuf = ScopedMem(0);
+    writeInFlight = false;
   }
 };
 
 IoStreamer::IoStreamer() : impl_(std::make_unique<Impl>()) {}
 IoStreamer::~IoStreamer() { Shutdown(true); }
 
-void IoStreamer::Configure(const std::wstring &path, uint64_t bytes, uint64_t seed,
-                           int queueDepth) {
+void IoStreamer::Configure(const std::wstring &path, uint64_t bytes, uint64_t seed, int queueDepth,
+                           uint64_t writeBytesPerHour) {
   Shutdown(true);
   impl_ = std::make_unique<Impl>(); // fresh state (handles/buffers already released)
   Impl &m = *impl_;
@@ -425,6 +521,8 @@ void IoStreamer::Configure(const std::wstring &path, uint64_t bytes, uint64_t se
   m.bytes = std::max<uint64_t>(IO_CHUNK_SIZE, bytes) & ~(uint64_t)(IO_CHUNK_SIZE - 1);
   m.seed = seed;
   m.depth = std::clamp(queueDepth, 1, 64);
+  m.budgetPerHour = writeBytesPerHour;
+  m.io = CreateIoBackend();
   m.phase = Impl::Phase::Create;
 }
 
@@ -445,12 +543,13 @@ void IoStreamer::Shutdown(bool quiet) {
   const bool wasActive = m.phase != Impl::Phase::Disabled;
   m.CloseAll();
   if (!quiet && wasActive) {
-    g_App.Log(Fmt("I/O streamer: stopped after %llu verified reads (service calls %llu, all "
-                  "pending %llu, drained %llu, read failures %llu)",
-                  (unsigned long long)m.stats.reads, (unsigned long long)m.stats.serviceCalls,
-                  (unsigned long long)m.stats.pendingCalls,
-                  (unsigned long long)m.stats.drainedCalls,
-                  (unsigned long long)m.stats.readFailures));
+    const double sec = m.readStartTick ? (double)(GetTick() - m.readStartTick) / 1000.0 : 0.0;
+    g_App.Log(L"I/O streamer: stopped after " + m.Counters() + L"; read sizes " + m.SizeMix() +
+              Fmt("; %.0f reads/s, %.0f MiB/s over %.1f s", sec > 0 ? (double)m.stats.reads / sec : 0.0,
+                  sec > 0 ? (double)m.stats.readBytes / 1048576.0 / sec : 0.0, sec) +
+              Fmt("; service calls %llu (all pending %llu, drained %llu)",
+                  (unsigned long long)m.stats.serviceCalls, (unsigned long long)m.stats.pendingCalls,
+                  (unsigned long long)m.stats.drainedCalls));
     AuxStatusSetIo(false, 0);
   }
   m.phase = Impl::Phase::Idle;
@@ -458,6 +557,10 @@ void IoStreamer::Shutdown(bool quiet) {
 }
 
 IoStreamStats IoStreamer::Stats() const { return impl_->stats; }
+
+void IoStreamer::InjectForTest(IoTestFault fault) { impl_->fault = fault; }
+
+void IoStreamer::ResumeWritesForTest() { impl_->writesPaused = false; }
 
 std::mutex &IoStreamMutex() {
   static std::mutex m;

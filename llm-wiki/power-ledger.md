@@ -321,6 +321,18 @@ CPU/steady-only rankings as proof of a global optimum.
 
 Newest first. Copy the template.
 
+### P077 — I/O streamer: QD16 mixed reads, budgeted rewrites (power not measured)
+
+- Date: 2026-11-15. Type: workload realism (improvement plan E1-E4).
+- Change: stream-slot reads are 4 KiB-1 MiB (mean ~160 KiB) at queue depth 16
+  instead of 8 x 256 KiB; ~2 GiB/h of 64 KiB generation-tagged rewrites
+  (`--io-readonly` disables); mismatch re-read classification.
+- Scope: stream slot in steady / dynamic mode only; the benchmark power-window
+  job mix has no I/O, so benchmark power numbers are unaffected.
+- Expected: more completions and syscalls per byte (higher CPU share of the
+  slot, lower bandwidth); package power effect small, either direction.
+- Result: **not measured**.
+
 ### P076 — LZH decompression workload (power not measured)
 
 - Date: 2026-11-15. Type: workload realism (improvement plan D1-D4).

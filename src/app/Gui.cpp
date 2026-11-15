@@ -5,6 +5,7 @@
 #include "core/Topology.h"
 #include "engine/Verification.h"
 #include <CommCtrl.h>
+#include <shlobj.h>
 #include <sstream>
 
 // GDI Resources
@@ -61,6 +62,38 @@ static void CheckCopyToClipboard(HWND hwnd) {
 
 // Forward declarations
 void ShowVerifyDialog(HWND parent);
+
+// I/O tester folder field (second row, between the checkbox and Verify Hash).
+constexpr int kIoFieldLeft = 290, kIoFieldRight = 600;
+
+static std::wstring IoFolderLabel() {
+  const std::wstring dir = IoDirectory();
+  return L"I/O folder: " + (dir.empty() ? std::wstring(L"temp (default)") : dir);
+}
+
+// Folder picker for the storage tester. A running tester is released so the
+// stream worker recreates its file in the new folder on its next job.
+static void ChooseIoFolder(HWND h) {
+  const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+  BROWSEINFOW bi{};
+  bi.hwndOwner = h;
+  bi.lpszTitle = L"Folder for the storage tester's temporary file (it tests this drive)";
+  bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+  PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
+  if (pidl) {
+    wchar_t dir[MAX_PATH] = {};
+    if (SHGetPathFromIDListW(pidl, dir) && IsUsableIoDirectory(dir)) {
+      SetIoDirectory(dir);
+      const bool restarted = ReleaseIoStream();
+      g_App.Log(L"I/O folder set to " + std::wstring(dir) +
+                (restarted ? L" (storage tester restarts there)" : L" (applies when the storage tester starts)"));
+    } else {
+      g_App.Log(L"I/O folder not changed: the selection is not a usable directory");
+    }
+    CoTaskMemFree(pidl);
+  }
+  if (SUCCEEDED(co)) CoUninitialize();
+}
 
 // Fresh counters and job stream for a (re)started run (caller holds g_StateMtx).
 static void ResetRunState() {
@@ -207,6 +240,14 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
 
     btn(20, L"Verify Hash", S(610), y3, false);
+    {
+      RECT r{S(kIoFieldLeft), y3, S(kIoFieldRight), y3 + S(30)};
+      FillRect(s_memDC, &r, g_BtnInactive);
+      RECT t{r.left + S(8), r.top, r.right - S(8), r.bottom};
+      const std::wstring label = IoFolderLabel();
+      DrawTextW(s_memDC, label.c_str(), -1, &t,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_PATH_ELLIPSIS);
+    }
 
     std::wstring modeName = GetModeName(g_App.mode.load());
     std::wstring activeISA = GetResolvedISAName(sel);
@@ -440,6 +481,10 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       // Checkbox click area (checkbox + label)
       if (x > S(10) && x < S(280)) {
         g_App.autoStopBenchmark = !g_App.autoStopBenchmark;
+        InvalidateRect(h, nullptr, FALSE);
+      }
+      if (x > S(kIoFieldLeft) && x < S(kIoFieldRight)) {
+        ChooseIoFolder(h);
         InvalidateRect(h, nullptr, FALSE);
       }
       if (x > S(610) && x < S(750)) {

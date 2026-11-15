@@ -170,6 +170,11 @@ INVALID_ARGS = [
     (["--mode", "corecycle", "--dwell", "0", "--duration", "1"], 2, None, "--dwell 0"),
     (["--mode", "steady", "--ram-mb", "8", "--duration", "1"], 2, None, "--ram-mb below minimum"),
     (["--mode", "steady", "--io-mb", "1", "--duration", "1"], 2, None, "--io-mb below minimum"),
+    (["--mode", "steady", "--duration", "1", "--io-path", os.path.join(PROJECT_ROOT, "no-such-dir-5e1f")],
+     2, None, "--io-path missing directory"),
+    (["--mode", "steady", "--duration", "1", "--io-path"], 2, None, "--io-path missing value"),
+    (["--io-readonly"], 2, None, "--io-readonly without action"),
+    (["--repro", "1", "10", "--io-readonly"], 2, None, "--repro + --io-readonly"),
     (["--mode", "benchmark", "--duration", "60"], 2, None, "benchmark with custom duration"),
     (["--power-window", "23"], 2, None, "power window needs explicit benchmark mode"),
     (["--mode", "steady", "--power-window", "23"], 2, None, "power window rejects steady mode"),
@@ -266,7 +271,8 @@ def test_invariant_event_driven_scheduler(b):
 def test_invariant_aux_roles_on_pinned_workers(b):
     worker = _read("src/engine/Worker.cpp")
     ram = _read("src/engine/RamStress.cpp")
-    io = _read("src/engine/IoStress.cpp")
+    io = (_read("src/engine/IoStress.cpp") + _read("src/engine/IoBackendWin.cpp") +
+          _read("src/engine/IoBackendPosix.cpp"))
     sched = _read("src/engine/Scheduler.cpp")
     check("WorkerRole::Stream" in worker and "WorkerRole::Ram" in worker and
           "std::thread" not in ram and "std::thread" not in io and
@@ -297,7 +303,8 @@ def test_invariant_dynamic_patterns(b):
 
 def test_invariant_ram_io_verified(b):
     ram = _read("src/engine/RamStress.cpp") + _read("src/engine/RamPatterns.cpp")
-    io = _read("src/engine/IoStress.cpp")
+    io = (_read("src/engine/IoStress.cpp") + _read("src/engine/IoBackendWin.cpp") +
+          _read("src/engine/IoBackendPosix.cpp"))
     check("VerifyPattern" in ram and "RandomVerify" in ram and "16ull << 30" in ram and
           "InvertLinesRandomOrder" in ram and "BurstWriteVerify" in ram and "VirtualLock" in ram and
           "VerifyIoChunk" in io and "FILE_FLAG_NO_BUFFERING" in io and "O_DIRECT" in io,
@@ -639,10 +646,28 @@ def test_smoke_steady(b):
     check(re.search(r"Verified: [1-9]\d* job pairs", out) is not None and "I/O 0 B" not in out,
           "steady run verifies job pairs and I/O data", out)
     log = open(os.path.join(WORK_DIR, "ShaderStress.log"), encoding="utf-8", errors="replace").read()
+    io = re.search(r"I/O streamer: stopped after ([1-9]\d*) verified reads .*?, ([1-9]\d*) rewrites .*?"
+                   r"mismatches transient 0 / stale 0 / persistent 0.*?read sizes (.*?);", log)
+    check(io is not None and "queue depth 16" in log and "64 KiB chunk rewrites" in log,
+          "I/O streamer: mixed-size reads at queue depth 16, budgeted generation rewrites",
+          "\n".join(l for l in log.splitlines() if "I/O" in l)[-1500:])
     m = re.search(r"Decompression: 4\.0 MiB datasets in 16 LZH chunks .*?(\d+) far matches, 4/4 profiles", log)
     check(m is not None and int(m.group(1)) > 0 and re.search(r"[1-9]\d* decompression passes", out) is not None,
           "decompression: chunked LZH datasets with far matches and all profiles, passes verified",
           (m.group(0) if m else "no Decompression line") + " | " + out[-300:])
+
+
+def test_smoke_io_path_readonly(b):
+    io_dir = os.path.join(WORK_DIR, "io-dir")
+    os.makedirs(io_dir, exist_ok=True)
+    _smoke(b, "steady 2 s with --io-path and --io-readonly",
+           ["--mode", "steady", "--duration", "2", "--no-ram", "--io-path", io_dir, "--io-readonly"])
+    log = open(os.path.join(WORK_DIR, "ShaderStress.log"), encoding="utf-8", errors="replace").read()
+    check("[" + os.path.join(io_dir, "ShaderStress_io_") in log and "read-only (--io-readonly)" in log
+          and re.search(r"stopped after [1-9]\d* verified reads .*?, 0 rewrites", log) is not None
+          and not os.listdir(io_dir),
+          "--io-path puts the I/O file in the chosen folder (deleted after); --io-readonly never rewrites",
+          "\n".join(l for l in log.splitlines() if "I/O" in l)[-1500:])
 
 
 def test_smoke_ram_slot(b):
@@ -937,6 +962,7 @@ STRESS_TESTS = [
     test_repro_all_isas,
     test_smoke_steady,
     test_smoke_ram_slot,
+    test_smoke_io_path_readonly,
     test_smoke_dynamic,
     test_smoke_corecycle,
     test_smoke_no_ram_no_io,

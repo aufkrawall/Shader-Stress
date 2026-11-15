@@ -355,8 +355,10 @@ struct RunOptions {
   bool noRam = false;           // never activate the RAM tester
   bool noIo = false;            // never activate the I/O tester
   bool noDecomp = false;        // turn decompression workers into compute workers
-  uint64_t ramBytes = 0;        // 0 = automatic (70% of available RAM, max 16 GiB)
+  uint64_t ramBytes = 0;        // 0 = automatic (70% of available RAM; dynamic mode max 16 GiB)
   uint64_t ioBytes = IO_FILE_SIZE_DEFAULT;
+  std::wstring ioDir;           // --io-path: folder of the I/O tester file (empty = temp)
+  bool ioReadOnly = false;      // --io-readonly: no rewrites of the I/O tester file
   int coreCycleDwellSec = CORE_CYCLE_DEFAULT_DWELL_SEC;
   bool powerWindow = false;     // --power-window: no score, no result file
 };

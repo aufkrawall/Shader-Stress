@@ -1,5 +1,6 @@
 // CliArgs.cpp - Command-line parsing, help text and interactive wizard
 #include "app/Cli.h"
+#include "engine/AuxStress.h"
 #include <charconv>
 #include <cwctype>
 #include <limits>
@@ -139,8 +140,10 @@ void PrintCliHelp() {
       << "  --no-ram                 Never run the RAM tester.\n"
       << "  --no-io                  Never run the storage tester (no temp file writes).\n"
       << "  --no-decompress          Use compute workers instead of decompression workers.\n"
-      << "  --ram-mb <n>             RAM tester size (default 70% of free RAM, max 16 GiB).\n"
+      << "  --ram-mb <n>             RAM tester size (default 70% of free RAM; dynamic: max 16 GiB).\n"
       << "  --io-mb <n>              Storage tester file size (default 512).\n"
+      << "  --io-path <dir>          Storage tester folder (default: temp folder): the drive tested.\n"
+      << "  --io-readonly            Storage tester only reads (otherwise rewrites ~2 GiB/h).\n"
       << "  --verify <hash>          Decode and validate a benchmark hash.\n"
       << "  --verify-result <file>   Check a result file's work proof by recomputing its sampled\n"
       << "                           jobs (seconds; --threads N to parallelize).\n"
@@ -191,6 +194,7 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
     if (lowered == L"--no-avx2") { o.noAvx2 = true; continue; }
     if (lowered == L"--no-ram") { o.run.noRam = true; o.hasRunTuning = true; continue; }
     if (lowered == L"--no-io") { o.run.noIo = true; o.hasRunTuning = true; continue; }
+    if (lowered == L"--io-readonly") { o.run.ioReadOnly = true; o.hasRunTuning = true; continue; }
     if (lowered == L"--no-decompress") { o.run.noDecomp = true; o.hasRunTuning = true; continue; }
     if (lowered == L"--hash-roundtrip") { o.hashRoundtripRequested = true; continue; }
     if (lowered == L"--self-test") { o.selfTestRequested = true; continue; }
@@ -308,6 +312,20 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
       }
       continue;
     }
+    if (lowered == L"--io-path") {
+      if (i + 1 >= args.size()) {
+        AddError(result.errors, L"Missing value for --io-path.");
+        break;
+      }
+      const std::wstring dir = args[++i];
+      if (IsUsableIoDirectory(dir)) {
+        o.run.ioDir = dir;
+        o.hasRunTuning = true;
+      } else {
+        AddError(result.errors, L"--io-path is not an existing, writable directory: " + dir);
+      }
+      continue;
+    }
     if (lowered == L"--io-mb") {
       int v = 0;
       if (TakePositiveInt(args, i, L"--io-mb", 16, 1024 * 1024, v, result.errors)) {
@@ -374,7 +392,8 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
   if (o.verifyResultRequested &&
       (o.verifyRequested || o.reproRequested || o.forceWizard || o.runRequested || o.hasMode ||
        o.hasIsa || o.selfTestRequested || o.hashRoundtripRequested || o.noAvx512 || o.noAvx2 ||
-       o.run.noRam || o.run.noIo || o.run.noDecomp || o.run.ramBytes)) {
+       o.run.noRam || o.run.noIo || o.run.noDecomp || o.run.ramBytes || o.run.ioReadOnly ||
+       !o.run.ioDir.empty())) {
     AddError(result.errors, L"--verify-result only combines with --threads and --quiet.");
   }
   if (o.verifyRequested && o.reproRequested)
@@ -392,7 +411,8 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
   }
   if (o.reproRequested && o.hasRunTuning)
     AddError(result.errors, L"--repro cannot be combined with --threads, --dwell, --no-ram, "
-                            L"--no-io, --no-decompress, --ram-mb or --io-mb.");
+                            L"--no-io, --no-decompress, --ram-mb, --io-mb, --io-path or "
+                            L"--io-readonly.");
 
   if (o.benchmarkRequested && o.hasMode && o.mode != MODE_BENCHMARK)
     AddError(result.errors, L"--benchmark cannot be combined with another --mode.");

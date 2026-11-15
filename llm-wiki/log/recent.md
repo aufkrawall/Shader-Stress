@@ -1,5 +1,16 @@
 # Recent Changes Log
 
+## 2026-11-15 — Improvement plan batch 4: I/O streamer rework (E1-E4)
+
+- `IoStress.cpp` rewritten around `IoBackend` (`IoBackendWin.cpp`, `IoBackendPosix.cpp`):
+  QD16, mixed read sizes, queried sector size, budgeted generation-tagged
+  rewrites, transient/stale/persistent classification by uncached re-read,
+  `--io-path` / `--io-readonly`, GUI folder field. Self-tests inject lost and
+  corrupted writes and corrupted reads. E5 (Linux io_submit, macOS AIO) is
+  compile-only: unverified at runtime.
+- Open: B3 corpus revision (workload revision 2), B4 (needs counter tool +
+  reference workload from the user), B5 docs.
+
 ## 2026-11-15 — Improvement plan batch 3: RAM write stress, LZH decompression
 
 - C2/C3 (commit 8d67971): RAM write-side phases (random-order invert,

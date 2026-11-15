@@ -124,24 +124,51 @@ bool ReleaseRamTesters();
 // ---------------------------------------------------------------------------
 // I/O streamer (WorkerRole::Stream)
 // ---------------------------------------------------------------------------
-constexpr int IO_QUEUE_DEPTH = 8;  // uncached 256 KiB reads kept in flight
+constexpr int IO_QUEUE_DEPTH = 16;               // uncached requests kept in flight
+constexpr size_t IO_MAX_REQUEST = 1024 * 1024;   // largest read (slot buffer size)
+constexpr size_t IO_GEN_CHUNK = 64 * 1024;       // rewrite unit carrying a generation tag
+constexpr uint64_t IO_WRITE_BUDGET_PER_HOUR = 2ull << 30; // default rewrite budget
+constexpr uint64_t IO_WRITE_UNLIMITED = ~0ull;   // self-test: rewrite whenever possible
 
 struct IoStreamStats {
-  uint64_t reads = 0;          // verified reads
+  uint64_t reads = 0, readBytes = 0;   // verified reads
+  uint64_t writes = 0, writeBytes = 0; // 64 KiB chunk rewrites
   uint64_t serviceCalls = 0;   // Service() calls in the read phase
-  uint64_t pendingCalls = 0;   // ... that found every read still in flight (device-bound)
-  uint64_t drainedCalls = 0;   // ... that found every read complete (service too rare)
-  uint64_t readFailures = 0;
+  uint64_t pendingCalls = 0;   // ... that found every transfer still in flight (device-bound)
+  uint64_t drainedCalls = 0;   // ... that found every transfer complete (service too rare)
+  uint64_t readFailures = 0, writeFailures = 0;
+  uint64_t transientMismatches = 0;  // re-read clean (transfer / buffer error)
+  uint64_t staleMismatches = 0;      // the previous generation came back (lost write)
+  uint64_t persistentMismatches = 0; // re-read wrong as well (data wrong on the device)
+  uint64_t quarantinedChunks = 0;    // excluded from verification until rewritten
+  uint64_t skippedBytes = 0;         // read bytes of excluded chunks (not verified)
+  uint32_t sectorSize = 0;     // alignment in use (queried)
+  int queueDepth = 0;          // requests in flight (1 when the back end is synchronous)
   bool ready = false;          // pattern file written, reads running
   bool disabled = false;       // gave up for this run (create/read failures)
 };
 
-// Pattern file + asynchronous verified reads, driven by Service() calls from
+// Self-test fault injection: the next completed read is corrupted after the
+// transfer; the next rewrite keeps the old data (lost write) or writes one
+// wrong word. After a write fault no further rewrites start until resumed.
+enum class IoTestFault { None, CorruptNextRead, LoseNextWrite, CorruptNextWrite };
+
+// Pattern generations: a chunk rewritten with generation g holds
+// PatternWord(..., IoGenerationSeed(seed, g)); generation 0 = created file.
+uint64_t IoGenerationSeed(uint64_t seed, uint16_t gen);
+// Read size for a random value: 4 KiB - 1 MiB, 64 KiB most common.
+uint32_t IoReadSizeFor(uint64_t r);
+
+// Pattern file + asynchronous verified I/O, driven by Service() calls from
 // the worker that holds the stream role (between decompression passes). The
-// worker never waits for the device unless it asks to (block = true).
-// Windows: FILE_FLAG_OVERLAPPED | FILE_FLAG_NO_BUFFERING, IO_QUEUE_DEPTH reads
-// in flight, completion checked with HasOverlappedIoCompleted (no syscall).
-// Linux/macOS: one synchronous uncached read per Service() call.
+// worker never waits for the device unless it asks to (block = true). Reads
+// of mixed sizes at random sector-aligned offsets, IO_QUEUE_DEPTH in flight;
+// within `writeBytesPerHour` 64 KiB chunks are rewritten with a new
+// generation (never while a read of the same range is in flight). A mismatch
+// is re-read uncached and classified transient / stale / persistent; data
+// wrong on the device is excluded until rewritten. Platform back ends:
+// IoBackend.h (Windows overlapped; Linux io_submit / macOS POSIX AIO,
+// cross-compiled only).
 // Not thread-safe: callers serialize (IoStreamMutex for the global instance).
 class IoStreamer {
 public:
@@ -150,16 +177,20 @@ public:
   IoStreamer(const IoStreamer &) = delete;
   IoStreamer &operator=(const IoStreamer &) = delete;
 
-  // Sets file path/size/seed; the file is created incrementally by Service().
-  void Configure(const std::wstring &path, uint64_t bytes, uint64_t seed, int queueDepth);
+  // Sets file path/size/seed and the rewrite budget (0 = read-only); the file
+  // is created incrementally by Service().
+  void Configure(const std::wstring &path, uint64_t bytes, uint64_t seed, int queueDepth,
+                 uint64_t writeBytesPerHour = IO_WRITE_BUDGET_PER_HOUR);
   bool Configured() const;
   // One bounded step. Create phase: writes one 256 KiB chunk (then flushes,
-  // reopens uncached and issues the queue). Read phase: verifies and re-issues
-  // every completed read; with block = true first waits for at least one.
+  // reopens uncached and issues the queue). Read phase: completes and
+  // re-issues every finished transfer; with block = true first waits for one.
   void Service(bool block);
   // Cancels and drains in-flight I/O, closes and deletes the file. Idempotent.
   void Shutdown(bool quiet = false);
   IoStreamStats Stats() const;
+  void InjectForTest(IoTestFault fault);
+  void ResumeWritesForTest();
 
 private:
   struct Impl;
@@ -168,8 +199,15 @@ private:
 
 std::mutex &IoStreamMutex();
 IoStreamer &GlobalIoStreamer();
-// Temp file path for the streamer (`tag` distinguishes self-test files).
+// Temp file path for the streamer (`tag` distinguishes self-test files), in
+// IoDirectory() or, when that is empty, the system temp folder.
 std::wstring IoTempFilePath(const wchar_t *tag);
+// Folder of the streamer's file (--io-path, GUI); empty = temp folder.
+// Thread-safe; applies the next time the streamer is configured.
+void SetIoDirectory(const std::wstring &dir);
+std::wstring IoDirectory();
+// An existing directory (writable, where that can be checked up front).
+bool IsUsableIoDirectory(const std::wstring &dir);
 // Shuts the global streamer down (waits for its current holder). True if it was configured.
 bool ReleaseIoStream();
 

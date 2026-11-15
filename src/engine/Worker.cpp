@@ -173,7 +173,8 @@ void RunStreamJob(int idx, Worker &w, int lp, uint64_t &seq) {
   if (!io.Configured()) {
     const uint64_t bytes =
         std::max<uint64_t>(16ull << 20, g_RunOpts.ioBytes) & ~(uint64_t)(IO_CHUNK_SIZE - 1);
-    io.Configure(IoTempFilePath(L"io"), bytes, Mix64(GetTick() ^ 0x494F5445ull), IO_QUEUE_DEPTH);
+    io.Configure(IoTempFilePath(L"io"), bytes, Mix64(GetTick() ^ 0x494F5445ull), IO_QUEUE_DEPTH,
+                 g_RunOpts.ioReadOnly ? 0 : IO_WRITE_BUDGET_PER_HOUR);
     g_App.Log(L"I/O streamer: started on worker " + std::to_wstring(idx) + L" (" +
               DescribeLp(lp) + L"), writing " + FmtBytes(bytes) +
               L" pattern file between decompression passes");

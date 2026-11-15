@@ -146,6 +146,7 @@ static void ApplyRunOptions(const CliOptions &options) {
   g_ForceNoAVX512 = options.noAvx512;
   g_ForceNoAVX2 = options.noAvx2;
   g_RunOpts = options.run;
+  SetIoDirectory(options.run.ioDir);
   g_App.mode = options.mode;
   g_App.selectedWorkload = NormalizeWorkloadSelection(options.workload);
   g_App.maxDuration = CliRunDurationSeconds(options);

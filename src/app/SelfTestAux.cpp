@@ -245,6 +245,31 @@ void TestIoPattern(SelfCheckFn check) {
         "io: corrupted word located by file offset");
   Check(VerifyIoChunk(buf.data(), 39, 2, 0xABC, h2, first) > 500,
         "io: misdirected read (wrong block) detected");
+  // Generation tags: a rewritten chunk differs from its previous version in
+  // every word, generation 0 is the created file's pattern.
+  FillIoChunk(buf.data(), 40, 2, IoGenerationSeed(0xABC, 3));
+  Check(IoGenerationSeed(0xABC, 0) == 0xABC &&
+            VerifyIoChunk(buf.data(), 40, 2, IoGenerationSeed(0xABC, 2), h2, first) == kWords &&
+            VerifyIoChunk(buf.data(), 40, 2, IoGenerationSeed(0xABC, 3), h2, first) == 0,
+        "io: generation tag changes every word (stale data detected)");
+
+  // Read size mix: 4 KiB - 1 MiB, multiples of 4 KiB, 64 KiB most common.
+  uint64_t counts[21] = {}, x = 5;
+  bool shapes = true;
+  for (int i = 0; i < 20000; ++i) {
+    const uint32_t len = IoReadSizeFor(x = Mix64(x));
+    shapes &= len >= 4096 && len <= IO_MAX_REQUEST && len % 4096 == 0 && (len & (len - 1)) == 0;
+    int k = 0;
+    while ((4096u << k) < len) ++k;
+    counts[k]++;
+  }
+  int most = 0, kinds = 0;
+  for (int k = 0; k < 21; ++k) {
+    kinds += counts[k] > 0;
+    if (counts[k] > counts[most]) most = k;
+  }
+  Check(shapes && kinds == 7 && (4096u << most) == 65536u, "io: read sizes 4 KiB-1 MiB, 64 KiB most common",
+        "kinds " + std::to_string(kinds) + " most " + std::to_string(4096u << most));
 }
 
 // Real file, real uncached (overlapped on Windows) reads: 1 MiB, ~32 reads.
@@ -255,7 +280,7 @@ void TestIoStreamer(SelfCheckFn check) {
   const uint64_t ioErrorsBefore = GetVerifyStats().ioErrors;
   const std::wstring path = IoTempFilePath(L"selftest");
   IoStreamer io;
-  io.Configure(path, 1u << 20, 0x5E1F7E57ull, 4);
+  io.Configure(path, 1u << 20, 0x5E1F7E57ull, 4, 0); // read-only
   for (int i = 0; i < 64 && !io.Stats().ready && !io.Stats().disabled; ++i)
     io.Service(true); // create phase: one 256 KiB chunk per call
   IoStreamStats st = io.Stats();
@@ -272,6 +297,71 @@ void TestIoStreamer(SelfCheckFn check) {
   Check(!io.Configured() && !FileExists(path), "io stream: shutdown drains I/O and deletes file");
   io.Shutdown(true);
   Check(!io.Configured(), "io stream: shutdown idempotent");
+  Check(st.writes == 0 && st.sectorSize >= 4096 && st.queueDepth >= 1,
+        "io stream: read-only mode never rewrites; sector size queried",
+        "writes " + std::to_string(st.writes) + " sector " + std::to_string(st.sectorSize));
+}
+
+// Rewrites with generation tags and mismatch classification on a real 1 MiB
+// file: unlimited write budget, injected faults (corrupted transfer, lost
+// write, wrong write). Bounded loops of blocking steps, no timing.
+void TestIoStreamerWrites(SelfCheckFn check) {
+  auto Check = [check](bool ok, const char *name, const std::string &detail = {}) {
+    check(ok, name, detail);
+  };
+  const uint64_t ioErrorsBefore = GetVerifyStats().ioErrors;
+  const std::wstring path = IoTempFilePath(L"selftestw");
+  IoStreamer io;
+  io.Configure(path, 1u << 20, 0x5E1F7E58ull, 4, IO_WRITE_UNLIMITED);
+  for (int i = 0; i < 64 && !io.Stats().ready && !io.Stats().disabled; ++i) io.Service(true);
+  for (int i = 0; i < 4000 && (io.Stats().writes < 16 || io.Stats().reads < 64) && !io.Stats().disabled; ++i)
+    io.Service(true);
+  IoStreamStats st = io.Stats();
+  auto describe = [&](const IoStreamStats &v) {
+    return "reads " + std::to_string(v.reads) + " writes " + std::to_string(v.writes) + " transient " +
+           std::to_string(v.transientMismatches) + " stale " + std::to_string(v.staleMismatches) +
+           " persistent " + std::to_string(v.persistentMismatches) + " quarantined " +
+           std::to_string(v.quarantinedChunks);
+  };
+  Check(st.writes >= 16 && st.reads >= 64 && st.writeFailures == 0 && st.readFailures == 0 &&
+            st.transientMismatches + st.staleMismatches + st.persistentMismatches == 0 &&
+            GetVerifyStats().ioErrors == ioErrorsBefore,
+        "io stream: generation rewrites interleaved with verified reads", describe(st));
+
+  io.InjectForTest(IoTestFault::CorruptNextRead);
+  for (int i = 0; i < 64 && io.Stats().transientMismatches == 0; ++i) io.Service(true);
+  st = io.Stats();
+  Check(st.transientMismatches == 1 && st.staleMismatches == 0 && st.persistentMismatches == 0 &&
+            st.quarantinedChunks == 0,
+        "io stream: corrupted transfer, clean re-read -> transient", describe(st));
+
+  io.InjectForTest(IoTestFault::LoseNextWrite);
+  for (int i = 0; i < 4000 && io.Stats().staleMismatches == 0; ++i) io.Service(true);
+  st = io.Stats();
+  Check(st.staleMismatches == 1 && st.persistentMismatches == 0 && st.quarantinedChunks == 1,
+        "io stream: lost write -> stale previous generation, chunk excluded", describe(st));
+
+  io.ResumeWritesForTest();
+  io.InjectForTest(IoTestFault::CorruptNextWrite);
+  for (int i = 0; i < 4000 && io.Stats().persistentMismatches == 0; ++i) io.Service(true);
+  st = io.Stats();
+  Check(st.persistentMismatches == 1 && st.staleMismatches == 1,
+        "io stream: wrong data written -> persistent", describe(st));
+  Check(GetVerifyStats().ioErrors > ioErrorsBefore + 2, "io stream: classified mismatches count as I/O errors",
+        std::to_string(GetVerifyStats().ioErrors - ioErrorsBefore));
+  io.Shutdown(true);
+  Check(!FileExists(path), "io stream (writes): shutdown deletes the file");
+
+  // --io-path / GUI folder: the file goes to the chosen directory.
+  const std::wstring before = IoDirectory();
+  const std::wstring tmp = IoTempFilePath(L"probe");
+  const std::wstring tmpDir = tmp.substr(0, tmp.find_last_of(L"\\/"));
+  SetIoDirectory(tmpDir);
+  const std::wstring inDir = IoTempFilePath(L"x");
+  SetIoDirectory(before);
+  Check(IsUsableIoDirectory(tmpDir) && !IsUsableIoDirectory(tmpDir + L"/no-such-dir-5e1f") &&
+            inDir.rfind(tmpDir, 0) == 0,
+        "io path: chosen directory used, missing directory rejected");
 }
 
 // Regression (review of 7075df0): mismatches stayed pending until a pass
@@ -338,4 +428,5 @@ void RunAuxSelfTests(SelfCheckFn check) {
   TestRamInterruptedPass(check);
   TestIoPattern(check);
   TestIoStreamer(check);
+  TestIoStreamerWrites(check);
 }

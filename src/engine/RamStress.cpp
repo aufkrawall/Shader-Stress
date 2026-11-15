@@ -48,7 +48,9 @@ constexpr size_t kMaxRecords = 8;
 // tested. Windows: raise the working-set quota by the tester's share and
 // VirtualLock it (best effort; no large pages, they need a privilege).
 // POSIX: ScopedMem already mlock()s; repeated here to learn the outcome.
+#ifdef PLATFORM_WINDOWS
 std::mutex s_lockMtx; // working-set quota changes of concurrent testers
+#endif
 bool LockTesterMemory(void *p, size_t bytes, std::wstring &how) {
 #ifdef PLATFORM_WINDOWS
   std::lock_guard<std::mutex> lk(s_lockMtx);

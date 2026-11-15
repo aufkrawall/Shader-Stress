@@ -251,8 +251,14 @@ Intel P/E cores and ARM64, while every result stays verifiable. Principles:
   reads in flight, completion checked via `HasOverlappedIoCompleted` (memory read, no
   syscall), so the worker never parks. Before: 1 synchronous read per loop, thread ~22% busy
   (5700X NVMe, 6-thread steady). After: all 6 threads 96-100%, I/O ~2.3 GiB/s verified,
-  service calls with all reads pending 6%, queue drained 0.4%. Linux/macOS: 1 synchronous
-  read per pass (cross-compiled only; Linux io_uring/AIO is an open follow-up).
+  service calls with all reads pending 6%, queue drained 0.4%.
+- I/O streamer rework (2026-11-15): queue depth 16, mixed read sizes (4 KiB-1 MiB, weights
+  8/12/40/15/13/8/4 %), sector-aligned offsets, budgeted generation rewrites (64 KiB chunks,
+  ~2 GiB/h; `--io-readonly` opts out), mismatch classification by uncached re-read,
+  `--io-path`. Bounded 3 s smoke on the dev machine: ~10,800 reads/s (~1.7 GB/s), 29 rewrites,
+  0 mismatches (mean read is ~160 KiB, so MB/s is lower than the 256 KiB-only streamer:
+  more requests, less bandwidth). Platform back ends live in `IoBackend*.cpp`; Linux
+  (`io_submit`) and macOS (POSIX AIO) are compile-tested only. Power effect unmeasured.
 
 ## Placement and load patterns
 
