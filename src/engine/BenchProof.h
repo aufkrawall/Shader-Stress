@@ -10,6 +10,17 @@
 // Realistic sim model of this build ("v5", or "v3" in the comparison build).
 const char *BenchSimModel();
 
+// Benchmark workload revision. Bump on ANY change that alters scores or job
+// results of the benchmark: job sizes, the job stream, golden inputs or
+// intervals, the sim's corpus, passes or code paths. It is part of the result
+// file, the proof commitment and the log; the leaderboard accepts only listed
+// (version, build label, revision) triples. --self-test pins a fingerprint of
+// the workload to each revision (SelfTestBench.cpp, append-only history), so
+// a change without a bump fails the tests.
+//   1 (2026-11-15): constant 14,000-unit jobs, exact 180 s window, scalar-sim
+//                   golden job over every size class (first revision).
+constexpr uint32_t kBenchWorkloadRev = 1;
+
 // Challenge for the next run (empty: none). The next ResetVerification takes
 // it: the job stream's run seed becomes RunSeedFromChallenge(challenge).
 void SetBenchChallenge(const std::string &challenge);

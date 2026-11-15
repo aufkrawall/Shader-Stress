@@ -95,6 +95,7 @@ Sha256Digest CommitmentDigest(const ProofCommitment &c) {
   h.UpdateU64(kProofFormat);
   h.UpdateU64(c.runSeed);
   h.UpdateU64(c.workload);
+  h.UpdateU64(c.workloadRev);
   h.UpdateU64(c.threads);
   h.UpdateU64(c.jobs);
   h.UpdateU64(c.holes.size());
@@ -105,6 +106,7 @@ Sha256Digest CommitmentDigest(const ProofCommitment &c) {
 
 std::string CheckProofShape(const ProofCommitment &c) {
   if (c.runSeed == 0) return "run seed is 0";
+  if (c.workloadRev == 0) return "no benchmark workload revision";
   if (c.jobs == 0) return "no jobs";
   if (c.threads == 0 || c.threads > kProofMaxThreads)
     return "thread count " + std::to_string(c.threads) + " out of range";

@@ -714,6 +714,7 @@ def test_smoke_benchmark_proof(b):
     check(bench["complete"] is False and bench["workload"] == "scalar-sim" and
           p["challenge"] == "smoke-proof-1" and p["problem"] is None and p["threads"] == 2 and
           len(p["holes"]) <= 2 and bench["jobs"] > 0 and len(p["openings"]) == 256 and
+          data["formatVersion"] == 2 and isinstance(p["workloadRev"], int) and p["workloadRev"] >= 1 and
           data["app"]["simModel"] == "v5" and not _leaks_identity(json.dumps(data)),
           "result file: incomplete scalar-sim window, challenge, usable proof, 256 openings",
           summary)
@@ -762,11 +763,15 @@ def test_smoke_benchmark_proof(b):
     def bench_jobs(d):
         d["benchmark"]["jobs"] += 1
 
+    def other_revision(d):
+        d["proof"]["workloadRev"] += 1
+
     for name, mutate in (("changed job result", flip_result), ("inflated job count", inflate_jobs),
                          ("altered unfinished-job list", drop_hole),
                          ("swapped challenge", other_challenge),
                          ("self-chosen randomness", own_randomness),
-                         ("benchmark.jobs above the proof", bench_jobs)):
+                         ("benchmark.jobs above the proof", bench_jobs),
+                         ("changed workload revision", other_revision)):
         d = json.loads(json.dumps(data))
         mutate(d)
         problem, _ = rp.check_result(d)
@@ -784,8 +789,8 @@ def _forge(rp, template, result_of):
 
     levels = rp.build_tree([rp.leaf_hash(s, s not in holes, result(s)) for s in range(jobs)])
     root = levels[-1][0]
-    commitment = rp.commitment_digest(int(p["runSeed"], 16), p["workload"], p["threads"], jobs,
-                                      p["holes"], root)
+    commitment = rp.commitment_digest(int(p["runSeed"], 16), p["workload"], p["workloadRev"],
+                                      p["threads"], jobs, p["holes"], root)
     randomness = rp.local_randomness(commitment)
     p["root"], p["commitment"] = root.hex(), commitment.hex()
     p["randomness"] = {"source": "local", "value": randomness.hex()}
@@ -837,6 +842,16 @@ def test_smoke_verify_result(b):
     ret, out, err = run(b, ["--verify-result", "server-result.json"])
     check(ret == 4 and "cannot be checked offline" in out,
           "--verify-result refuses randomness it cannot check", out + err)
+
+    # A self-consistent file from another benchmark workload revision: its jobs
+    # are not this build's jobs, so it is refused before any recompute.
+    other = json.loads(json.dumps(data))
+    other["proof"]["workloadRev"] += 1
+    other = _forge(rp, other, lambda s: 1)
+    _write_work("other-rev-result.json", other)
+    ret, out, err = run(b, ["--verify-result", "other-rev-result.json"])
+    check(rp.check_result(other)[0] is None and ret == 4 and "workload revision" in out,
+          "--verify-result refuses a result of another benchmark workload revision", out + err)
 
     _write_work("garbage-result.json", {"format": "something-else"})
     ret, out, err = run(b, ["--verify-result", "garbage-result.json"])

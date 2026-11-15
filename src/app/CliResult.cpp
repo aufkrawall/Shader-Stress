@@ -57,9 +57,10 @@ bool LoadResult(const std::string &text, LoadedResult &r, std::string &err) {
   if (!bj || !bj->GetU64(r.benchJobs) || !be || !be->GetU64(r.errors))
     return Fail(err, "benchmark jobs/errors missing");
 
-  uint64_t workload = 0, threads = 0;
+  uint64_t workload = 0, threads = 0, rev = 0;
   const JsonValue *ch = proof->Find("challenge"), *seed = proof->Find("runSeed"),
-                  *wl = proof->Find("workload"), *th = proof->Find("threads"),
+                  *wl = proof->Find("workload"), *wr = proof->Find("workloadRev"),
+                  *th = proof->Find("threads"),
                   *jobs = proof->Find("jobs"), *holes = proof->Find("holes");
   if (!ch || !(ch->IsNull() || ch->type == JsonValue::Type::String))
     return Fail(err, "proof.challenge missing");
@@ -67,11 +68,14 @@ bool LoadResult(const std::string &text, LoadedResult &r, std::string &err) {
   if (!seed || !seed->GetHexU64(r.c.runSeed)) return Fail(err, "proof.runSeed missing");
   if (!wl || !wl->GetU64(workload) || workload > WL_SCALAR_SIM)
     return Fail(err, "proof.workload invalid");
+  if (!wr || !wr->GetU64(rev) || rev == 0 || rev > 0xFFFFFFFFull)
+    return Fail(err, "proof.workloadRev invalid");
   if (!th || !th->GetU64(threads) || threads > kProofMaxThreads)
     return Fail(err, "proof.threads invalid");
   if (!jobs || !jobs->GetU64(r.c.jobs)) return Fail(err, "proof.jobs missing");
   if (!holes || holes->type != JsonValue::Type::Array) return Fail(err, "proof.holes missing");
   r.c.workload = (uint32_t)workload;
+  r.c.workloadRev = (uint32_t)rev;
   r.c.threads = (uint32_t)threads;
   for (const JsonValue &h : holes->items) {
     uint64_t v = 0;
@@ -163,6 +167,10 @@ int RunVerifyResultCommand(const CliOptions &options) {
     return invalid("randomness source '" + r.randomnessSource + "' cannot be checked offline");
   if (r.randomness != LocalProofRandomness(r.commitment))
     return invalid("local randomness is not derived from the commitment");
+  if (r.c.workloadRev != kBenchWorkloadRev)
+    return invalid("result was produced by benchmark workload revision " +
+                   std::to_string(r.c.workloadRev) + ", this build computes revision " +
+                   std::to_string(kBenchWorkloadRev));
   if (r.simModel != BenchSimModel())
     return invalid("result was produced by sim model '" + r.simModel + "', this build runs '" +
                    BenchSimModel() + "'");

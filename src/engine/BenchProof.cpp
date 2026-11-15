@@ -227,6 +227,7 @@ BenchResultSummary FinishBenchProof(const BenchRunInfo &info) {
   c.jobs = windowJobs;
   c.runSeed = rec.run;
   c.workload = rec.workload;
+  c.workloadRev = kBenchWorkloadRev;
   c.threads = info.threads;
   if (rec.mixedWorkload) problem = "workload changed during the run";
   std::vector<uint64_t> &results = rec.results;
@@ -270,7 +271,7 @@ BenchResultSummary FinishBenchProof(const BenchRunInfo &info) {
   const BenchPowerStats &p = info.power;
   std::ostringstream j;
   j.imbue(std::locale::classic());
-  j << "{\n  \"format\": \"shaderstress-result\",\n  \"formatVersion\": 1,\n";
+  j << "{\n  \"format\": \"shaderstress-result\",\n  \"formatVersion\": " << kProofFormat << ",\n";
   j << "  \"app\": {\"version\": " << JsonQuote(ToNarrow(APP_VERSION))
     << ", \"build\": " << JsonQuote(SHADERSTRESS_BUILD_LABEL) << ", \"os\": " << JsonQuote(OsKey())
     << ", \"arch\": " << JsonQuote(ToNarrow(GetArchName())) << ", \"simModel\": "
@@ -297,6 +298,7 @@ BenchResultSummary FinishBenchProof(const BenchRunInfo &info) {
   j << "  \"proof\": {\n    \"challenge\": "
     << (challenge.empty() ? std::string("null") : JsonQuote(challenge))
     << ",\n    \"runSeed\": " << JsonHex64(c.runSeed) << ",\n    \"workload\": " << c.workload
+    << ",\n    \"workloadRev\": " << c.workloadRev
     << ",\n    \"threads\": " << c.threads << ",\n    \"jobs\": " << c.jobs
     << ",\n    \"holes\": [";
   for (size_t i = 0; i < c.holes.size(); ++i) j << (i ? ", " : "") << c.holes[i];
@@ -329,6 +331,7 @@ BenchResultSummary FinishBenchProof(const BenchRunInfo &info) {
             (p.samples ? ToWide(Fixed(p.AvgWatts(), 1)) + L" W (" + std::to_wstring(p.samples) +
                              L" samples)"
                        : std::wstring(L"n/a")) +
+            L" | workload rev " + std::to_wstring(c.workloadRev) +
             L" | challenge " + (challenge.empty() ? L"none (local only)" : L"set") +
             L" | commitment " + ToWide(sum.commitment.substr(0, 16)) + L" | " +
             (problem.empty() ? L"proof OK" : L"proof UNUSABLE: " + ToWide(problem)) + L" | " +

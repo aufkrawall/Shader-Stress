@@ -66,6 +66,7 @@ Run MakeRun(uint64_t jobs, uint32_t threads, const std::vector<uint64_t> &holes,
   Run r;
   r.c.runSeed = 0x1234567890ABCDEFull;
   r.c.workload = 3;
+  r.c.workloadRev = 1;
   r.c.threads = threads;
   r.c.jobs = jobs;
   r.c.holes = holes;
@@ -138,6 +139,7 @@ void TestProofTree(Checker check) {
 void TestProofShape(Checker check) {
   ProofCommitment c;
   c.runSeed = 7;
+  c.workloadRev = 1;
   c.threads = 2;
   c.jobs = 1000;
   c.holes = {998, 999};
@@ -165,6 +167,13 @@ void TestProofShape(Checker check) {
   c.jobs = 3;
   c.holes = {0, 1};
   shape("proof shape: tiny run may hold its holes anywhere", true);
+  c.workloadRev = 0;
+  shape("proof shape: missing benchmark workload revision rejected", false);
+  ProofCommitment other = c;
+  c.workloadRev = 1;
+  other.workloadRev = 2;
+  check(CommitmentDigest(c) != CommitmentDigest(other),
+        "proof: the commitment binds the benchmark workload revision");
 }
 
 void TestProofVerify(Checker check) {

@@ -1,5 +1,19 @@
 # Recent Changes Log
 
+## 2026-11-15 — Improvement plan batch 2: constant benchmark jobs, workload revision, sim golden job
+
+- A1: `BENCH_JOB_COMPLEXITY` 14000 for every benchmark job; arithmetic model
+  (16 threads, 180 s, cost ~ complexity, 12 seeds): old mix ~1% spread,
+  constant 0 (`TestConstantJobs`).
+- A4: scalar-sim golden input (seed 68, complexity 20000; found by a search
+  over seeds 1..400: all 6 classes + spills; complexity 14000 cannot hold all
+  classes, their sizes sum to 32256 values = 18432 units); `classMask` diag;
+  `GoldenInterval(mode, workers, type)` (sim x4, benchmark x8 = 512).
+- A3: `kBenchWorkloadRev` 1, `kProofFormat` 2, `proof.workloadRev`, Python
+  reference updated; fingerprint `0xf20d6cca4eb766c9` pinned for rev 1.
+- V5 self-tests moved to `SelfTestV5.cpp` (pure move).
+- Power: ledger P075, not measured.
+
 ## 2026-11-15 — Improvement plan batch 1: RAM transient errors, exact benchmark window, V5 diag/alloc
 
 - Trigger: user-pasted improvement plan (audit follow-up, items A-E); batch 1

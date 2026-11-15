@@ -1,7 +1,7 @@
 // SelfTestV5.cpp - --self-test units for the realistic V5 compiler model:
 // determinism, cross-compiler golden checksums (incl. the scalar-sim golden
-// job), unit tests of the machine
-// back end, pass statistics and the whole corpus. A few seconds of
+// job), unit tests of the machine back end, pass statistics, the whole
+// corpus and the benchmark workload revision fingerprint. A few seconds of
 // single-threaded compiles, no stress workers.
 #include "core/Common.h"
 #include "workloads/Workloads.h"
@@ -10,6 +10,10 @@
 #include <thread>
 
 using SelfCheckFn = void (*)(bool ok, const char *name, const std::string &detail);
+
+// SelfTestBench.cpp: benchmark workload revision fingerprint.
+void TestBenchWorkloadRevision(SelfCheckFn fn, uint64_t v5Golden, uint64_t corpusGolden,
+                               uint64_t simGolden);
 
 namespace {
 std::string Hex(uint64_t v) { return ToNarrow(FmtHex64(v)); }
@@ -169,6 +173,7 @@ void TestRealisticV5(SelfCheckFn check) {
         "realistic V5 corpus: generated DXIL has no dead code (< 0.1% unused values)",
         std::to_string(all.corpusUnused) + "/" + std::to_string(all.corpusValues));
   std::cout << "[INFO] realistic V5 corpus statistics: " << SimV5Stats(all) << "\n";
+  TestBenchWorkloadRevision(check, golden, corpusGolden, simGolden);
 }
 
 } // namespace

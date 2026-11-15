@@ -15,7 +15,8 @@
 #include <string>
 #include <vector>
 
-constexpr uint32_t kProofFormat = 1;
+// 2 (2026-11-15): the commitment binds the benchmark workload revision.
+constexpr uint32_t kProofFormat = 2;
 constexpr int kProofSamples = 256;
 // An unfinished job at the cut must be among the last kProofHoleWindowPerThread
 // x threads sequence numbers: a job that old cannot still be running honestly,
@@ -55,6 +56,7 @@ private:
 struct ProofCommitment {
   uint64_t runSeed = 0;
   uint32_t workload = 0; // WorkloadType of every recorded job
+  uint32_t workloadRev = 0; // benchmark workload revision (kBenchWorkloadRev; 0 invalid)
   uint32_t threads = 0;  // compute workers (bounds the holes)
   uint64_t jobs = 0;     // sequence numbers handed out before the cut
   std::vector<uint64_t> holes; // ascending; handed out but unfinished at the cut

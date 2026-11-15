@@ -1,10 +1,11 @@
 // SelfTestBench.cpp - --self-test units for the scored benchmark: the job
 // stream's window range, the recorder's deadline and minute buckets, a
-// simulated run that the watchdog cuts late and constant job sizes (modeled
-// seed-to-seed score spread). Times are injected through a fake steady clock;
-// no workload runs here.
+// simulated run that the watchdog cuts late, constant job sizes (modeled
+// seed-to-seed score spread) and the workload revision fingerprint. Times are
+// injected through a fake steady clock; no workload runs here.
 #include "core/Common.h"
 #include "engine/BenchProof.h"
+#include "engine/Scheduler.h"
 #include "engine/Verification.h"
 #include <algorithm>
 #include <queue>
@@ -212,7 +213,50 @@ void TestConstantJobs(const Checker &check) {
             std::to_string(dynamic * 100) + "%");
 }
 
+// Everything that decides benchmark scores and job results, folded into one
+// value: V5 goldens (corpus, (42, 1000), the scalar-sim golden job), job
+// sizes of the stream, golden input and interval, window length.
+uint64_t BenchWorkloadFingerprint(uint64_t v5Golden, uint64_t corpusGolden, uint64_t simGolden) {
+  uint64_t h = Mix64(v5Golden) ^ Rotl64(Mix64(corpusGolden), 17) ^ Rotl64(Mix64(simGolden), 34);
+  for (uint64_t v : {(uint64_t)BENCH_JOB_COMPLEXITY, SIM_GOLDEN_SEED, (uint64_t)SIM_GOLDEN_COMPLEXITY,
+                     GoldenInterval(MODE_BENCHMARK, 16, WL_SCALAR_SIM),
+                     (uint64_t)BENCHMARK_DURATION_SEC})
+    h = Mix64(h ^ v);
+  for (uint64_t p = 0; p < 64; ++p)
+    h = Mix64(h ^ (uint64_t)ComplexityForPair(p, 0x5EED, MODE_BENCHMARK) ^ SeedForPair(p, 0x5EED));
+  return h;
+}
+
+struct RevEntry {
+  uint32_t rev;
+  uint64_t fingerprint;
+};
+// APPEND-ONLY: one entry per kBenchWorkloadRev, never edit a past entry. A
+// failing check means the benchmark workload changed: bump kBenchWorkloadRev
+// (BenchProof.h), document it there and append the new fingerprint here.
+constexpr RevEntry kRevHistory[] = {
+    {1, 0xf20d6cca4eb766c9ull}, // 2026-11-15: constant jobs, exact window, sim golden job
+};
 } // namespace
+
+// Called from the V5 self-test, which computes the goldens anyway.
+void TestBenchWorkloadRevision(SelfCheckFn fn, uint64_t v5Golden, uint64_t corpusGolden,
+                               uint64_t simGolden) {
+  const Checker check{fn};
+  const uint64_t fp = BenchWorkloadFingerprint(v5Golden, corpusGolden, simGolden);
+  bool found = false, unique = true;
+  for (size_t i = 0; i < std::size(kRevHistory); ++i) {
+    if (kRevHistory[i].rev == kBenchWorkloadRev) found = kRevHistory[i].fingerprint == fp;
+    for (size_t k = 0; k < i; ++k)
+      unique &= kRevHistory[k].rev != kRevHistory[i].rev &&
+                kRevHistory[k].fingerprint != kRevHistory[i].fingerprint;
+  }
+  char hex[32];
+  std::snprintf(hex, sizeof(hex), "0x%016llx", (unsigned long long)fp);
+  check(found && unique && kRevHistory[std::size(kRevHistory) - 1].rev == kBenchWorkloadRev,
+        "bench workload revision: fingerprint pinned to kBenchWorkloadRev (bump it on any change)",
+        "rev " + std::to_string(kBenchWorkloadRev) + " fingerprint " + hex);
+}
 
 void RunBenchSelfTests(SelfCheckFn fn) {
   const Checker check{fn};

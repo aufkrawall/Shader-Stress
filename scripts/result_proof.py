@@ -13,7 +13,7 @@ import json
 import struct
 import sys
 
-PROOF_FORMAT = 1
+PROOF_FORMAT = 2  # 2: the commitment binds the benchmark workload revision
 PROOF_SAMPLES = 256
 HOLE_WINDOW_PER_THREAD = 128
 MAX_THREADS = 4096
@@ -82,9 +82,9 @@ def path_length(jobs):
     return depth
 
 
-def commitment_digest(run_seed, workload, threads, jobs, holes, root):
+def commitment_digest(run_seed, workload, workload_rev, threads, jobs, holes, root):
     h = _tagged(DOM_COMMIT, b"SSPC")
-    for v in (PROOF_FORMAT, run_seed, workload, threads, jobs, len(holes), *holes):
+    for v in (PROOF_FORMAT, run_seed, workload, workload_rev, threads, jobs, len(holes), *holes):
         h.update(_u64(v))
     h.update(root)
     return h.digest()
@@ -136,10 +136,13 @@ def check_result(data):
     jobs, threads = p["jobs"], p["threads"]
     if run_seed == 0:
         return "run seed is 0", []
+    workload_rev = p.get("workloadRev")
+    if not isinstance(workload_rev, int) or workload_rev <= 0:
+        return "no benchmark workload revision", []
     problem = shape_problem(jobs, threads, holes)
     if problem:
         return problem, []
-    commitment = commitment_digest(run_seed, p["workload"], threads, jobs, holes, root)
+    commitment = commitment_digest(run_seed, p["workload"], workload_rev, threads, jobs, holes, root)
     if commitment.hex() != p["commitment"]:
         return "commitment does not match the proof fields", []
     if data["benchmark"]["jobs"] != jobs - len(holes):

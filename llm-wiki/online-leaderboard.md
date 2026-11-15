@@ -32,6 +32,9 @@ relies on one.
 
 Benchmark jobs are fully determined by `(run seed, sequence number)`:
 `pairId = seq >> 1`, `SeedForPair`, `ComplexityForPair(..., MODE_BENCHMARK)`
+= `BENCH_JOB_COMPLEXITY` 14000 for every job since 2026-11-15 (heavy-tailed
+before; the arithmetic model in `SelfTestBench.cpp` gives ~1% seed-to-seed
+score spread for the old mix, 0 for constant jobs)
 (`src/engine/Verification.cpp`). Both executions of a pair are separate
 sequence numbers and separate leaves; every finished job counts once, exactly
 as the score counts jobs.
@@ -41,7 +44,8 @@ as the score counts jobs.
 2. **Commitment** (at the 180 s cut): `jobs` = sequence numbers handed out,
    `holes` = handed out but unfinished at the cut (ascending), Merkle root over
    leaves `0..jobs-1` (padded to a power of two with a tagged pad hash). The
-   commitment digest binds format, run seed, workload, threads, jobs, holes, root.
+   commitment digest binds format (`kProofFormat` 2), run seed, workload,
+   workload revision, threads, jobs, holes, root.
 3. **Randomness**: from the server *after* it stamped the commitment (one
    commitment per challenge), so samples cannot be ground. Offline result files
    use `LocalProofRandomness(commitment)`, which a client can grind: valid for
@@ -52,11 +56,11 @@ as the score counts jobs.
    randomness, path matches root, hole flag matches the declared hole list,
    finished leaves equal the recomputed job checksum.
 
-Shape rules (`CheckProofShape`): `runSeed != 0`, `jobs > 0`,
+Shape rules (`CheckProofShape`): `runSeed != 0`, `workloadRev != 0`, `jobs > 0`,
 `1 <= threads <= 4096`, `holes <= threads`, holes strictly ascending, `< jobs`,
 and within the last `128 x threads` sequence numbers (an honest unfinished job
 is one in flight at the cut; the window keeps a client from dropping a run's
-most expensive jobs — max complexity 500k is ~36x the mean job).
+most expensive jobs; with constant job sizes it mainly bounds stale holes).
 
 Hash domains: every SHA-256 input starts with a distinct domain byte + 4-char
 tag (leaf `SSPL`, node `SSPN`, pad `SSPP`, commitment `SSPC`, sample `SSPS`,
@@ -96,7 +100,8 @@ seed `SSRS`, local randomness `SSLR`).
 - Online score = completed jobs / window seconds (180 for a complete run).
   Efficiency = online score / average W (jobs/s per W = jobs per joule).
 - Output: `ShaderStress-result.json` in the working directory (format
-  `shaderstress-result` v1; app version/build/os/arch/simModel, CPU brand and
+  `shaderstress-result` v2 (`formatVersion` = `kProofFormat`; v1 had no
+  workload revision); app version/build/os/arch/simModel, CPU brand and
   thread counts, benchmark minutes/jobs/online score/errors/hash, power,
   proof: challenge, runSeed, workload, threads, jobs, holes, root, commitment,
   problem, randomness {source, value}, 256 openings {seq, done, result, path}),
@@ -133,11 +138,26 @@ seed `SSRS`, local randomness `SSLR`).
   (watts vs score/clock per CPU model); the leaderboard labels power as
   sensor-reported.
 
-## Score semantics (planned)
+## Score semantics
 
 The GUI score remains the best 60 s minute (unchanged 180 s contract and SS3
 hash). The online score is the provable one: finished jobs over the whole 180 s
 cut divided by 180 (jobs/s), shown in the GUI as the online score.
+
+## Benchmark workload revision (since 2026-11-15)
+
+`kBenchWorkloadRev` (`src/engine/BenchProof.h`, now 1) names the benchmark
+workload: job sizes, job stream, golden input/interval, window, the sim's
+corpus/passes/code paths. It is in the result file (`proof.workloadRev`), the
+commitment digest and the `Proof:` log line; `--verify-result` refuses another
+revision before recomputing. Bump it on any score- or result-changing change.
+`TestBenchWorkloadRevision` (`SelfTestBench.cpp`) folds the V5 goldens
+((42, 1000), the scalar-sim golden job, the corpus golden), job sizes, golden
+input/interval and window length into a fingerprint pinned per revision in an
+append-only table (`kRevHistory`); a change without a bump fails `--self-test`.
+Server rule (Phase 2): accept only listed (app version, build label, workload
+revision) triples, each mapped to the official binary that recomputes it.
+History: 1 = constant 14,000-unit jobs, exact window, scalar-sim golden job.
 
 ## Hash codes (src/core/BenchHash.cpp)
 
