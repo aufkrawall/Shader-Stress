@@ -1,10 +1,13 @@
-// SelfTestBench.cpp - --self-test units for the scored benchmark window: the
-// job stream's window range, the recorder's deadline and minute buckets, and
-// a simulated run that the watchdog cuts late. All times are injected through
-// a fake steady clock; no workload runs here.
+// SelfTestBench.cpp - --self-test units for the scored benchmark: the job
+// stream's window range, the recorder's deadline and minute buckets, a
+// simulated run that the watchdog cuts late and constant job sizes (modeled
+// seed-to-seed score spread). Times are injected through a fake steady clock;
+// no workload runs here.
 #include "core/Common.h"
 #include "engine/BenchProof.h"
 #include "engine/Verification.h"
+#include <algorithm>
+#include <queue>
 #include <string>
 
 using SelfCheckFn = void (*)(bool ok, const char *name, const std::string &detail);
@@ -162,6 +165,53 @@ void TestLateCut(const Checker &check) {
         "bench window: a late watchdog cut gives the same score and commitment range",
         std::to_string(stalled.completed) + "/" + std::to_string(stalled.jobs));
 }
+
+// Arithmetic model of a 180 s run on 16 threads: job cost proportional to
+// its complexity, workers take jobs from the stream in order. Returns the
+// relative spread (max - min) / mean of the score over 12 run seeds.
+double ModeledScoreSpread(int mode) {
+  constexpr int kThreads = 16;
+  constexpr double kUnitsPerSec = 14000.0 * 62.5; // ~1000 jobs/s on 16 threads
+  double lo = 1e300, hi = 0, sum = 0;
+  for (uint64_t run = 1; run <= 12; ++run) {
+    const uint64_t runSeed = Mix64(run * 0x5EED);
+    using Ev = std::pair<double, int>; // finish time, worker
+    std::priority_queue<Ev, std::vector<Ev>, std::greater<Ev>> q;
+    uint64_t seq = 0, done = 0;
+    for (int w = 0; w < kThreads; ++w)
+      q.push({ComplexityForPair(seq++ >> 1, runSeed, mode) / kUnitsPerSec, w});
+    while (q.top().first < 180.0) {
+      const Ev e = q.top();
+      q.pop();
+      ++done;
+      q.push({e.first + ComplexityForPair(seq++ >> 1, runSeed, mode) / kUnitsPerSec, e.second});
+    }
+    const double score = (double)done / 180.0;
+    lo = std::min(lo, score);
+    hi = std::max(hi, score);
+    sum += score;
+  }
+  return (hi - lo) / (sum / 12.0);
+}
+
+void TestConstantJobs(const Checker &check) {
+  bool constant = true;
+  for (uint64_t run : {(uint64_t)1, (uint64_t)0xABCD, GOLDEN_RATIO})
+    for (uint64_t p = 0; p < 4096; ++p)
+      constant &= ComplexityForPair(p, run, MODE_BENCHMARK) == BENCH_JOB_COMPLEXITY;
+  check(constant && BENCH_JOB_COMPLEXITY == 14000,
+        "bench jobs: every benchmark pair has the constant size (14,000 units)");
+  // Regression: heavy-tailed benchmark jobs made the score depend on the
+  // run seed's job mix. The dynamic distribution (the old benchmark one) must
+  // show the effect, or the model proves nothing.
+  const double bench = ModeledScoreSpread(MODE_BENCHMARK);
+  const double dynamic = ModeledScoreSpread(MODE_DYNAMIC);
+  check(bench < 0.002 && dynamic > 0.002,
+        "bench jobs: modeled seed-to-seed score spread < 0.2% (heavy-tailed mix: above)",
+        "constant " + std::to_string(bench * 100) + "%, heavy-tailed " +
+            std::to_string(dynamic * 100) + "%");
+}
+
 } // namespace
 
 void RunBenchSelfTests(SelfCheckFn fn) {
@@ -169,4 +219,5 @@ void RunBenchSelfTests(SelfCheckFn fn) {
   TestStreamWindow(check);
   TestRecorderWindow(check);
   TestLateCut(check);
+  TestConstantJobs(check);
 }

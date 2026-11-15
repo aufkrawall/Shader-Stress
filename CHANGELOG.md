@@ -42,6 +42,10 @@ Target version: 3.6.0 (`VERSION`).
 - **Power readout lost its decimals on systems with a decimal-comma locale** (e.g. German Windows).
 - **Power readout timestamp collisions during rapid sensor reads**: when LibreHardwareMonitor returned multiple readings within the 15.6 ms Windows timer tick resolution, `PublishPower` now guarantees strictly monotonic acquisition timestamps, preventing spurious duplicate-timestamp errors during high-load power measurements.
 
+### Changed
+
+- **Benchmark jobs all have the same size now** (14,000 units, close to the old average). The score counts finished jobs, and the old shader-like mix of occasional 10-40x larger jobs made the score depend on which run seed a run got (modeled spread between runs about 1%; constant jobs: none from job sizes). Benchmark scores change once and are not comparable with earlier builds; dynamic mode keeps the realistic mix. Power measurements with `--power-window` use the same benchmark jobs (power effect not measured yet).
+
 ### New
 
 - **Verifiable benchmark results (groundwork for an online leaderboard):** every benchmark run now writes `ShaderStress-result.json` next to the log, and the result report shows an **online score** (all finished jobs over the 180 s window, in jobs/s), the **average CPU package power** over the window (when the power sensor is available, i.e. with admin rights) and **efficiency** (jobs/s per W). The file carries a proof of the work: a cryptographic commitment to every job result plus 256 randomly sampled jobs that a verifier can recompute. Nothing is uploaded; the file contains no user or machine names (CPU model, thread count, OS/architecture and build only). The GUI score (best minute) and the hash are unchanged. New CLI options: `--challenge <token>` derives the run's jobs from a leaderboard challenge, `--bench-window <sec>` scores a shortened window for testing (marked incomplete). Power windows (`--power-window`) write no result file.

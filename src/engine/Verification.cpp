@@ -19,8 +19,10 @@ std::map<int, uint64_t> s_lpErrors; // lp -> count (lp -1 = unknown)
 int ComplexityForPair(uint64_t pairId, uint64_t runSeed, int mode) {
   if (mode == MODE_STEADY || mode == MODE_CORE_CYCLE)
     return 12000;
-  // Shader-compile-like distribution: mostly 5k-15k with occasional large
-  // spikes (1/16 up to +100k, 1/256 up to +400k), capped at 500k.
+  if (mode == MODE_BENCHMARK) // scored jobs: all the same size (Common.h)
+    return BENCH_JOB_COMPLEXITY;
+  // Dynamic mode: shader-compile-like distribution, mostly 5k-15k with
+  // occasional large spikes (1/16 up to +100k, 1/256 up to +400k), capped at 500k.
   uint64_t r = Mix64(runSeed ^ (pairId * 0xD1B54A32D192ED03ull));
   int complexity = 5000 + (int)(r % 10000);
   if ((r & 0xF) == 0)

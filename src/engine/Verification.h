@@ -15,7 +15,8 @@ struct JobSpec {
   uint64_t run = 0; // job stream (run seed) the job came from
 };
 
-// Deterministic complexity for a pair (mode-dependent distribution).
+// Deterministic complexity for a pair: benchmark BENCH_JOB_COMPLEXITY,
+// steady / core-cycle 12000, dynamic heavy-tailed.
 int ComplexityForPair(uint64_t pairId, uint64_t runSeed, int mode);
 // Seed for a pair.
 uint64_t SeedForPair(uint64_t pairId, uint64_t runSeed);
@@ -71,7 +72,7 @@ struct PairPeer {
 
 // Pair table (exposed as a class so the self-test can exercise it directly).
 // Pending first results are keyed by the full pair id, so a partner that is
-// merely delayed (a 500k spike job, a parked job) is still compared however
+// merely delayed (a 500k dynamic-mode spike job, a parked job) is still compared however
 // many other pairs complete meanwhile. An entry ends by comparison, by Cancel
 // (aborted partner) or, as a last resort, by age once kMaxPending results wait.
 class PairTable {

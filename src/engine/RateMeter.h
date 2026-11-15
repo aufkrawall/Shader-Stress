@@ -1,11 +1,12 @@
 // RateMeter.h - Sliding-window job rate for the live display (GUI / CLI).
 //
-// Benchmark and dynamic jobs are heavy-tailed like real shader compiles (1/16
-// up to ~10x, 1/256 up to ~40x a typical job; ComplexityForPair), so the jobs
-// finished in one 1 s window swing with how many workers currently hold a
-// large job. The meter averages over a longer window of (tick, jobs) samples
-// taken at the watchdog cadence. Scores are unaffected: benchmark minutes
-// count their own jobs.
+// Dynamic jobs are heavy-tailed like real shader compiles (1/16 up to ~10x,
+// 1/256 up to ~40x a typical job; ComplexityForPair), and benchmark jobs,
+// constant in size since 2026-11-15, still differ in cost by the shaders
+// they compile, so the jobs finished in one 1 s window swing. The meter
+// averages over a longer window of (tick, jobs) samples taken at the
+// watchdog cadence. Scores are unaffected: benchmark minutes count their
+// own jobs.
 #pragma once
 #include <cstddef>
 #include <cstdint>

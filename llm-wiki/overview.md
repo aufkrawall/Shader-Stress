@@ -40,11 +40,11 @@ ShaderStress, SelfTest, Gui, TerminalUtils), `launcher/` (cli_launcher.c). Other
 | `Topology.h/.cpp` | Logical CPU enumeration, worker order, pinning, `DescribeLp` |
 | `RamStress.cpp` / `IoStress.cpp` / `AuxStress.h` | Verified RAM tester slices and I/O streamer (run on pinned RAM / stream worker slots), pattern helpers |
 | `Watchdog.cpp` | Rates, benchmark minutes/hash, max duration, health log every 60 s |
-| `RateMeter.h` | Live jobs/s display: sliding window (benchmark 10 s, other modes 2 s) over 250 ms watchdog samples; heavy-tailed job sizes made 1 s windows swing ~±6% (simulated). Scores use benchmark minutes, not this |
+| `RateMeter.h` | Live jobs/s display: sliding window (benchmark 10 s, other modes 2 s) over 250 ms watchdog samples; heavy-tailed job sizes made 1 s windows swing ~±6% (simulated; benchmark jobs are constant-size since 2026-11-15, per-job cost still varies with the shaders compiled). Scores use benchmark minutes, not this |
 | `Platform.cpp` | Power request + 1 ms timer (Windows), throttling opt-out, FTZ/DAZ, crash handlers |
 | `PowerMeasure.cpp` | LHM `PowerReader.exe` sampling of package power, effective clock, temperature, Vcore (Windows, admin); reader-line parser + `Power sample` log format |
 | `Cli.h`, `CliArgs.cpp`, `CliRun.cpp`, `CliResult.cpp`, `ShaderStress.cpp` | CLI parsing/help/wizard, commands + dashboard, `--verify-result`, entry points |
-| `SelfTest.cpp` / `SelfTestAux.cpp` / `SelfTestPatterns.cpp` / `SelfTestProof.cpp` | `--self-test` in-binary unit tests (Aux: slot planner, RAM chains, I/O streamer round trip; Proof: SHA-256 vectors, work proof) |
+| `SelfTest.cpp` / `SelfTestV5.cpp` / `SelfTestAux.cpp` / `SelfTestPatterns.cpp` / `SelfTestProof.cpp` / `SelfTestBench.cpp` | `--self-test` in-binary unit tests (V5: compiler model goldens/passes/corpus; Aux: slot planner, RAM chains, I/O streamer round trip; Proof: SHA-256 vectors, work proof; Bench: scored window, constant jobs, workload revision fingerprint) |
 | `Gui.cpp` | Windows GDI UI |
 | `build.py` | Build orchestration (LLVM MinGW + Zig from `toolchains/`, optional native MSVC), sanitizers, symbols, archives |
 | `scripts/build_options.py` / `build_kernels.py` / `build_msvc.py` | Target table + aliases; non-LTO no-SLP kernel objects; MSVC discovery (manifest, vswhere, vcvarsall) and build |
@@ -57,7 +57,7 @@ ShaderStress, SelfTest, Gui, TerminalUtils), `launcher/` (cli_launcher.c). Other
 
 - `MODE_DYNAMIC` (2, default): 14 phases x 8 s (~112 s loop, `DynamicPhaseName`, `src/engine/Patterns.cpp`): heat soak (heavy), all units + RAM/IO, synchronized pulses heavy (20 ms/5 ms/1 ms/250 us, random 30-70% duty), idle->load steps (pause), compiler sim all threads, SMT mix (sim on primaries + decompress on siblings), pulses light ISA, 1-2 sim threads on random cores, single-core bursts from idle, single-core sweep (sim / light alternating per loop), random mix, staircase, decompress + RAM/IO, 50 ms whole-system square wave. ISA per phase only when the selection is Auto (`DynamicPhaseIsaClass` + `PatternWorkloadFor`): heavy synthetic SIMD ~64% of compute phases (user priority 2026-10-08), compiler sim ~24%, light ~12%; light-load/single-core phases rotate per loop (sim first). Pattern seed logged; per-phase summary line (jobs, aborted, pairs, golden, parks, errors, RAM/I/O).
 - `MODE_STEADY` (1): `cpu - min(4, cpu/2)` compute + decompress, RAM + IO testers. Aux roles take worker slots first (16 LPs: 9 compute + 4 decompress + 1 I/O stream + 2 RAM).
-- `MODE_BENCHMARK` (0): all workers compute, 180 s, no RAM/IO; default ISA scalar-sim. Writes `ShaderStress-result.json` (online score, average power, work proof; [online-leaderboard.md](online-leaderboard.md)); `--bench-window` shortens it for tests (incomplete), `--challenge` seeds it.
+- `MODE_BENCHMARK` (0): all workers compute, 180 s (exact steady-clock window), constant 14,000-unit jobs, no RAM/IO; default ISA scalar-sim. Writes `ShaderStress-result.json` (online score, average power, work proof; [online-leaderboard.md](online-leaderboard.md)); `--bench-window` shortens it for tests (incomplete), `--challenge` seeds it.
 - `MODE_CORE_CYCLE` (3): one compute worker on each physical core's primary thread for `--dwell` seconds (default 60), fastest cores first.
 
 ## Build

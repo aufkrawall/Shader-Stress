@@ -159,6 +159,11 @@ constexpr uint64_t IO_FILE_SIZE_DEFAULT = 512ull * 1024 * 1024;
 constexpr int BENCHMARK_DURATION_SEC = 180;
 // Complexity used for the periodic golden-value verification check.
 constexpr int VERIFY_COMPLEXITY = 1000;
+// Benchmark job size (complexity units). Constant: the score counts jobs, and
+// heavy-tailed sizes made it depend on the run seed's job mix (~0.3% per run,
+// arithmetic model). Close to the old mean (13,919), so jobs/s stays in range;
+// every shader size class fits every job. Dynamic mode keeps the heavy tail.
+constexpr int BENCH_JOB_COMPLEXITY = 14000;
 // Upper bound for any job complexity (keeps iteration math far from overflow).
 constexpr int MAX_JOB_COMPLEXITY = 50000000;
 // Default per-core dwell time for core-cycle mode.
