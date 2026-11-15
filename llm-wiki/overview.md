@@ -38,7 +38,7 @@ ShaderStress, SelfTest, Gui, TerminalUtils), `launcher/` (cli_launcher.c). Other
 | `Scheduler.h/.cpp` | `SetWork`/`PlanWork`, event-driven role waits, pause/pulse control (`PauseWork`, `SetPulse`, `PulseNow`), aux release, `StartModeWork` |
 | `Patterns.cpp` | `DynamicLoop` (14 phases x 8 s, per-phase ISA and summary), `CoreCycleLoop`, `PatternSleep` |
 | `Topology.h/.cpp` | Logical CPU enumeration, worker order, pinning, `DescribeLp` |
-| `RamStress.cpp` / `IoStress.cpp` / `AuxStress.h` | Verified RAM tester slices and I/O streamer (run on pinned RAM / stream worker slots), pattern helpers |
+| `RamStress.cpp` / `RamPatterns.cpp` / `IoStress.cpp` / `AuxStress.h` | Verified RAM tester slices (pass phases, page locking) and pattern kernels (fills, block verify, random chains, inversion, burst), I/O streamer (run on pinned RAM / stream worker slots) |
 | `Watchdog.cpp` | Rates, benchmark minutes/hash, max duration, health log every 60 s |
 | `RateMeter.h` | Live jobs/s display: sliding window (benchmark 10 s, other modes 2 s) over 250 ms watchdog samples; heavy-tailed job sizes made 1 s windows swing ~±6% (simulated; benchmark jobs are constant-size since 2026-11-15, per-job cost still varies with the shaders compiled). Scores use benchmark minutes, not this |
 | `Platform.cpp` | Power request + 1 ms timer (Windows), throttling opt-out, FTZ/DAZ, crash handlers |

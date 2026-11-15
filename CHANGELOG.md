@@ -119,6 +119,8 @@ Target version: 3.6.0 (`VERSION`).
 
 ### Improved
 
+- **RAM tester stresses writes, not only reads.** Every pass now also inverts the whole buffer in random cache-line order (verify each line, write its complement, then verify the complement sequentially) and, on x64, runs a write-then-immediate-read phase with non-temporal stores (DRAM write-to-read turnaround; skipped and logged on other architectures). Odd passes fill top-down with non-temporal stores and read randomly before the sequential verify, so data sits longer while its neighbours are accessed. Every word is still verified and passes still resume after interruptions.
+- **RAM tester covers more memory on big systems.** Steady mode tests 70% of free RAM without the former 16 GiB cap (dynamic mode keeps the cap for its 8-second phases); systems with 24 and 32+ logical CPUs run 3 and 4 tester threads (2 from 8 as before); the tested memory is locked against paging where the OS allows it (`VirtualLock`/`mlock`, outcome logged).
 - **Security audit and secret tool installer helpers with test coverage:**
   - Added `tools/install-security-audit-tools.ps1` and `tools/install-security-audit-tools.sh` from upstream templates for optional portable installation of `gitleaks` and SAST/audit tools without system mutations.
   - Added automated test suite coverage (`tests/test-installer-wizard.ps1`, `tests/test-generic-debug-discovery-integration.ps1`) integrated into `python tests/run_tests.py`.

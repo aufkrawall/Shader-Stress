@@ -2,6 +2,7 @@
 // I/O testers (pattern helpers, interleaved random-read chains, a tiny I/O
 // streamer round trip). Single-threaded, a few MiB, well under a second.
 #include "engine/AuxStress.h"
+#include "engine/Scheduler.h"
 #include "engine/Verification.h"
 #include "workloads/Workloads.h"
 #include <string>
@@ -153,6 +154,79 @@ void TestTransientRead(SelfCheckFn check) {
         "ram: clean blocks verify without a re-read error");
 }
 
+// Write-side stress (improvement plan C2): fill variants, random-order
+// inversion, write-then-read burst, pass phase order. Arithmetic on small
+// buffers; no tester threads.
+void TestRamWritePhases(SelfCheckFn check) {
+  auto Check = [check](bool ok, const char *name, const std::string &detail = {}) {
+    check(ok, name, detail);
+  };
+  const uint64_t base = 4096, seed = 0xC0FFEE;
+  std::vector<uint64_t> buf(1000 * RAM_LINE_WORDS); // 1000 lines: not a power of two
+  size_t n = 0;
+  PatternError rec[4];
+  bool fills = true;
+  for (uint64_t inv : {(uint64_t)0, ~(uint64_t)0}) {
+    for (RamFill mode : {RamFill::Ascending, RamFill::DescendingStream}) {
+      std::fill(buf.begin(), buf.end(), 0x5555);
+      FillPatternMode(buf.data(), buf.size(), base, seed, inv, mode);
+      n = 0;
+      fills &= VerifyPattern(buf.data(), buf.size(), base, seed, inv, nullptr, 0, &n) == 0;
+    }
+  }
+  Check(fills && RamFillFor(0) == RamFill::Ascending && RamFillFor(1) == RamFill::DescendingStream,
+        "ram: ascending and descending streaming fills write the same pattern");
+
+  bool coprime = true;
+  for (uint64_t lines : {1ull, 2ull, 3ull, 1000ull, 1024ull, 30030ull, 1ull << 28})
+    for (uint64_t a = RamCoprimeStep(lines), b = lines; lines > 1 && b;) {
+      const uint64_t t = a % b;
+      a = b;
+      b = t;
+      if (!b) coprime &= a == 1;
+    }
+  Check(coprime && RamCoprimeStep(1000) > 500 && RamCoprimeStep(1000) < 700,
+        "ram: inversion stride is coprime with the line count (~0.618 x lines)");
+
+  // Every line inverted exactly once (a second visit would undo it and be
+  // flagged), resumable across slices, and a fault before the inversion is
+  // located at its word.
+  FillPattern(buf.data(), buf.size(), base, seed, 0);
+  buf[777 * RAM_LINE_WORDS + 3] ^= 1ull << 33;
+  const uint64_t step = RamCoprimeStep(1000);
+  uint64_t pos = 0;
+  n = 0;
+  size_t bad = InvertLinesRandomOrder(buf.data(), 1000, base, seed, 0, step, &pos, 300, rec, 4, &n);
+  bad += InvertLinesRandomOrder(buf.data(), 1000, base, seed, 0, step, &pos, 700, rec, 4, &n);
+  size_t m = 0;
+  Check(bad == 1 && n == 1 && rec[0].index == base + 777 * RAM_LINE_WORDS + 3 &&
+            (rec[0].expected ^ rec[0].actual) == (1ull << 33) && pos == 0 &&
+            VerifyPattern(buf.data(), buf.size(), base, seed, ~(uint64_t)0, nullptr, 0, &m) == 0,
+        "ram: random-order inversion visits every line once (resumable) and locates a fault",
+        std::to_string(bad) + " error(s), pos " + std::to_string(pos));
+
+  std::fill(buf.begin(), buf.end(), ~(uint64_t)0);
+  n = 0;
+  Check(BurstWriteVerify(buf.data(), buf.size(), base, seed, 0, rec, 4, &n) == 0 && n == 0 &&
+            VerifyPattern(buf.data(), buf.size(), base, seed, 0, nullptr, 0, &m) == 0,
+        "ram: write-then-read burst writes and verifies the pattern block by block");
+
+  RamPhase even[kRamPhases], odd[kRamPhases];
+  const int ne = RamPassPhases(0, even), no = RamPassPhases(1, odd);
+  const int want = RamHasStreamingStores() ? 6 : 5;
+  Check(ne == want && no == want && even[0] == RamPhase::Fill && even[1] == RamPhase::Verify &&
+            even[2] == RamPhase::Random && odd[1] == RamPhase::Random && odd[2] == RamPhase::Verify &&
+            even[3] == RamPhase::Invert && even[4] == RamPhase::Complement &&
+            (!RamHasStreamingStores() || odd[5] == RamPhase::Burst),
+        "ram: pass phases (odd passes read randomly before the sequential verify)");
+  Check(RamThreadCountFor(4) == 1 && RamThreadCountFor(8) == 2 && RamThreadCountFor(23) == 2 &&
+            RamThreadCountFor(24) == 3 && RamThreadCountFor(32) == 4 && RamThreadCountFor(128) == 4,
+        "ram: tester slots scale with the CPU (2 from 8, 3 from 24, 4 from 32 logical CPUs)");
+  WorkAssignment big = PlanWork(32, RamThreadCountFor(32), 28, 4, true, true, 0, false);
+  Check(big.ram == 4 && big.io && big.Active() == 32, "slots: 32 CPUs steady run 4 RAM testers",
+        Describe(big));
+}
+
 void TestIoPattern(SelfCheckFn check) {
   auto Check = [check](bool ok, const char *name, const std::string &detail = {}) {
     check(ok, name, detail);
@@ -239,6 +313,14 @@ void TestRamInterruptedPass(SelfCheckFn check) {
   Check(errorsNow() - before2 == 1 && GetAuxStatus().ramPasses >= 1,
         "ram: finishing the pass does not double-count reported errors",
         std::to_string(errorsNow() - before2));
+  // A whole odd pass (descending streaming fill, random reads first, inversion,
+  // complement, burst) on the real tester stays clean.
+  const uint64_t passesBefore = GetAuxStatus().ramPasses, before3 = errorsNow();
+  RunRamTesterSlice(0, 0, 1); // pass 1
+  RunRamTesterSlice(0, 0, 1); // pass 2
+  Check(errorsNow() == before3 && GetAuxStatus().ramPasses == passesBefore + 2,
+        "ram: odd and even passes with all write phases complete without errors",
+        std::to_string(GetAuxStatus().ramPasses - passesBefore) + " passes");
   ReleaseRamTesters();
   AuxStatusReset();
 
@@ -252,6 +334,7 @@ void RunAuxSelfTests(SelfCheckFn check) {
   TestSlotPlanner(check);
   TestRandomChains(check);
   TestTransientRead(check);
+  TestRamWritePhases(check);
   TestRamInterruptedPass(check);
   TestIoPattern(check);
   TestIoStreamer(check);

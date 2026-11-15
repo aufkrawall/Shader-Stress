@@ -1,9 +1,12 @@
-// RamStress.cpp - Verified RAM/IMC tester (pattern write + verify, interleaved
-// dependent random reads). Every word written is read back and checked. Runs
-// in slices on the pinned worker that holds a WorkerRole::Ram slot.
+// RamStress.cpp - Verified RAM/IMC tester: resumable passes of pattern fill,
+// sequential verify, interleaved dependent random reads, a random-order
+// inversion with complement verify and a write-then-immediate-read burst
+// (pattern kernels: RamPatterns.cpp). Every word written is read back and
+// checked. Runs in slices on the pinned worker that holds a WorkerRole::Ram slot.
 #include "engine/AuxStress.h"
 #include "engine/Verification.h"
 #include "workloads/Workloads.h"
+#include <cerrno>
 
 #ifdef PLATFORM_MACOS
 #include <mach/mach.h>
@@ -38,9 +41,58 @@ uint64_t AvailablePhysicalBytes() {
 
 constexpr size_t kChunkWords = (8u << 20) / sizeof(uint64_t); // 8 MiB per step
 constexpr uint64_t kRandomBlock = 65536;                       // random reads per step
+constexpr uint64_t kInvertLines = kChunkWords / RAM_LINE_WORDS; // lines per inversion step
 constexpr size_t kMaxRecords = 8;
 
-enum class RamPhase { Fill, Verify, Random };
+// Pages of the tested memory must stay resident: paged-out memory is not
+// tested. Windows: raise the working-set quota by the tester's share and
+// VirtualLock it (best effort; no large pages, they need a privilege).
+// POSIX: ScopedMem already mlock()s; repeated here to learn the outcome.
+std::mutex s_lockMtx; // working-set quota changes of concurrent testers
+bool LockTesterMemory(void *p, size_t bytes, std::wstring &how) {
+#ifdef PLATFORM_WINDOWS
+  std::lock_guard<std::mutex> lk(s_lockMtx);
+  HANDLE proc = GetCurrentProcess();
+  SIZE_T mn = 0, mx = 0;
+  if (!GetProcessWorkingSetSize(proc, &mn, &mx)) {
+    how = L"not locked (working-set query failed, error " + std::to_wstring(GetLastError()) + L")";
+    return false;
+  }
+  if (!SetProcessWorkingSetSize(proc, mn + bytes, mx + bytes)) {
+    how = L"not locked (working-set quota not raised, error " + std::to_wstring(GetLastError()) +
+          L")";
+    return false;
+  }
+  if (!VirtualLock(p, bytes)) {
+    const DWORD err = GetLastError();
+    SetProcessWorkingSetSize(proc, mn, mx);
+    how = L"not locked (VirtualLock error " + std::to_wstring(err) + L")";
+    return false;
+  }
+  how = L"locked in memory (VirtualLock)";
+  return true;
+#else
+  if (mlock(p, bytes) != 0) {
+    how = L"not locked (mlock errno " + std::to_wstring(errno) + L")";
+    return false;
+  }
+  how = L"locked in memory (mlock)";
+  return true;
+#endif
+}
+
+void UnlockTesterMemory(void *p, size_t bytes) {
+#ifdef PLATFORM_WINDOWS
+  std::lock_guard<std::mutex> lk(s_lockMtx);
+  VirtualUnlock(p, bytes);
+  HANDLE proc = GetCurrentProcess();
+  SIZE_T mn = 0, mx = 0;
+  if (GetProcessWorkingSetSize(proc, &mn, &mx) && mn > bytes && mx > bytes)
+    SetProcessWorkingSetSize(proc, mn - bytes, mx - bytes);
+#else
+  munlock(p, bytes);
+#endif
+}
 
 // One tester's memory and resumable pass state. Guarded by `mtx`; the worker
 // holding the matching Ram slot owns it for the duration of a slice.
@@ -48,14 +100,18 @@ struct RamTester {
   std::mutex mtx;
   ScopedMem mem{0};
   bool unavailable = false;  // allocation failed: not retried until released
+  bool locked = false;       // LockTesterMemory succeeded
   size_t words = 0;
+  uint64_t lines = 0, invertStep = 1;
   uint64_t baseIndex = 0;
   uint64_t threadSeed = 0;
   uint64_t pass = 0;
-  RamPhase phase = RamPhase::Fill;
-  uint64_t progress = 0;     // words (fill/verify) or reads (random) done this pass
+  RamPhase phases[kRamPhases] = {};
+  int phaseCount = 0, phaseIdx = 0;
+  uint64_t progress = 0;     // words (fill/verify/complement/burst), reads (random), lines (invert)
+  uint64_t invertPos = 0;    // next line of the random-order inversion
   uint64_t slices = 0;       // slices that touched the current pass
-  double sec[3] = {};        // active seconds per phase in the current pass
+  double sec[kRamPhases] = {}; // active seconds per phase kind in the current pass
   uint64_t lastLogTick = 0;
   // Mismatches of the current pass: `errors` found, `recorded` listed in
   // `records`. Errors are reported when detected (ReportNew); `reported` /
@@ -64,12 +120,23 @@ struct RamTester {
   size_t errors = 0, recorded = 0, reported = 0, reportedRecords = 0;
   PatternError records[kMaxRecords];
 
+  RamPhase Phase() const { return phases[phaseIdx]; }
   void ResetPass() {
-    phase = RamPhase::Fill;
+    phaseCount = RamPassPhases(pass, phases);
+    phaseIdx = 0;
     progress = 0;
+    invertPos = 0;
     slices = 0;
-    sec[0] = sec[1] = sec[2] = 0;
+    for (double &s : sec) s = 0;
     errors = recorded = reported = reportedRecords = 0;
+  }
+  // Units of the current phase in a full pass.
+  uint64_t PhaseTotal() const {
+    switch (Phase()) {
+    case RamPhase::Random: return RamRandomStepsFor(words);
+    case RamPhase::Invert: return lines;
+    default: return words;
+    }
   }
 };
 
@@ -89,7 +156,11 @@ bool Allocate(RamTester &t, int idx, int count) {
               L" failed, tester disabled until released; slot runs compute jobs");
     return false;
   }
+  std::wstring lockHow;
+  t.locked = LockTesterMemory(t.mem.ptr, (size_t)share, lockHow);
   t.words = (size_t)(share / sizeof(uint64_t));
+  t.lines = t.words / RAM_LINE_WORDS;
+  t.invertStep = RamCoprimeStep(t.lines);
   t.baseIndex = (uint64_t)idx * (1ull << 40); // distinct address space per tester
   t.threadSeed = Mix64(GetTick() ^ ((uint64_t)idx << 40) ^ 0x52414D);
   t.pass = 0;
@@ -97,24 +168,26 @@ bool Allocate(RamTester &t, int idx, int count) {
   t.ResetPass();
   AuxStatusSetRam(count, share, 0);
   g_App.Log(L"RAM tester " + std::to_wstring(idx) + L"/" + std::to_wstring(count) +
-            L": allocated " + FmtBytes(share) + L" (pinned worker slot, " +
-            std::to_wstring(RAM_RANDOM_CHAINS) + L" random-read chains)");
+            L": allocated " + FmtBytes(share) + L", " + lockHow + L" (pinned worker slot, " +
+            std::to_wstring(RAM_RANDOM_CHAINS) + L" random-read chains, inversion stride " +
+            std::to_wstring(t.invertStep) + L" of " + std::to_wstring(t.lines) + L" lines, " +
+            (RamHasStreamingStores()
+                 ? std::wstring(L"odd passes: descending streaming fill + burst phase")
+                 : std::wstring(L"no streaming stores on this architecture: normal-store "
+                                L"descending fill, burst phase skipped")) +
+            L")");
   return true;
 }
 
-const wchar_t *PhaseName(RamPhase p) {
-  return p == RamPhase::Fill ? L"fill" : p == RamPhase::Verify ? L"verify" : L"random";
-}
-
 // Reports the mismatches found since the last call: newly listed words one by
-// one, the unlisted rest as a count. Runs right after every verify step, so a
-// pass that is interrupted (pause, role change, stop) or released never holds
+// one, the unlisted rest as a count. Runs right after every verifying step, so
+// a pass that is interrupted (pause, role change, stop) or released never holds
 // unreported errors.
 void ReportNew(RamTester &t, int idx, RamPhase found) {
   for (; t.reportedRecords < t.recorded; ++t.reportedRecords, ++t.reported) {
     const PatternError &e = t.records[t.reportedRecords];
     const std::wstring where = L"tester " + std::to_wstring(idx) + L" pass " +
-                               std::to_wstring(t.pass) + L" " + PhaseName(found) +
+                               std::to_wstring(t.pass) + L" " + RamPhaseName(found) +
                                L" offset " + FmtHex64((e.index - t.baseIndex) * 8);
     if (e.transient)
       ReportHardwareError(ErrorSource::Ram, -1,
@@ -132,6 +205,8 @@ void ReportNew(RamTester &t, int idx, RamPhase found) {
   }
 }
 
+double Rate(double units, double sec) { return sec > 0 ? units / sec : 0.0; }
+
 void FinishPass(RamTester &t, int idx) {
   if (t.errors > t.recorded) {
     g_App.Log(L"RAM ERROR: tester " + std::to_wstring(idx) + L" pass " +
@@ -145,104 +220,93 @@ void FinishPass(RamTester &t, int idx) {
     t.lastLogTick = nowTick;
     const double gib = (double)t.words * 8.0 / (1024.0 * 1024.0 * 1024.0);
     const double reads = (double)RamRandomStepsFor(t.words);
-    g_App.Log(Fmt("RAM tester %d pass %llu: %.2f GiB, write %.1f GiB/s, verify %.1f GiB/s, "
-                  "random %.1f M reads/s (%d chains), %llu slice(s), errors %llu",
-                  idx, (unsigned long long)t.pass, gib, t.sec[0] > 0 ? gib / t.sec[0] : 0.0,
-                  t.sec[1] > 0 ? gib / t.sec[1] : 0.0,
-                  t.sec[2] > 0 ? reads / t.sec[2] / 1e6 : 0.0, RAM_RANDOM_CHAINS,
-                  (unsigned long long)t.slices, (unsigned long long)t.errors));
+    auto sec = [&](RamPhase p) { return t.sec[(int)p]; };
+    g_App.Log(Fmt("RAM tester %d pass %llu (%s): %.2f GiB, write %.1f GiB/s, verify %.1f GiB/s, "
+                  "random %.1f M reads/s (%d chains), invert %.1f GiB/s, complement %.1f GiB/s, ",
+                  idx, (unsigned long long)t.pass,
+                  RamFillFor(t.pass) == RamFill::Ascending ? "ascending fill" : "descending streaming fill",
+                  gib, Rate(gib, sec(RamPhase::Fill)), Rate(gib, sec(RamPhase::Verify)),
+                  Rate(reads, sec(RamPhase::Random)) / 1e6, RAM_RANDOM_CHAINS,
+                  Rate(gib, sec(RamPhase::Invert)), Rate(gib, sec(RamPhase::Complement))) +
+              (RamHasStreamingStores()
+                   ? Fmt("burst %.1f GiB/s, ", Rate(gib, sec(RamPhase::Burst)))
+                   : std::wstring(L"burst skipped, ")) +
+              Fmt("%llu slice(s), errors %llu", (unsigned long long)t.slices,
+                  (unsigned long long)t.errors));
   }
   AuxStatusSetRam(-1, 0, 1);
   ++t.pass;
   t.ResetPass();
 }
+
+// One bounded step of the current phase; returns true when the phase ended.
+bool RunStep(RamTester &t, uint64_t *p, uint64_t seed, uint64_t invert) {
+  const uint64_t total = t.PhaseTotal();
+  switch (t.Phase()) {
+  case RamPhase::Fill: {
+    const size_t n = std::min<size_t>(kChunkWords, t.words - (size_t)t.progress);
+    if (RamFillFor(t.pass) == RamFill::Ascending) {
+      FillPatternMode(p + t.progress, n, t.baseIndex + t.progress, seed, invert, RamFill::Ascending);
+    } else { // chunks from the top down, each written top down
+      const size_t at = t.words - (size_t)t.progress - n;
+      FillPatternMode(p + at, n, t.baseIndex + at, seed, invert, RamFill::DescendingStream);
+    }
+    t.progress += n;
+    break;
+  }
+  case RamPhase::Verify:
+  case RamPhase::Complement: {
+    const size_t n = std::min<size_t>(kChunkWords, t.words - (size_t)t.progress);
+    const uint64_t expectInvert = t.Phase() == RamPhase::Complement ? ~invert : invert;
+    t.errors += VerifyPattern(p + t.progress, n, t.baseIndex + t.progress, seed, expectInvert,
+                              t.records, kMaxRecords, &t.recorded);
+    CountRamVerified(n * sizeof(uint64_t));
+    t.progress += n;
+    break;
+  }
+  case RamPhase::Random: {
+    const uint64_t n = std::min<uint64_t>(kRandomBlock, total - t.progress);
+    t.errors += RandomVerify(p, t.words, t.baseIndex, seed, invert, n,
+                             Mix64(seed ^ 0x57414C4B) + t.progress, t.records, kMaxRecords,
+                             &t.recorded);
+    t.progress += n;
+    break;
+  }
+  case RamPhase::Invert: {
+    const uint64_t n = std::min<uint64_t>(kInvertLines, total - t.progress);
+    t.errors += InvertLinesRandomOrder(p, t.lines, t.baseIndex, seed, invert, t.invertStep,
+                                       &t.invertPos, n, t.records, kMaxRecords, &t.recorded);
+    CountRamVerified(n * RAM_LINE_WORDS * sizeof(uint64_t));
+    t.progress += n;
+    break;
+  }
+  case RamPhase::Burst: {
+    const size_t n = std::min<size_t>(kChunkWords, t.words - (size_t)t.progress);
+    t.errors += BurstWriteVerify(p + t.progress, n, t.baseIndex + t.progress, seed, invert,
+                                 t.records, kMaxRecords, &t.recorded);
+    CountRamVerified(n * sizeof(uint64_t));
+    t.progress += n;
+    break;
+  }
+  }
+  return t.progress >= total;
+}
 } // namespace
 
-void FillPattern(uint64_t *p, size_t n, uint64_t base, uint64_t seed, uint64_t invert) {
-  for (size_t i = 0; i < n; ++i)
-    p[i] = PatternWord(base + i, seed) ^ invert;
+int RamThreadCountFor(int logicalCpus) {
+  // More testers on big CPUs: one core cannot keep a large memory system busy.
+  return logicalCpus >= 32 ? 4 : logicalCpus >= 24 ? 3 : logicalCpus >= 8 ? 2 : 1;
 }
-
-size_t VerifyPattern(const uint64_t *p, size_t n, uint64_t base, uint64_t seed,
-                     uint64_t invert, PatternError *records, size_t maxRecords,
-                     size_t *recorded, const uint64_t *rescan) {
-  if (!rescan) rescan = p;
-  auto record = [&](const PatternError &e) {
-    if (records && recorded && *recorded < maxRecords) records[(*recorded)++] = e;
-  };
-  size_t bad = 0;
-  for (size_t b = 0; b < n; b += RAM_VERIFY_BLOCK_WORDS) {
-    const size_t end = std::min(n, b + RAM_VERIFY_BLOCK_WORDS);
-    // Branch-free accumulation in the hot loop; only re-read a block on a hit.
-    uint64_t diff = 0;
-    for (size_t i = b; i < end; ++i)
-      diff |= p[i] ^ (PatternWord(base + i, seed) ^ invert);
-    if (diff == 0) [[likely]]
-      continue;
-    // Compiler barrier: the re-read below must load the words again instead
-    // of reusing values from the accumulation loop.
-    std::atomic_signal_fence(std::memory_order_seq_cst);
-    uint64_t again = 0; // bits that differ in the re-read
-    for (size_t i = b; i < end; ++i) {
-      const uint64_t exp = PatternWord(base + i, seed) ^ invert;
-      const uint64_t got = rescan[i];
-      if (got != exp) {
-        record(PatternError{base + i, exp, got, false});
-        again |= got ^ exp;
-        ++bad;
-      }
-    }
-    // Bits that only the first read saw (all of them when the re-read is
-    // clean) were a transient read error: one error for the block.
-    if (const uint64_t once = diff & ~again) {
-      record(PatternError{base + b, 0, once, true});
-      ++bad;
-    }
-  }
-  return bad;
-}
-
-size_t RandomVerify(const uint64_t *p, size_t n, uint64_t base, uint64_t seed,
-                    uint64_t invert, uint64_t steps, uint64_t walkSeed,
-                    PatternError *records, size_t maxRecords, size_t *recorded) {
-  if (n == 0) return 0;
-  size_t bad = 0;
-  uint64_t x[RAM_RANDOM_CHAINS];
-  for (int c = 0; c < RAM_RANDOM_CHAINS; ++c)
-    x[c] = Mix64(walkSeed + (uint64_t)c * GOLDEN_RATIO) | 1u;
-  auto step = [&](int c) {
-    size_t idx = (size_t)MulHi64(x[c], n);
-    uint64_t got = p[idx];
-    uint64_t exp = PatternWord(base + idx, seed) ^ invert;
-    if (got != exp) [[unlikely]] {
-      if (records && recorded && *recorded < maxRecords)
-        records[(*recorded)++] = PatternError{base + idx, exp, got};
-      ++bad;
-    }
-    // Next address of this chain depends on the loaded value -> serialized
-    // DRAM accesses per chain; the chains overlap each other.
-    x[c] = Mix64(x[c] ^ got);
-  };
-  uint64_t s = 0;
-  for (; s + RAM_RANDOM_CHAINS <= steps; s += RAM_RANDOM_CHAINS)
-    for (int c = 0; c < RAM_RANDOM_CHAINS; ++c) step(c);
-  for (int c = 0; s < steps; ++s, ++c) step(c);
-  return bad;
-}
-
-// 16 chains read ~11x faster than one (5700X: 133 vs 12 M reads/s); 8x the old
-// single-chain read count keeps the random phase at roughly a quarter of a pass.
-uint64_t RamRandomStepsFor(uint64_t words) { return std::max<uint64_t>(words / 32, 4096); }
-
-int RamThreadCountFor(int logicalCpus) { return logicalCpus >= 8 ? 2 : 1; }
 
 uint64_t ComputeRamTestBytes() {
   uint64_t avail = AvailablePhysicalBytes();
   uint64_t bytes;
   if (g_RunOpts.ramBytes > 0)
     bytes = std::min<uint64_t>(g_RunOpts.ramBytes, avail * 9 / 10);
+  else if (g_App.mode.load() == MODE_DYNAMIC)
+    bytes = std::min<uint64_t>(avail * 7 / 10, 16ull << 30); // 8 s phases: bounded
   else
-    bytes = std::min<uint64_t>(avail * 7 / 10, 16ull << 30);
+    bytes = avail * 7 / 10; // steady: the whole free memory is worth testing
   if (avail == 0)
     bytes = std::min<uint64_t>(g_RunOpts.ramBytes ? g_RunOpts.ramBytes : (1ull << 30),
                                1ull << 30);
@@ -292,36 +356,20 @@ bool RunRamTesterSlice(int workerIdx, int testerIdx, int testerCount, uint64_t m
   uint64_t *p = t.mem.As<uint64_t>();
   const uint64_t seed = Mix64(t.threadSeed + t.pass);
   const uint64_t invert = (t.pass & 1) ? ~0ull : 0ull; // moving inversions
-  const uint64_t randomSteps = RamRandomStepsFor(t.words);
   for (uint64_t step = 0; step < maxSteps && !StopRequested(); ++step) {
     const auto t0 = std::chrono::steady_clock::now();
     const size_t errorsBefore = t.errors;
-    const int ph = (int)t.phase;
-    if (t.phase == RamPhase::Fill) {
-      size_t n = std::min<size_t>(kChunkWords, t.words - (size_t)t.progress);
-      FillPattern(p + t.progress, n, t.baseIndex + t.progress, seed, invert);
-      t.progress += n;
-      if (t.progress >= t.words) { t.phase = RamPhase::Verify; t.progress = 0; }
-    } else if (t.phase == RamPhase::Verify) {
-      size_t n = std::min<size_t>(kChunkWords, t.words - (size_t)t.progress);
-      t.errors += VerifyPattern(p + t.progress, n, t.baseIndex + t.progress, seed, invert,
-                                t.records, kMaxRecords, &t.recorded);
-      CountRamVerified(n * sizeof(uint64_t));
-      t.progress += n;
-      if (t.progress >= t.words) { t.phase = RamPhase::Random; t.progress = 0; }
-    } else {
-      uint64_t n = std::min<uint64_t>(kRandomBlock, randomSteps - t.progress);
-      t.errors += RandomVerify(p, t.words, t.baseIndex, seed, invert, n,
-                               Mix64(seed ^ 0x57414C4B) + t.progress, t.records, kMaxRecords,
-                               &t.recorded);
-      t.progress += n;
-    }
-    t.sec[ph] += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const RamPhase ph = t.Phase();
+    const bool phaseDone = RunStep(t, p, seed, invert);
+    t.sec[(int)ph] += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     if (t.errors != errorsBefore) [[unlikely]]
-      ReportNew(t, testerIdx, (RamPhase)ph);
-    if (t.phase == RamPhase::Random && t.progress >= randomSteps) {
-      FinishPass(t, testerIdx);
-      break; // one pass per slice: the worker re-checks its role between passes
+      ReportNew(t, testerIdx, ph);
+    if (phaseDone) {
+      t.progress = 0;
+      if (++t.phaseIdx >= t.phaseCount) {
+        FinishPass(t, testerIdx);
+        break; // one pass per slice: the worker re-checks its role between passes
+      }
     }
   }
   // An interrupted pass keeps its state: the next slice (possibly on another
@@ -333,17 +381,19 @@ bool ReleaseRamTesters() {
   bool any = false;
   for (RamTester &t : s_testers) {
     std::lock_guard<std::mutex> lk(t.mtx);
-    if (t.mem && (t.progress || t.phase != RamPhase::Fill)) {
+    if (t.mem && (t.progress || t.phaseIdx)) {
       // Diagnostics only: errors of the unfinished pass were reported when found.
-      const uint64_t total = t.phase == RamPhase::Random ? RamRandomStepsFor(t.words) : t.words;
+      const uint64_t total = t.PhaseTotal();
       g_App.Log(Fmt("RAM tester %d released mid-pass: pass %llu, ", (int)(&t - s_testers),
                     (unsigned long long)t.pass) +
-                PhaseName(t.phase) +
+                RamPhaseName(t.Phase()) +
                 Fmt(" %.0f%%, %llu error(s) this pass (all reported)",
                     total ? 100.0 * (double)t.progress / (double)total : 0.0,
                     (unsigned long long)t.errors));
     }
     if (t.mem) {
+      if (t.locked) UnlockTesterMemory(t.mem.ptr, t.mem.sz);
+      t.locked = false;
       AuxStatusSetRam(-1, (uint64_t)0 - (uint64_t)t.mem.sz, 0);
       t.mem.Release();
       t.mem.sz = 0;
@@ -352,6 +402,8 @@ bool ReleaseRamTesters() {
     any = any || t.unavailable;
     t.unavailable = false;
     t.words = 0;
+    t.lines = 0;
+    t.pass = 0;
     t.ResetPass();
   }
   return any;

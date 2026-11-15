@@ -296,11 +296,12 @@ def test_invariant_dynamic_patterns(b):
 
 
 def test_invariant_ram_io_verified(b):
-    ram = _read("src/engine/RamStress.cpp")
+    ram = _read("src/engine/RamStress.cpp") + _read("src/engine/RamPatterns.cpp")
     io = _read("src/engine/IoStress.cpp")
     check("VerifyPattern" in ram and "RandomVerify" in ram and "16ull << 30" in ram and
+          "InvertLinesRandomOrder" in ram and "BurstWriteVerify" in ram and "VirtualLock" in ram and
           "VerifyIoChunk" in io and "FILE_FLAG_NO_BUFFERING" in io and "O_DIRECT" in io,
-          "RAM and I/O testers verify every word (70%/16 GiB default RAM size)")
+          "RAM and I/O testers verify every word (70% of free RAM; 16 GiB cap in dynamic mode)")
 
 
 def test_invariant_build_sanitizer_and_symbols(b):

@@ -29,6 +29,14 @@ struct PatternError {
 
 // Writes PatternWord(base + i, seed) ^ invert to p[0..n).
 void FillPattern(uint64_t *p, size_t n, uint64_t base, uint64_t seed, uint64_t invert);
+// Fill direction / store kind of a pass: even passes ascending with normal
+// stores, odd passes descending with streaming (non-temporal) stores, which
+// bypass the caches (x64; normal stores elsewhere).
+enum class RamFill { Ascending, DescendingStream };
+RamFill RamFillFor(uint64_t pass);
+bool RamHasStreamingStores();
+void FillPatternMode(uint64_t *p, size_t n, uint64_t base, uint64_t seed, uint64_t invert,
+                     RamFill mode);
 // Verify granularity: differences are accumulated branch-free per 4 KiB block;
 // a block with a difference is re-read word by word.
 constexpr size_t RAM_VERIFY_BLOCK_WORDS = 4096 / sizeof(uint64_t);
@@ -55,6 +63,31 @@ size_t RandomVerify(const uint64_t *p, size_t n, uint64_t base, uint64_t seed,
 // Random reads per full RAM pass over `words` words.
 uint64_t RamRandomStepsFor(uint64_t words);
 
+// Random-order inversion (one 64-byte cache line = RAM_LINE_WORDS words):
+// visits `count` lines from line *pos, stepping (pos + step) mod lines; each
+// line is verified against pattern ^ invert, then its complement is written.
+// With gcd(step, lines) == 1 (RamCoprimeStep), `lines` steps visit every line
+// exactly once; *pos carries the walk across interrupted slices.
+constexpr size_t RAM_LINE_WORDS = 8;
+uint64_t RamCoprimeStep(uint64_t lines);
+size_t InvertLinesRandomOrder(uint64_t *p, uint64_t lines, uint64_t base, uint64_t seed,
+                              uint64_t invert, uint64_t step, uint64_t *pos, uint64_t count,
+                              PatternError *records, size_t maxRecords, size_t *recorded);
+// Write-then-immediate-read: per 4 KiB block, streams pattern ^ invert to
+// memory (non-temporal: the read-back cannot hit the cache), fences and
+// verifies it at once (DRAM write-to-read turnaround). x64 only: the burst
+// phase is skipped where RamHasStreamingStores() is false.
+size_t BurstWriteVerify(uint64_t *p, size_t n, uint64_t base, uint64_t seed, uint64_t invert,
+                        PatternError *records, size_t maxRecords, size_t *recorded);
+
+// Phases of a RAM pass, in order: fill, then verify and random reads (odd
+// passes read randomly first, so data dwells while its neighbours are
+// accessed), random-order inversion, sequential complement verify, burst.
+enum class RamPhase { Fill, Verify, Random, Invert, Complement, Burst };
+constexpr int kRamPhases = 6;
+int RamPassPhases(uint64_t pass, RamPhase out[kRamPhases]); // returns the phase count
+const wchar_t *RamPhaseName(RamPhase p);
+
 // I/O pattern: every 4 KiB block carries words derived from its block index,
 // so stale, misdirected or corrupted reads are all detected.
 void FillIoChunk(uint64_t *p, uint64_t firstBlock, size_t blocks, uint64_t seed);
@@ -67,9 +100,11 @@ size_t VerifyIoChunk(const uint64_t *p, uint64_t firstBlock, size_t blocks, uint
 // RAM testers (WorkerRole::Ram)
 // ---------------------------------------------------------------------------
 constexpr int RAM_MAX_TESTERS = 8;
-// Number of RAM tester slots for a given worker pool size.
+// Number of RAM tester slots for a given worker pool size (1; 2 from 8
+// logical CPUs, 3 from 24, 4 from 32).
 int RamThreadCountFor(int logicalCpus);
-// Bytes the RAM tester would allocate in total right now (0 = unavailable).
+// Bytes the RAM testers would allocate in total right now (0 = unavailable):
+// --ram-mb, else 70% of free memory (capped at 16 GiB in dynamic mode only).
 uint64_t ComputeRamTestBytes();
 // Runs RAM tester `testerIdx` (of `testerCount`) on the calling pinned worker
 // until its current pass completes or the worker's role changes. Interrupted

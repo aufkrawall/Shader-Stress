@@ -226,8 +226,13 @@ Intel P/E cores and ARM64, while every result stays verifiable. Principles:
 - LZ decompression: real decoder (overlapping matches, wild copies) + per-64-byte DIV in
   the verification hash. Targets the failure class of game-asset decompression crashes
   on degraded/unstable cores.
-- RAM tester: 2 pinned worker slots (8+ LPs), 70% of free RAM up to 16 GiB; resumable
-  passes of fill / verify / random. Random phase: `RAM_RANDOM_CHAINS` = 16 interleaved
+- RAM tester: pinned worker slots (`RamThreadCountFor`: 1, 2 from 8 LPs, 3 from 24, 4 from
+  32), 70% of free RAM (16 GiB cap in dynamic mode only, since 2026-11-15), pages locked
+  best effort (`VirtualLock` after raising the working-set quota / `mlock`; logged);
+  resumable passes of fill / verify / random / invert / complement / burst (write-side
+  stress since 2026-11-15; order and fill kind alternate per pass, see verification.md).
+  5700X 64 MiB smoke: invert ~2 GiB/s (random line order, R+W), burst ~5.5 GiB/s,
+  descending streaming fill ~22 GiB/s vs ascending ~14 GiB/s. Random phase: `RAM_RANDOM_CHAINS` = 16 interleaved
   dependent chains, `words/32` reads per pass. 5700X single-thread micro-benchmark (1 GiB,
   no background load, 2026-10-08): 1 chain 12 M/s, 8 chains 77 M/s, 12 chains 113 M/s,
   16-32 chains 133 M/s (saturated) -> 16. In-app 512 MiB: write ~20 GiB/s, verify ~25 GiB/s,
