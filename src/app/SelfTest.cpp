@@ -2,7 +2,6 @@
 // second of single-threaded work), never starts the stress workers.
 #include "engine/AuxStress.h"
 #include "app/Cli.h"
-#include "workloads/Decompress.h"
 #include "core/Topology.h"
 #include "engine/RateMeter.h"
 #include "engine/Verification.h"
@@ -403,68 +402,6 @@ void TestPatterns() {
         "pattern: address and seed dependent");
 }
 
-bool LzRoundtrip(const std::vector<uint8_t> &in, size_t *compressedOut = nullptr) {
-  std::vector<uint8_t> c(LzCompressBound(in.size()));
-  size_t cs = LzCompress(in.data(), in.size(), c.data(), c.size());
-  if (cs == 0 && !in.empty()) return false;
-  std::vector<uint8_t> out(in.size() + 64);
-  size_t got = LzDecompress(c.data(), cs, out.data(), out.size());
-  if (compressedOut) *compressedOut = cs;
-  return got == in.size() && std::memcmp(out.data(), in.data(), in.size()) == 0;
-}
-
-void TestLz() {
-  bool all = true;
-  size_t ratioOk = 0;
-  for (uint64_t seed = 1; seed <= 5; ++seed) {
-    std::vector<uint8_t> d(256 * 1024);
-    GenerateCompressibleData(d.data(), d.size(), seed);
-    size_t cs = 0;
-    all &= LzRoundtrip(d, &cs);
-    ratioOk += (cs < d.size() * 8 / 10 && cs > d.size() / 20);
-  }
-  Check(all, "lz: generated data roundtrips");
-  Check(ratioOk == 5, "lz: generated data is compressible but not trivial");
-
-  bool edges = true;
-  for (size_t n : {0, 1, 4, 11, 12, 13, 64, 1000}) {
-    std::vector<uint8_t> d(n);
-    for (size_t i = 0; i < n; ++i) d[i] = (uint8_t)(i * 7);
-    edges &= LzRoundtrip(d);
-  }
-  std::vector<uint8_t> zeros(100000, 0);
-  edges &= LzRoundtrip(zeros);
-  std::vector<uint8_t> rnd(65536);
-  uint64_t x = 99;
-  for (auto &b : rnd) b = (uint8_t)((x = Mix64(x)) >> 56);
-  edges &= LzRoundtrip(rnd);
-  Check(edges, "lz: edge cases (empty, tiny, runs, incompressible)");
-
-  // Corrupted / truncated streams must never crash or overrun (ASan-checked).
-  std::vector<uint8_t> d(32 * 1024);
-  GenerateCompressibleData(d.data(), d.size(), 42);
-  std::vector<uint8_t> c(LzCompressBound(d.size()));
-  size_t cs = LzCompress(d.data(), d.size(), c.data(), c.size());
-  c.resize(cs);
-  std::vector<uint8_t> out(d.size() + 64);
-  size_t detected = 0;
-  for (int t = 0; t < 200; ++t) {
-    std::vector<uint8_t> bad = c;
-    uint64_t r = Mix64((uint64_t)t + 1);
-    bad[(size_t)(r % bad.size())] ^= (uint8_t)(1u << ((r >> 32) % 8));
-    size_t got = LzDecompress(bad.data(), bad.size(), out.data(), out.size());
-    detected += (got != d.size() || HashBytes(out.data(), d.size()) != HashBytes(d.data(), d.size()));
-  }
-  for (size_t cut : {cs / 2, cs - 1, (size_t)3})
-    LzDecompress(c.data(), cut, out.data(), out.size());
-  Check(detected >= 190, "lz: corruption detected", std::to_string(detected) + "/200");
-
-  DecompressJobResult r = RunDecompressJob(3, 480);
-  Check(r.passes == 10 && r.failures == 0 && !r.aborted, "decompress job verifies passes",
-        "passes " + std::to_string(r.passes) + " failures " + std::to_string(r.failures));
-  Check(HashBytes(d.data(), d.size()) != HashBytes(d.data(), d.size() - 1), "hash: length-sensitive");
-}
-
 // PowerReader line -> "Power sample" log line. The expected log line is also
 // parsed by tests/run_tests.py (test_power_measurement); keep them identical.
 void TestPowerReaderFormat() {
@@ -576,6 +513,8 @@ void RunPatternSelfTests(void (*check)(bool ok, const char *name, const std::str
 void RunProofSelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
 // SelfTestBench.cpp: scored benchmark window (stream range, deadline, minutes).
 void RunBenchSelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
+// SelfTestDecomp.cpp: Huffman / LZH codec, decompression dataset and job.
+void RunDecompSelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
 
 int RunSelfTests() {
   g_pass = g_fail = 0;
@@ -595,7 +534,7 @@ int RunSelfTests() {
   RunPatternSelfTests(CheckFn);
   RunProofSelfTests(CheckFn);
   RunBenchSelfTests(CheckFn);
-  TestLz();
+  RunDecompSelfTests(CheckFn);
   std::cout << "Self-test: " << g_pass << " passed, " << g_fail << " failed"
             << (g_fail == 0 ? " - ALL PASSED" : "") << '\n';
   return g_fail;

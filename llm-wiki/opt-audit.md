@@ -223,9 +223,18 @@ Intel P/E cores and ARM64, while every result stays verifiable. Principles:
   predecessor's terminator while phi definitions start in the successor,
   so a copy may target a register still read in the terminator range
   (pre-existing; spill reloads for terminator operands sit after the copies).
-- LZ decompression: real decoder (overlapping matches, wild copies) + per-64-byte DIV in
-  the verification hash. Targets the failure class of game-asset decompression crashes
-  on degraded/unstable cores.
+- Decompression (LZH since 2026-11-15): canonical Huffman for literals and tokens (11-bit
+  limit, 4 interleaved streams, 2048-entry table, 8-byte refill then 5 symbols per stream),
+  decoded before the LZ stage; LZ with 24-bit offsets into earlier 256 KiB chunks of a
+  4 MiB per-thread dataset (wild copies, overlapping short matches) + per-64-byte DIV in
+  the verification hash. Profiles text / records / float bits / noise rotate by seed;
+  regenerated every 4 jobs; input alignment rotates per pass, output per chunk cycle.
+  Targets the failure class of game-asset decompression crashes on degraded/unstable
+  cores. 5700X 3 s smoke (stream slot, 2 threads): ~0.35 ms per chunk decode + hash
+  (~2,800 passes/s; old LZ4-style pass over 256 KiB ~0.2 ms), I/O 5.0-5.9 GiB vs
+  5.9-6.9 GiB before. The first, byte-wise refill took ~2 ms per chunk and cut I/O
+  to ~1 GiB. Seed 0x5EED: 4 MiB -> ~2.5 MiB, ~11k far matches.
+  Power: not measured (no decompression in the power-window job mix; ledger P076).
 - RAM tester: pinned worker slots (`RamThreadCountFor`: 1, 2 from 8 LPs, 3 from 24, 4 from
   32), 70% of free RAM (16 GiB cap in dynamic mode only, since 2026-11-15), pages locked
   best effort (`VirtualLock` after raising the working-set quota / `mlock`; logged);

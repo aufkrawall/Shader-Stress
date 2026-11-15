@@ -321,6 +321,19 @@ CPU/steady-only rankings as proof of a global optimum.
 
 Newest first. Copy the template.
 
+### P076 — LZH decompression workload (power not measured)
+
+- Date: 2026-11-15. Type: workload realism (improvement plan D1-D4).
+- Change: decompression jobs decode Huffman-coded LZ chunks (4 MiB per-thread
+  dataset, 16 x 256 KiB, 24-bit offsets, four data profiles, regenerated every
+  4 jobs, rotating alignments) instead of a 256 KiB LZ4-style dataset.
+- Scope: decompression workers exist only in steady / dynamic mode and the
+  stream slot; the benchmark power-window job mix has none, so the measured
+  benchmark numbers are unaffected.
+- Expected: more table lookups, shifts and branchy bit decoding per byte than
+  plain LZ; steady-mode power may move either way.
+- Result: **not measured**.
+
 ### P075 — Constant benchmark jobs + heavier, rarer scalar-sim golden job (power not measured)
 
 - Date: 2026-11-15. Type: benchmark contract (improvement plan A1/A4),

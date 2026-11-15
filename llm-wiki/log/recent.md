@@ -1,5 +1,20 @@
 # Recent Changes Log
 
+## 2026-11-15 — Improvement plan batch 3: RAM write stress, LZH decompression
+
+- C2/C3 (commit 8d67971): RAM write-side phases (random-order invert,
+  complement verify, x64 NT burst), odd passes descending streaming fill and
+  random-first, tester slots 2/3/4, no 16 GiB cap in steady, VirtualLock.
+- D1-D4: `Huffman.cpp` (canonical, 11-bit, 4 streams), LZH chunk codec with
+  24-bit offsets (`Decompress.cpp`), `DecompressData.cpp` (text / records /
+  floats / noise + far repeats), `DecompressJob.cpp` (regenerate every 4
+  jobs, alignment rotation, attribution). Old LZ4-style codec removed.
+  Pinned digest for seed 0x5EED in `SelfTestDecomp.cpp`. First Huffman
+  refill (byte-wise, per symbol) made a pass ~2 ms and cut smoke I/O to
+  ~1 GiB; 8-byte refill + 5 symbols per round: ~0.35 ms, I/O 5.0-5.9 GiB
+  (old build 5.9-6.9 GiB in the same 3 s smoke).
+- Power: ledger P076, not measured (not in the power-window mix).
+
 ## 2026-11-15 — Improvement plan batch 2: constant benchmark jobs, workload revision, sim golden job
 
 - A1: `BENCH_JOB_COMPLEXITY` 14000 for every benchmark job; arithmetic model

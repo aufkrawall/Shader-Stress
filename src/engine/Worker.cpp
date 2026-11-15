@@ -8,6 +8,7 @@
 #include "core/Topology.h"
 #include "engine/Verification.h"
 #include "workloads/Workloads.h"
+#include <bit>
 
 namespace {
 std::wstring IsaCliName(WorkloadType t) {
@@ -133,13 +134,28 @@ void RunDecompJob(int idx, int lp, uint64_t &seq, int workload = JOB_WORKLOAD_DE
   BeginJob(workload, seed, complexity);
   DecompressJobResult r = RunDecompressJob(seed, complexity, hook, hookCtx);
   CountDecompPasses(r.passes, r.failures);
+  static std::atomic<bool> s_described{false};
+  if (r.rebuilt && !s_described.exchange(true, std::memory_order_relaxed)) {
+    g_App.Log(L"Decompression: " + FmtBytes(kDecompDatasetBytes) + L" datasets in " +
+              std::to_wstring(kDecompChunks) + L" LZH chunks (Huffman literals/tokens, offsets up to " +
+              FmtBytes(LZH_WINDOW + 1) + L"), regenerated every 4 jobs; first: " +
+              FmtBytes(r.compressedBytes) + L" compressed, " + std::to_wstring(r.farMatches) +
+              L" far matches, " + std::to_wstring(std::popcount(r.profileMask)) + L"/4 profiles (worker " +
+              std::to_wstring(idx) + L")");
+  }
   if (r.failures) {
-    ReportHardwareError(ErrorSource::Cpu, lp,
+    // Data that changed in memory (compressed input, decoded history, the
+    // original copy) points at RAM; wrong output from intact inputs at the CPU.
+    const bool memory = r.firstFault == DecompFault::CompressedCorrupt ||
+                        r.firstFault == DecompFault::HistoryCorrupt || r.referenceCorrupt;
+    ReportHardwareError(memory ? ErrorSource::Ram : ErrorSource::Cpu, lp,
                         L"decompression output mismatch on " + DescribeLp(lp) + L": " +
                             std::to_wstring(r.failures) + L"/" + std::to_wstring(r.passes) +
-                            L" passes wrong (hash " + FmtHex64(r.firstBadHash) +
-                            L", expected " + FmtHex64(r.expectedHash) + L", worker " +
-                            std::to_wstring(idx) + L")");
+                            L" passes wrong (chunk " + std::to_wstring(r.firstChunk) + L", hash " +
+                            FmtHex64(r.firstBadHash) + L", expected " + FmtHex64(r.expectedHash) +
+                            L"; " + ToWide(DecompFaultName(r.firstFault)) +
+                            (r.referenceCorrupt ? L"; original copy also changed in memory" : L"") +
+                            L", worker " + std::to_wstring(idx) + L")");
   }
 }
 void ServiceIoStream(void *io) { static_cast<IoStreamer *>(io)->Service(false); }

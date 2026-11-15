@@ -5,7 +5,7 @@ Last verified: 2026-10-06 (v3.6.0 after P045, safe far-vector tuning; 14/14 rele
 ## Summary
 
 CPU/RAM stress and stability tester. Workers run compute jobs (synthetic SIMD power
-kernels or a realistic compiler simulation) and LZ decompression jobs; optional RAM and
+kernels or a realistic compiler simulation) and LZH (LZ77 + Huffman) decompression jobs; optional RAM and
 storage testers run on extra threads. Every job/pass is verified (see
 [verification.md](verification.md)). Windows GUI + cross-platform CLI.
 
@@ -13,7 +13,7 @@ storage testers run on extra threads. Every job/pass is verified (see
 
 Sources live under `src/<area>/` and are included as `"<area>/<file>.h"` (`-Isrc`).
 Areas: `core/` (Common, CpuFeatures, Topology, Platform, PowerMeasure, CpuGuard),
-`workloads/` (Workloads.h, SynthKernel*, WorkloadRealistic, Decompress), `engine/`
+`workloads/` (Workloads.h, SynthKernel*, WorkloadRealistic, Huffman, Decompress*), `engine/`
 (Scheduler, Worker, Watchdog, Verification, AuxStress, RamStress, IoStress), `app/` (Cli*,
 ShaderStress, SelfTest, Gui, TerminalUtils), `launcher/` (cli_launcher.c). Other folders:
 `resources/`, `docs/`, `scripts/`, `tools/`, `tests/`, git-ignored `toolchains/`.
@@ -28,7 +28,8 @@ ShaderStress, SelfTest, Gui, TerminalUtils), `launcher/` (cli_launcher.c). Other
 | `SynthKernelsX86.cpp` | AVX2/FMA and AVX-512 kernels (Clang/GCC: function target attributes; MSVC: `/arch:AVX2` + explicit intrinsics) |
 | `WorkloadRealistic.cpp` | `RunRealisticCompilerSim_V3` (user-pinned, source-hash tested) |
 | `WorkloadRealisticV5*.cpp` | DXIL shader-compiler model V5, the default `scalar-sim` (Ops.h op table, Corpus generator + Gen.h program types, Encode bitstream/corpus storage, Front, Lower, Fold, Opt, Back, Isel/Mopt/Sched/Ra/Spill/Asm machine back end, Alloc memory); V3 only in the `x64-zig-v3-simv3` comparison build, self-tested everywhere ([opt-audit.md](opt-audit.md)) |
-| `Decompress.h/.cpp` | LZ77 codec, data generator, `HashBytes`, self-verifying decompression job |
+| `Huffman.h/.cpp` | Canonical length-limited Huffman, 4-stream encoder / table decoder |
+| `Decompress.h/.cpp` | LZH chunk codec (LZ77 + Huffman, 24-bit offsets), `HashBytes`; `DecompressData.cpp` dataset profiles; `DecompressJob.cpp` self-verifying job + fault attribution (tests: `app/SelfTestDecomp.cpp`) |
 | `Sha256.h/.cpp` | Portable SHA-256 (work proof) |
 | `WorkProof.h/.cpp` | Benchmark work proof: Merkle commitment over job results, sampling, openings, verification ([online-leaderboard.md](online-leaderboard.md)) |
 | `BenchProof.h/.cpp` | Benchmark job recorder, cut at the scored window, average power, `ShaderStress-result.json` |

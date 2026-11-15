@@ -90,12 +90,14 @@ SRC_COMMON = [
     "src/workloads/WorkloadRealisticV5Back.cpp", "src/workloads/WorkloadRealisticV5Isel.cpp",
     "src/workloads/WorkloadRealisticV5IselCf.cpp", "src/workloads/WorkloadRealisticV5Mopt.cpp", "src/workloads/WorkloadRealisticV5Alloc.cpp",
     "src/workloads/WorkloadRealisticV5Ra.cpp", "src/workloads/WorkloadRealisticV5Spill.cpp", "src/workloads/WorkloadRealisticV5Sched.cpp", "src/workloads/WorkloadRealisticV5Asm.cpp",
-    "src/workloads/Decompress.cpp",
+    "src/workloads/Huffman.cpp", "src/workloads/Decompress.cpp", "src/workloads/DecompressData.cpp",
+    "src/workloads/DecompressJob.cpp",
     "src/engine/Verification.cpp", "src/engine/Worker.cpp", "src/engine/Scheduler.cpp",
     "src/engine/Patterns.cpp", "src/engine/WorkProof.cpp", "src/engine/BenchProof.cpp",
     "src/engine/Watchdog.cpp", "src/engine/RamStress.cpp", "src/engine/RamPatterns.cpp", "src/engine/IoStress.cpp",
     "src/app/CliArgs.cpp", "src/app/CliRun.cpp", "src/app/CliResult.cpp", "src/app/SelfTest.cpp", "src/app/SelfTestAux.cpp",
     "src/app/SelfTestPatterns.cpp", "src/app/SelfTestProof.cpp", "src/app/SelfTestBench.cpp", "src/app/SelfTestV5.cpp",
+    "src/app/SelfTestDecomp.cpp",
     "src/app/ShaderStress.cpp",
 ]
 

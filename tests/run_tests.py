@@ -638,6 +638,11 @@ def test_smoke_steady(b):
                  ["--mode", "steady", "--duration", "3"])
     check(re.search(r"Verified: [1-9]\d* job pairs", out) is not None and "I/O 0 B" not in out,
           "steady run verifies job pairs and I/O data", out)
+    log = open(os.path.join(WORK_DIR, "ShaderStress.log"), encoding="utf-8", errors="replace").read()
+    m = re.search(r"Decompression: 4\.0 MiB datasets in 16 LZH chunks .*?(\d+) far matches, 4/4 profiles", log)
+    check(m is not None and int(m.group(1)) > 0 and re.search(r"[1-9]\d* decompression passes", out) is not None,
+          "decompression: chunked LZH datasets with far matches and all profiles, passes verified",
+          (m.group(0) if m else "no Decompression line") + " | " + out[-300:])
 
 
 def test_smoke_ram_slot(b):
