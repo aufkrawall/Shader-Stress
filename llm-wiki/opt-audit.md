@@ -383,3 +383,24 @@ load); never part of tests. Essentials:
 - Other CPUs and AVX-512 systems need their own measurements of the general
   builds. CPU-family-specific defaults/builds are excluded by the current user
   constraint; selectable ISA compatibility tiers remain supported.
+
+## Known limits of the realistic sim (scalar-sim)
+
+- **No OS allocator or page-fault cost.** The V5 model keeps all working memory in
+  per-thread, reused buffers (no `malloc`/`free` in the hot path, checked by the
+  `realistic V5 hot files construct no local std::vector` source test). A real
+  driver compile also pays heap allocation, page faults on first touch and kernel
+  time, which flatten many-core scaling (shared allocator locks, page-table
+  contention). The sim therefore scales more ideally across cores than a real
+  compile. Deliberately **not** modelled: it would make scores depend on the OS
+  allocator and VM settings, hurting comparability between machines.
+- **No calibration against a real compile yet (B4).** IPC, branch / instruction-cache /
+  data-cache miss rates, thread scaling and SMT yield have not been compared with a
+  real driver compile; code footprint (`kReplicas`) and the corpus mix are
+  unvalidated. Needs a hardware-counter tool and a reference workload (for example a
+  Fossilize replay) supplied by the user; do not install tools to get it.
+- **Corpus gaps (B3, planned as workload revision 2):** no local arrays with real
+  mem2reg/SROA, no `switch`, no loops with early exit / `discard`, and the reader's
+  share of time (~4%) is below a realistic 10-15% because metadata/type blocks are
+  not parsed. Until then the sim under-represents those compiler paths.
+- Power for all V5 changes since P073 is unmeasured (ledger P073-P077).
