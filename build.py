@@ -95,7 +95,7 @@ SRC_COMMON = [
     "src/engine/Patterns.cpp", "src/engine/WorkProof.cpp", "src/engine/BenchProof.cpp",
     "src/engine/Watchdog.cpp", "src/engine/RamStress.cpp", "src/engine/IoStress.cpp",
     "src/app/CliArgs.cpp", "src/app/CliRun.cpp", "src/app/CliResult.cpp", "src/app/SelfTest.cpp", "src/app/SelfTestAux.cpp",
-    "src/app/SelfTestPatterns.cpp", "src/app/SelfTestProof.cpp", "src/app/SelfTestBench.cpp",
+    "src/app/SelfTestPatterns.cpp", "src/app/SelfTestProof.cpp", "src/app/SelfTestBench.cpp", "src/app/SelfTestV5.cpp",
     "src/app/ShaderStress.cpp",
 ]
 
