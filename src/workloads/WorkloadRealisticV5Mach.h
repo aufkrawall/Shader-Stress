@@ -283,6 +283,7 @@ struct Mach {
   std::vector<uint64_t> liveIn, liveOut, live;
   std::vector<uint32_t> work, order, heap, scratch, scratch2;
   std::vector<uint32_t> phiUseFirst, phiUse; // per block: temporaries read by successor phis
+  std::vector<uint32_t> cursor;      // per block fill cursors (phi copy bucketing in LowerToHw)
   std::vector<uint8_t> waitState, bytes;
   std::vector<uint32_t> demand;      // per instruction: SGPR | VGPR << 16 dwords live there
   uint32_t liveWords = 0;
@@ -308,6 +309,7 @@ inline void BeginCompile(Mach &m) { // drop the previous compile's instructions
 void SelectInstructions(Fn &f, Mach &m);  // IR (scheduled) -> machine code on temporaries
 void OptimizeMachine(Fn &f, Mach &m);     // labels, constants / modifiers, combines, DCE
 void MachineLiveness(Fn &f, Mach &m);     // block live-in / live-out bitsets (linear CFG)
+void RecordLiveInStats(Fn &f, const Mach &m); // diag: live-in set sizes of the current liveness
 void ComputeRegisterDemand(Fn &f, Mach &m); // liveness + per-instruction demand + occupancy
 void ScheduleMachine(Fn &f, Mach &m);     // ACO-style SMEM / VMEM hoisting within the demand limit
 void AllocateRegisters(Fn &f, Mach &m);   // linear scan + spilling rounds (needs MachineLiveness)

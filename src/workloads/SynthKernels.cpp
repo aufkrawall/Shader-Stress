@@ -405,7 +405,7 @@ NOINLINE void RunPerfStats() {
          d.functions ? (double)d.divIters / d.functions : 0.0,
          (unsigned long long)d.internHits, d.emittedBytes / nodes,
          (unsigned long long)d.domIters, d.blocks ? (double)d.liveVisits / d.blocks : 0.0,
-         (unsigned long long)d.liveBits, d.blocks ? (double)d.liveInSum / d.blocks : 0.0,
+         (unsigned long long)d.liveBits, d.liveBlocks ? (double)d.liveInSum / d.liveBlocks : 0.0,
          (unsigned long long)d.livePeak, (unsigned long long)d.readErrors,
          (unsigned long long)d.irErrors,
          (unsigned long long)(d.arenaPeak >> 10), (unsigned long long)(d.arenaCap >> 10));

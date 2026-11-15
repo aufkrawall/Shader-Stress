@@ -431,7 +431,7 @@ uint32_t ValidateIr(const Fn &f) {
   if (listed != liveInsts) {
     errors++;
 #ifdef SIMV5_VALIDATE_TRACE
-    std::vector<uint8_t> inList(f.n, 0);
+    std::vector<uint8_t> inList(f.n, 0); // cold: validation trace build only
     for (uint32_t b = 0; b < f.nblocks; ++b)
       for (uint32_t i = f.blocks[b].head; i != kNone; i = f.nodes[i].next) inList[i] = 1;
     for (uint32_t v = 0; v < f.n; ++v)

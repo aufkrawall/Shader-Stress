@@ -10,6 +10,7 @@
 // edges were split at selection), sequenced with swap cycles.
 #include "workloads/WorkloadRealisticV5Mach.h"
 #include <algorithm>
+#include <bit>
 
 namespace simv5 {
 namespace {
@@ -81,6 +82,18 @@ void MachineLiveness(Fn &f, Mach &m) {
     }
   }
   f.st.liveBits += (uint64_t)nb * words * 64;
+}
+
+void RecordLiveInStats(Fn &f, const Mach &m) {
+  if (!f.diag) return;
+  const uint32_t nb = (uint32_t)m.blocks.size(), words = m.liveWords;
+  for (uint32_t b = 0; b < nb; ++b) {
+    uint64_t n = 0;
+    for (uint32_t w = 0; w < words; ++w) n += (uint64_t)std::popcount(m.liveIn[(size_t)b * words + w]);
+    f.st.liveInSum += n;
+    f.st.livePeak = std::max(f.st.livePeak, n);
+  }
+  f.st.liveBlocks += nb;
 }
 
 namespace {
@@ -429,7 +442,8 @@ void HwLowering::Run() {
   forPhis([&](uint32_t p, const MInst &, uint32_t) { first[p + 1]++; });
   for (uint32_t b = 0; b < nb; ++b) first[b + 1] += first[b];
   cw.assign((size_t)first[nb] * 3, 0);
-  std::vector<uint32_t> fill(first.begin(), first.end() - 1);
+  std::vector<uint32_t> &fill = m_.cursor; // reused: no allocation per compile once grown
+  fill.assign(first.begin(), first.end() - 1);
   forPhis([&](uint32_t p, const MInst &mi, uint32_t k) {
     const uint32_t at = fill[p]++;
     const MTemp &t = m_.temps[TempOf(mi.defs[0])];

@@ -118,6 +118,8 @@ std::string SimV5Stats(const SimV5Diag &d) {
          " swaps=" + std::to_string(d.swaps) + " waitcnts=" + std::to_string(d.waitcnts) +
          " sgprs=" + std::to_string(d.sgprPeak) + " vgprs=" + std::to_string(d.vgprPeak) +
          " unselected=" + std::to_string(d.unselected) + " machErrors=" + std::to_string(d.machErrors) +
+         " liveIn=" + std::to_string(d.liveInSum) + "/" + std::to_string(d.liveBlocks) + "/" +
+         std::to_string(d.livePeak) +
          " bytes=" + std::to_string(d.emittedBytes) + " loops=" + std::to_string(d.loops) +
          " licm=" + std::to_string(d.licmHoisted) + " unrolled=" + std::to_string(d.loopsUnrolled) +
          "/" + std::to_string(d.unrolledNodes) + " divIfs=" + std::to_string(d.divergentIfs) +
@@ -213,7 +215,10 @@ void TestRealisticV5() {
                     d.mschedMoved > 0 && d.mschedScanned >= d.mschedDistance &&
                     d.wavesSum >= d.functions && d.wavesSum <= 10 * d.functions &&
                     d.demandVgprPeak > 8 && d.instPoolPeak >= 64 * d.machInsts / d.functions / 2 &&
-                    d.heapAllocs < d.machInsts / 4;
+                    d.heapAllocs < d.machInsts / 4 &&
+                    // liveness diagnostics are populated (were never written before)
+                    d.liveBlocks > 0 && d.liveInSum > 0 && d.livePeak > 0 &&
+                    d.livePeak * d.liveBlocks >= d.liveInSum;
   Check(sane, "realistic V5 pass statistics are compiler-like", SimV5Stats(d));
   std::cout << "[INFO] realistic V5 statistics: " << SimV5Stats(d) << "\n";
   // Every corpus shader decodes and fits the arena bound (overflow = memory

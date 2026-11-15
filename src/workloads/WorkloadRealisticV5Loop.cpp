@@ -252,7 +252,7 @@ bool RunLoopPasses(Fn &f, Arena &ar) {
 uint32_t RunRealisticCompilerSimV5LoopTest() {
   using namespace simv5;
   constexpr uint32_t kCap = 64, kBlocks = 4;
-  std::vector<uint8_t> mem((size_t)1 << 16);
+  std::vector<uint8_t> mem((size_t)1 << 16);  // cold: self-test only
   uint8_t *base = mem.data() + ((64 - (reinterpret_cast<uintptr_t>(mem.data()) & 63)) & 63);
   Arena ar{base, 0, mem.size() - 64};
   Fn f;
@@ -269,7 +269,7 @@ uint32_t RunRealisticCompilerSimV5LoopTest() {
     f.blocks[b].head = f.blocks[b].cond = kNone;
     f.blocks[b].succ[0] = f.blocks[b].succ[1] = kNone;
   }
-  std::vector<uint32_t> tail(kBlocks, kNone);
+  std::vector<uint32_t> tail(kBlocks, kNone);  // cold: self-test only
   auto append = [&](uint32_t b, uint32_t i) {
     Node &n = f.nodes[i];
     n.block = b;
@@ -323,7 +323,7 @@ uint32_t RunRealisticCompilerSimV5LoopTest() {
   // The loop is straight-line code now: evaluate the values the exit reads.
   auto eval = [&](uint32_t v) {
     uint64_t r = 0;
-    std::vector<uint32_t> work{v};
+    std::vector<uint32_t> work{v};  // cold: self-test only
     while (!work.empty() && work.size() < 256) {
       const Node &n = f.nodes[work.back()];
       work.pop_back();

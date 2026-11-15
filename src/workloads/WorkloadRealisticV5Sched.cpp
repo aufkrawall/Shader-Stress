@@ -66,6 +66,7 @@ bool Independent(const MInst &p, const MInst &c, LoadKind k) {
 
 void ComputeRegisterDemand(Fn &f, Mach &m) {
   MachineLiveness(f, m);
+  RecordLiveInStats(f, m); // diag: allocation-input liveness, once per compile
   const uint32_t n = (uint32_t)m.code.size(), words = m.liveWords;
   m.demand.resize(n);
   uint64_t *live = m.live.data();

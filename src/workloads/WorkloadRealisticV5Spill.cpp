@@ -299,8 +299,8 @@ uint32_t ValidateSpills(const Fn &f, const Mach &m) {
   const uint32_t lanes = (uint32_t)m.spillLanes.size(), ns = m.scratchDwords + lanes * 64;
   if (!ns) return 0;
   const uint32_t nb = (uint32_t)m.blocks.size();
-  std::vector<uint32_t> state((size_t)nb * ns, kNone), cur(ns);
-  std::vector<uint8_t> done(nb, 0);
+  std::vector<uint32_t> state((size_t)nb * ns, kNone), cur(ns);  // cold: diag only
+  std::vector<uint8_t> done(nb, 0);  // cold: diag only
   uint32_t errors = 0;
   auto slotOf = [&](const MInst &mi, SpillOp op) -> uint32_t {
     if (op == kStoreV || op == kLoadV) return mi.imm / 4u < m.scratchDwords ? mi.imm / 4u : kNone;
@@ -436,7 +436,7 @@ uint32_t RunRealisticCompilerSimV5SpillTest() {
   }
   if (m.vgprs > kVgprs || m.sgprs > kSgprScratch || ValidateMachine(f, m) != 0) fail |= 32;
   // Straight-line simulation of register, scratch and lane contents.
-  std::vector<uint32_t> reg(128 + kVgprs, kNone), scratch(1024, kNone), lanes(kVgprs * 64, kNone);
+  std::vector<uint32_t> reg(128 + kVgprs, kNone), scratch(1024, kNone), lanes(kVgprs * 64, kNone);  // cold: self-test only
   auto slotOfReg = [](uint32_t code) { return code < 128 ? code : 128 + (code - kRegVgpr); };
   auto valueOf = [&](uint32_t t, uint32_t k) {
     const MTemp &x = m.temps[t];

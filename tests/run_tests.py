@@ -354,6 +354,25 @@ def test_invariant_lhm(b):
           "LHM power readout wiring (lhm/ subfolder, 1 s stream, every reading logged, shutdown, parser)")
 
 
+def test_invariant_v5_hot_files_no_local_vectors(b):
+    """Realistic V5 compiles reuse thread-persistent buffers (Mach, arenas): a
+    local std::vector in a per-job path is a CRT allocation per compile that a
+    real driver's pooled allocators avoid (Ra.cpp once built one per shader).
+    Corpus generation (Corpus/Encode) runs once; lines marked `// cold:` are
+    diagnostic or self-test code."""
+    decl = re.compile(r"^\s+std::vector<[^;&]*?>\s+\w+\s*[({=;]")
+    bad = []
+    for f in sorted(glob.glob(os.path.join(PROJECT_ROOT, "src", "workloads", "WorkloadRealisticV5*.cpp"))):
+        name = os.path.basename(f)
+        if name in ("WorkloadRealisticV5Corpus.cpp", "WorkloadRealisticV5Encode.cpp"):
+            continue
+        with open(f, encoding="utf-8", errors="replace") as fh:
+            for n, line in enumerate(fh, 1):
+                if decl.search(line) and "// cold:" not in line:
+                    bad.append(f"{name}:{n}")
+    check(not bad, "realistic V5 hot files construct no local std::vector", ", ".join(bad))
+
+
 def test_invariant_file_sizes(b):
     """AGENTS.md: keep source files roughly <= 800 lines."""
     too_big = []
@@ -582,6 +601,7 @@ LIGHTWEIGHT_TESTS = [
     test_invariant_ram_io_verified,
     test_invariant_build_sanitizer_and_symbols,
     test_invariant_lhm,
+    test_invariant_v5_hot_files_no_local_vectors,
     test_invariant_file_sizes,
     test_cpu_level_guard,
     test_invariant_repo_layout,

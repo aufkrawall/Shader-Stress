@@ -321,6 +321,18 @@ CPU/steady-only rankings as proof of a global optimum.
 
 Newest first. Copy the template.
 
+### P074 — V5: no heap vector per compile in phi-copy lowering (power not measured)
+
+- Date: 2026-11-15. Type: workload realism / defect (audit: stray CRT
+  allocation in `HwLowering::Run`, `WorkloadRealisticV5Ra.cpp`).
+- Change: the per-block fill cursors reuse `Mach::cursor` instead of a local
+  `std::vector` (one malloc/free per compiled shader removed). Results
+  bit-identical (golden `0xe595f2d2a7ac91f4`, corpus golden unchanged); source
+  invariant `test_invariant_v5_hot_files_no_local_vectors` keeps it that way.
+- Expected: no measurable power change (one small allocation per compile of
+  thousands of instructions).
+- Result: **not measured**.
+
 ### P073 — V5 M7: real spill / reload code (power not measured)
 
 - Date: 2026-10-14. Type: workload realism (external audit: "spilling is
