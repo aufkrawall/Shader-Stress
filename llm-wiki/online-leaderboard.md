@@ -71,14 +71,28 @@ seed `SSRS`, local randomness `SSLR`).
   every counted job in benchmark mode (one uncontended lock per job of tens of
   ms; stragglers of an old run and jobs after the cut are ignored; a workload
   change marks the proof unusable).
-- Cut: `FinishBenchProof` (watchdog) at the 180 s mark (`FinishBenchmark`), or at
-  the end of a `--bench-window` run (incomplete). Under the recorder lock it
-  reads `IssuedComputeJobs()`; issued but unrecorded jobs become holes (in
-  flight at the cut). Jobs issued before the watchdog's first tick count too
-  (<= 250 ms, same for everyone; the server time bound covers it).
-- Power: the watchdog adds every reading inside the window
-  (`BenchPowerStats`, admin + PawnIO only); average W, effective MHz, max
-  temperature, average Vcore.
+- Window (since 2026-11-15): `StartModeWork` calls `BeginBenchWindow(180 or the
+  --bench-window seconds)` right before the jobs start (not for power windows):
+  a steady-clock deadline plus a generation number in the job stream
+  (`JobStream`, `src/engine/Verification.*`) and the recorder (`BenchRecorder`).
+  A take reads the clock under the stream lock, so start times rise with
+  sequence numbers; the first take at or after the deadline (or the cut, if
+  none) fixes `jobs` = sequence numbers started before the deadline. A job
+  counts only if its finish time (read under the recorder lock) is before the
+  deadline; it is bucketed into its finish minute, minute rate =
+  `BenchMinuteRate` = round(jobs / 60). Before, the cut happened at the first
+  250 ms poll after 180 whole seconds and counted every job finished until then.
+- Cut: the watchdog cuts each window generation once when `View().closed`
+  (`FinishBenchmark` for 180 s, else incomplete). `FinishBenchProof` takes
+  `CloseWindow(gen)` + `Cut(gen, jobs)`; started-but-unfinished jobs are holes
+  (at most one per worker). A window restarted in between (GUI) writes nothing
+  (`Proof: window N was restarted ...`). A counted/committed mismatch logs
+  `Proof WARNING` (stream bug). A max-duration stop waits for a pending cut.
+  GUI ISA change during a running benchmark restarts it (`ResetRunState` +
+  `StartModeWork`).
+- Power: the watchdog adds every reading whose tick lies inside the window
+  (`BenchWindowView::startTick` + seconds; `BenchPowerStats`, admin + PawnIO
+  only); average W, effective MHz, max temperature, average Vcore.
 - Online score = completed jobs / window seconds (180 for a complete run).
   Efficiency = online score / average W (jobs/s per W = jobs per joule).
 - Output: `ShaderStress-result.json` in the working directory (format
@@ -159,7 +173,10 @@ contain user/host names (smoke test `_leaks_identity`).
 
 - `VerifyWorkProof` returns the first failure with the sample number and job.
 - Self-tests: `src/app/SelfTestProof.cpp` (NIST SHA-256 vectors, tree openings,
-  shape rules, tampering cases, JSON reader/writer).
+  shape rules, tampering cases, JSON reader/writer); `src/app/SelfTestBench.cpp`
+  (window with a fake clock: 1 ns before/at the deadline, minute buckets and
+  rounding, stale generations, a simulated two-worker run cut 0 / 0.25 / 30 s
+  late gives the same jobs, holes and score).
 - Smoke (`tests/run_tests.py --stress`): 2 s / 2-thread `--bench-window` run with
   a challenge; result fields, Python cross-check, six tampering cases; power
   window writes no result. CLI contract tests for both new options.

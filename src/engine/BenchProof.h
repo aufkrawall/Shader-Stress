@@ -4,6 +4,7 @@
 // Protocol: engine/WorkProof.h, llm-wiki/online-leaderboard.md.
 #pragma once
 #include "core/Common.h"
+#include "engine/Verification.h"
 #include "engine/WorkProof.h"
 
 // Realistic sim model of this build ("v5", or "v3" in the comparison build).
@@ -15,10 +16,74 @@ void SetBenchChallenge(const std::string &challenge);
 // Consumed by ResetVerification; false when no challenge is pending.
 bool TakeBenchChallengeSeed(uint64_t &seed);
 
+// Scored benchmark window on the steady clock, [start, start + seconds).
+// Jobs taken at or after the deadline are outside it (JobStream), jobs that
+// finish at or after it do not count, and each counted job falls into the
+// minute it finished in, so the online score and the minute rates are exact
+// however late the watchdog notices the deadline.
+struct BenchWindowView {
+  uint64_t generation = 0;     // 0: no window
+  uint32_t seconds = 0;
+  uint64_t startTick = 0;      // GetTick() at the window start (power samples)
+  bool closed = false;         // deadline passed
+  uint32_t minutesClosed = 0;  // full minutes inside the window that have ended
+  uint64_t minuteJobs[3] = {}; // counted jobs by finish minute
+  uint64_t counted = 0;        // counted jobs in the window
+};
+// Rounded jobs/s of a 60 s minute.
+inline uint64_t BenchMinuteRate(uint64_t jobs) { return (jobs + 30) / 60; }
+
+// Finished jobs of the current run, indexed by sequence number. One lock per
+// finished job (tens of ms of work each): uncontended in practice and far
+// below measurement noise. The finish time is read under the lock, so a
+// View or Cut that sees the deadline passed also sees every job that
+// finished before it.
+class BenchRecorder {
+public:
+  explicit BenchRecorder(SteadyNsFn clock = SteadyNowNs) : clock_(clock) {}
+  void Reset(uint64_t runSeed); // new job stream: empty record, no window
+  void BeginWindow(uint64_t generation, int64_t startNs, uint32_t seconds, uint64_t startTick);
+  // A finished job. True when it counts: this run, not cut, finished before
+  // the deadline (or no window is open).
+  bool Record(uint64_t run, uint32_t workload, uint64_t seq, uint64_t result);
+  BenchWindowView View();
+  struct Frozen {
+    bool ok = false; // false: window `generation` is not current or already cut
+    uint64_t run = 0;
+    uint32_t workload = 0;
+    bool mixedWorkload = false;
+    uint64_t counted = 0;
+    std::vector<uint64_t> results;
+    std::vector<uint8_t> done;
+  };
+  // Freezes the record of window `generation` at `jobs` sequence numbers.
+  Frozen Cut(uint64_t generation, uint64_t jobs);
+
+private:
+  std::mutex mtx_;
+  SteadyNsFn clock_;
+  uint64_t run_ = 0;
+  bool cut_ = false;
+  bool haveWorkload_ = false, mixedWorkload_ = false;
+  uint32_t workload_ = 0;
+  uint64_t gen_ = 0, startTick_ = 0, counted_ = 0;
+  int64_t start_ = 0, deadline_ = 0;
+  uint32_t seconds_ = 0;
+  uint64_t minute_[3] = {};
+  std::vector<uint64_t> results_;
+  std::vector<uint8_t> done_;
+};
+
 // Starts a new record for the job stream `runSeed` (from ResetVerification).
 void ProofRecorderReset(uint64_t runSeed);
-// A finished, counted benchmark job (worker threads; benchmark mode only).
-void ProofRecord(uint64_t run, uint32_t workload, uint64_t seq, uint64_t result);
+// Opens the scored window of `seconds` on the job stream and the recorder
+// (StartModeWork, right before benchmark jobs start). Returns its generation.
+uint64_t BeginBenchWindow(uint32_t seconds);
+// Current window state (watchdog).
+BenchWindowView BenchWindowNow();
+// A finished benchmark job (worker threads; benchmark mode only). True when
+// it counts towards the score (finished inside the window).
+bool ProofRecord(uint64_t run, uint32_t workload, uint64_t seq, uint64_t result);
 
 // Package power readings inside the scored window (watchdog thread).
 struct BenchPowerStats {
@@ -34,6 +99,7 @@ struct BenchPowerStats {
 };
 
 struct BenchRunInfo {
+  uint64_t generation = 0;     // window being cut (BenchWindowView::generation)
   double durationSec = 0;      // scored window (180 for a complete benchmark)
   bool complete = false;       // full BENCHMARK_DURATION_SEC window
   uint64_t minuteRates[3] = {}; // GUI score inputs (jobs/s per minute)
@@ -54,9 +120,11 @@ struct BenchResultSummary {
   std::wstring hash;        // final SS4 hash (also set as the app's bench hash)
 };
 
-// Freezes the record (jobs finishing later are ignored), builds the commitment
-// and openings, writes `ShaderStress-result.json` (working directory) and logs
-// a one-line summary. Called once per scored benchmark window.
+// Freezes the record of window `info.generation` (call after its deadline;
+// jobs finishing later never counted), builds the commitment and openings,
+// writes `ShaderStress-result.json` (working directory) and logs a one-line
+// summary. Called once per scored benchmark window; a window restarted in
+// the meantime writes nothing.
 BenchResultSummary FinishBenchProof(const BenchRunInfo &info);
 // The last FinishBenchProof summary of this process (written == false if none).
 BenchResultSummary LastBenchResult();

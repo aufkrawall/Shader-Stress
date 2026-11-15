@@ -32,9 +32,10 @@ static void LogVerifySummary() {
 }
 
 // Cuts the work proof and writes the result file for the scored window.
-static BenchResultSummary CutBenchProof(const BenchPowerStats &power, double durationSec,
-                                        bool complete) {
+static BenchResultSummary CutBenchProof(const BenchPowerStats &power, uint64_t generation,
+                                        double durationSec, bool complete) {
   BenchRunInfo info;
+  info.generation = generation;
   info.durationSec = durationSec;
   info.complete = complete;
   for (int i = 0; i < 3; ++i) info.minuteRates[i] = g_App.benchRates[i];
@@ -44,14 +45,14 @@ static BenchResultSummary CutBenchProof(const BenchPowerStats &power, double dur
   return FinishBenchProof(info);
 }
 
-static void FinishBenchmark(const BenchPowerStats &power) {
+static void FinishBenchmark(const BenchPowerStats &power, uint64_t generation) {
   uint64_t r0 = g_App.benchRates[0], r1 = g_App.benchRates[1], r2 = g_App.benchRates[2];
   if (r0 >= r1 && r0 >= r2) g_App.benchWinner = 0;
   else if (r1 >= r0 && r1 >= r2) g_App.benchWinner = 1;
   else g_App.benchWinner = 2;
 
   // The proof cut sets the final SS4 hash (online score + power).
-  const BenchResultSummary proof = CutBenchProof(power, BENCHMARK_DURATION_SEC, true);
+  const BenchResultSummary proof = CutBenchProof(power, generation, BENCHMARK_DURATION_SEC, true);
   const std::wstring finalHash = proof.hash;
 
   std::wstringstream report;
@@ -107,12 +108,14 @@ void Watchdog() {
   DisablePowerThrottling();
   uint64_t runStart = 0;
   bool warmingUp = false, lastRunning = false;
-  uint64_t benchIntervalStartShaders = 0;
-  int lastBenchIntervalIndex = -1;
   RateMeter rate; // display rate (sliding window; RateMeter.h)
   uint64_t lastPowerDropped = 0;
   uint64_t lastHealthLogTick = GetTick();
+  // Scored benchmark window (BenchProof.h): minutes and power follow its
+  // generation; each generation is cut exactly once.
   BenchPowerStats benchPower; // readings inside the scored benchmark window
+  uint64_t windowGen = 0, cutGen = 0;
+  uint32_t minutesLogged = 0;
 
   while (!g_App.quit) {
     bool currentRunning = g_App.running;
@@ -127,15 +130,12 @@ void Watchdog() {
       runStart = now;
       warmingUp = true;
       g_App.currentRate = 0;
-      benchIntervalStartShaders = g_App.shaders;
-      lastBenchIntervalIndex = -1;
       g_App.benchWinner = -1;
       g_App.benchComplete = false;
       for (int i = 0; i < 3; ++i)
         g_App.benchRates[i] = 0;
       rate.Reset(now, g_App.shaders);
       lastHealthLogTick = now;
-      benchPower = BenchPowerStats();
     }
 
     if (currentRunning && !lastRunning) {
@@ -150,10 +150,7 @@ void Watchdog() {
     lastRunning = currentRunning;
 
     if (currentRunning) {
-      if (g_App.elapsed == 0 && runStart == 0) {
-        runStart = now;
-        benchIntervalStartShaders = g_App.shaders;
-      }
+      if (g_App.elapsed == 0 && runStart == 0) runStart = now;
       g_App.elapsed = (now - runStart) / 1000;
 
       if (warmingUp) {
@@ -166,13 +163,23 @@ void Watchdog() {
         if (rate.SpanMs() >= 1000) g_App.currentRate = r; // first reading after 1 s, as before
       }
 
+      const bool benchMode = g_App.mode == MODE_BENCHMARK;
+      const BenchWindowView win = benchMode ? BenchWindowNow() : BenchWindowView{};
+      if (win.generation != windowGen) { // a new scored window: fresh minutes and power
+        windowGen = win.generation;
+        minutesLogged = 0;
+        benchPower = BenchPowerStats();
+      }
+      const bool windowOpen = win.generation && win.generation != cutGen;
       // Every reading (contiguous 1 s windows) is logged; power_measure.py
       // averages them, so none may be skipped between watchdog iterations.
       uint64_t dropped = 0;
       for (const CpuPowerSample &power : TakePowerSamples(&dropped)) {
         if (power.tick < runStart) continue;
         g_App.Log(FormatPowerSampleLog(power, power.tick - runStart, totalShaders));
-        if (g_App.mode == MODE_BENCHMARK && !g_App.benchComplete) benchPower.Add(power);
+        if (windowOpen && power.tick >= win.startTick &&
+            power.tick < win.startTick + (uint64_t)win.seconds * 1000)
+          benchPower.Add(power);
       }
       if (dropped != lastPowerDropped) {
         g_App.Log(L"Power: " + std::to_wstring(dropped - lastPowerDropped) +
@@ -184,39 +191,40 @@ void Watchdog() {
         LogVerifySummary();
       }
 
-      if (g_App.mode == MODE_BENCHMARK) {
-        int currentIntervalIdx = (int)(g_App.elapsed / 60);
-        if (currentIntervalIdx > lastBenchIntervalIndex) {
-          if (lastBenchIntervalIndex >= 0 && lastBenchIntervalIndex < 3) {
-            uint64_t diff = g_App.shaders - benchIntervalStartShaders;
-            g_App.benchRates[lastBenchIntervalIndex] = diff / 60;
-            benchIntervalStartShaders = g_App.shaders;
-            BenchHashInput in;
-            in.r0 = g_App.benchRates[0];
-            in.r1 = g_App.benchRates[1];
-            in.r2 = g_App.benchRates[2];
-            std::wstring hash = GenerateBenchmarkHash(in);
-            g_App.SetBenchHash(hash);
-            g_App.Log(L"Benchmark Minute " + std::to_wstring(lastBenchIntervalIndex + 1) +
-                      L": " + FmtNum(g_App.benchRates[lastBenchIntervalIndex]) +
-                      L" Jobs/s | Hash: " + hash + L" (v" + std::wstring(APP_VERSION) + L")");
-          }
-          lastBenchIntervalIndex = currentIntervalIdx;
+      if (windowOpen) {
+        // Minute rates from the exact per-minute job counts (finish times).
+        for (; minutesLogged < win.minutesClosed; ++minutesLogged) {
+          const uint32_t k = minutesLogged;
+          g_App.benchRates[k] = BenchMinuteRate(win.minuteJobs[k]);
+          BenchHashInput in;
+          in.r0 = g_App.benchRates[0];
+          in.r1 = g_App.benchRates[1];
+          in.r2 = g_App.benchRates[2];
+          std::wstring hash = GenerateBenchmarkHash(in);
+          g_App.SetBenchHash(hash);
+          g_App.Log(L"Benchmark Minute " + std::to_wstring(k + 1) + L": " +
+                    FmtNum(g_App.benchRates[k]) + L" Jobs/s (" + std::to_wstring(win.minuteJobs[k]) +
+                    L" jobs) | Hash: " + hash + L" (v" + std::wstring(APP_VERSION) + L")");
         }
-        if (g_App.elapsed >= BENCHMARK_DURATION_SEC && !g_App.benchComplete) {
+        // Power windows produce no score or result; a shortened window
+        // (--bench-window) still gets its proof, marked incomplete.
+        if (win.closed && !g_RunOpts.powerWindow) {
+          cutGen = win.generation;
           g_App.benchComplete = true;
-          FinishBenchmark(benchPower);
+          if (win.seconds == (uint32_t)BENCHMARK_DURATION_SEC)
+            FinishBenchmark(benchPower, win.generation);
+          else
+            CutBenchProof(benchPower, win.generation, (double)win.seconds, false);
         }
       }
 
-      if (g_App.maxDuration.load() > 0 && runStart > 0 &&
+      // The window starts with the jobs (after this thread saw `running`), so
+      // its deadline can lie a few ms past the duration limit: a scored
+      // window is cut first, then the run stops (next iteration at most).
+      const bool cutPending = benchMode && !g_RunOpts.powerWindow && win.generation &&
+                              win.generation != cutGen;
+      if (g_App.maxDuration.load() > 0 && runStart > 0 && !cutPending &&
           (now - runStart) / 1000 >= g_App.maxDuration.load()) {
-        // A shortened benchmark window (--bench-window) still gets its proof;
-        // it is marked incomplete. Power windows produce no score or result.
-        if (g_App.mode == MODE_BENCHMARK && !g_App.benchComplete && !g_RunOpts.powerWindow) {
-          g_App.benchComplete = true;
-          CutBenchProof(benchPower, (double)(now - runStart) / 1000.0, false);
-        }
         g_App.running = false;
         g_App.quit = true;
         g_App.Log(L"Max duration reached. Stopping.");

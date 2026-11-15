@@ -19,6 +19,42 @@ struct JobSpec {
 int ComplexityForPair(uint64_t pairId, uint64_t runSeed, int mode);
 // Seed for a pair.
 uint64_t SeedForPair(uint64_t pairId, uint64_t runSeed);
+
+// Steady-clock time in ns (benchmark window). Injectable for tests.
+using SteadyNsFn = int64_t (*)();
+int64_t SteadyNowNs();
+constexpr uint64_t kNoWindowJobs = ~0ull;
+
+// The compute job stream. Sequence number, run seed and the benchmark
+// window's job range change under one lock: a job's (seq, run) pair stays
+// consistent across a restart, and because a take reads the clock under the
+// lock, start times rise with sequence numbers. The jobs started before the
+// window deadline are therefore exactly the sequence numbers below the range
+// end, which the first take at or after the deadline (or the cut) fixes.
+class JobStream {
+public:
+  explicit JobStream(SteadyNsFn clock = SteadyNowNs) : clock_(clock) {}
+  void Reset(uint64_t runSeed); // sequence 0, no window
+  // Benchmark window `generation` (> 0) ends at deadlineNs; call before its jobs start.
+  void BeginWindow(uint64_t generation, int64_t deadlineNs);
+  JobSpec Take(int mode);
+  uint64_t Issued();
+  uint64_t RunSeed();
+  // Number of sequence numbers whose job started before the deadline of
+  // window `generation`. Call after the deadline; later takes stay outside.
+  // kNoWindowJobs when that window is no longer the current one.
+  uint64_t CloseWindow(uint64_t generation);
+
+private:
+  std::mutex mtx_;
+  SteadyNsFn clock_;
+  uint64_t seq_ = 0, run_ = GOLDEN_RATIO;
+  uint64_t gen_ = 0; // 0: no window
+  int64_t deadline_ = 0;
+  uint64_t windowJobs_ = kNoWindowJobs;
+};
+JobStream &GlobalJobStream();
+
 // Takes the next job from the global compute stream.
 JobSpec NextComputeJob(int mode);
 // Sequence numbers handed out since the last ResetVerification.

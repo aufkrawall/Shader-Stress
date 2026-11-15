@@ -20,21 +20,8 @@ std::mutex s_challengeMtx;
 std::string s_challenge;     // pending for the next run
 std::string s_runChallenge;  // the current run's challenge (result file)
 
-// Finished jobs of the current run, indexed by sequence number. One lock per
-// finished job (tens of ms of work each): uncontended in practice and far
-// below measurement noise.
-struct Recorder {
-  std::mutex mtx;
-  uint64_t run = 0;
-  bool cut = false;
-  bool haveWorkload = false;
-  uint32_t workload = 0;
-  bool mixedWorkload = false;
-  std::vector<uint64_t> results;
-  std::vector<uint8_t> done;
-};
-Recorder &Rec() {
-  static Recorder r;
+BenchRecorder &Rec() {
+  static BenchRecorder r;
   return r;
 }
 
@@ -93,36 +80,117 @@ bool TakeBenchChallengeSeed(uint64_t &seed) {
   return true;
 }
 
-void ProofRecorderReset(uint64_t runSeed) {
-  Recorder &r = Rec();
-  std::lock_guard<std::mutex> lk(r.mtx);
-  r.run = runSeed;
-  r.cut = false;
-  r.haveWorkload = false;
-  r.workload = 0;
-  r.mixedWorkload = false;
-  r.results.clear();
-  r.done.clear();
+void BenchRecorder::Reset(uint64_t runSeed) {
+  std::lock_guard<std::mutex> lk(mtx_);
+  run_ = runSeed;
+  cut_ = false;
+  haveWorkload_ = mixedWorkload_ = false;
+  workload_ = 0;
+  gen_ = startTick_ = counted_ = 0;
+  start_ = deadline_ = 0;
+  seconds_ = 0;
+  minute_[0] = minute_[1] = minute_[2] = 0;
+  results_.clear();
+  done_.clear();
 }
 
-void ProofRecord(uint64_t run, uint32_t workload, uint64_t seq, uint64_t result) {
-  Recorder &r = Rec();
-  std::lock_guard<std::mutex> lk(r.mtx);
-  if (r.cut || run != r.run) return; // after the window, or a straggler of an old run
-  if (!r.haveWorkload) {
-    r.haveWorkload = true;
-    r.workload = workload;
-  } else if (workload != r.workload) {
-    r.mixedWorkload = true;
+void BenchRecorder::BeginWindow(uint64_t generation, int64_t startNs, uint32_t seconds,
+                                uint64_t startTick) {
+  std::lock_guard<std::mutex> lk(mtx_);
+  gen_ = generation;
+  start_ = startNs;
+  deadline_ = startNs + (int64_t)seconds * 1000000000;
+  seconds_ = seconds;
+  startTick_ = startTick;
+  cut_ = false;
+  counted_ = 0;
+  minute_[0] = minute_[1] = minute_[2] = 0;
+}
+
+bool BenchRecorder::Record(uint64_t run, uint32_t workload, uint64_t seq, uint64_t result) {
+  std::lock_guard<std::mutex> lk(mtx_);
+  if (cut_ || run != run_) return false; // after the cut, or a straggler of an old run
+  if (gen_) {
+    const int64_t now = clock_();
+    if (now >= deadline_) return false; // finished after the window
+    const int64_t minute = (now - start_) / 60000000000;
+    if (minute >= 0 && minute < 3) minute_[minute]++;
   }
-  if (seq >= r.results.size()) {
+  if (!haveWorkload_) {
+    haveWorkload_ = true;
+    workload_ = workload;
+  } else if (workload != workload_) {
+    mixedWorkload_ = true;
+  }
+  if (seq >= results_.size()) {
     // Sequence numbers arrive nearly in order; grow geometrically.
-    const size_t want = std::max<size_t>((size_t)seq + 1, r.results.size() * 2);
-    r.results.resize(want, 0);
-    r.done.resize(want, 0);
+    const size_t want = std::max<size_t>((size_t)seq + 1, results_.size() * 2);
+    results_.resize(want, 0);
+    done_.resize(want, 0);
   }
-  r.results[seq] = result;
-  r.done[seq] = 1;
+  results_[seq] = result;
+  if (!done_[seq]) ++counted_;
+  done_[seq] = 1;
+  return true;
+}
+
+BenchWindowView BenchRecorder::View() {
+  std::lock_guard<std::mutex> lk(mtx_);
+  BenchWindowView v;
+  v.generation = gen_;
+  if (!gen_) return v;
+  const int64_t now = clock_();
+  v.seconds = seconds_;
+  v.startTick = startTick_;
+  v.closed = now >= deadline_;
+  for (uint32_t k = 0; k < 3; ++k) {
+    v.minuteJobs[k] = minute_[k];
+    if (60 * (k + 1) <= seconds_ && now >= start_ + (int64_t)(k + 1) * 60000000000)
+      v.minutesClosed = k + 1;
+  }
+  v.counted = counted_;
+  return v;
+}
+
+BenchRecorder::Frozen BenchRecorder::Cut(uint64_t generation, uint64_t jobs) {
+  std::lock_guard<std::mutex> lk(mtx_);
+  Frozen f;
+  if (!gen_ || generation != gen_ || cut_) return f;
+  cut_ = true;
+  f.ok = true;
+  f.run = run_;
+  f.workload = workload_;
+  f.mixedWorkload = mixedWorkload_;
+  f.counted = counted_;
+  // The record is frozen: the caller hashes outside the lock (workers still
+  // finishing their last job only check the cut flag).
+  f.results = std::move(results_);
+  f.done = std::move(done_);
+  results_.clear();
+  done_.clear();
+  f.results.resize((size_t)jobs, 0);
+  f.done.resize((size_t)jobs, 0);
+  return f;
+}
+
+void ProofRecorderReset(uint64_t runSeed) { Rec().Reset(runSeed); }
+
+uint64_t BeginBenchWindow(uint32_t seconds) {
+  static std::atomic<uint64_t> s_generation{0};
+  const uint64_t gen = s_generation.fetch_add(1, std::memory_order_relaxed) + 1;
+  const int64_t start = SteadyNowNs();
+  Rec().BeginWindow(gen, start, seconds, GetTick());
+  GlobalJobStream().BeginWindow(gen, start + (int64_t)seconds * 1000000000);
+  g_App.Log(L"Benchmark window: " + std::to_wstring(seconds) + L" s on the steady clock (window " +
+            std::to_wstring(gen) + L", run seed " + FmtHex64(GlobalJobStream().RunSeed()) +
+            L"); jobs count only when they finish inside it");
+  return gen;
+}
+
+BenchWindowView BenchWindowNow() { return Rec().View(); }
+
+bool ProofRecord(uint64_t run, uint32_t workload, uint64_t seq, uint64_t result) {
+  return Rec().Record(run, workload, seq, result);
 }
 
 void BenchPowerStats::Add(const CpuPowerSample &s) {
@@ -145,31 +213,30 @@ BenchResultSummary FinishBenchProof(const BenchRunInfo &info) {
   ProofCommitment c;
   ProofTree tree;
   std::string problem;
-  std::vector<uint64_t> results;
-  std::vector<uint8_t> done;
-  {
-    Recorder &r = Rec();
-    std::lock_guard<std::mutex> lk(r.mtx);
-    r.cut = true;
-    // Read under the recorder lock: every job recorded so far took its
-    // sequence number earlier; any job below this count that records later
-    // was still running at the cut and becomes a hole.
-    c.jobs = IssuedComputeJobs();
-    c.runSeed = r.run;
-    c.workload = r.workload;
-    c.threads = info.threads;
-    // The record is frozen: take it and hash outside the lock (workers still
-    // finishing their last job only check the cut flag).
-    results = std::move(r.results);
-    done = std::move(r.done);
-    r.results.clear();
-    r.done.clear();
-    if (r.mixedWorkload) problem = "workload changed during the run";
+  // Jobs of the window: the sequence numbers started before the deadline.
+  // Every job that finished before it is recorded (finish times are read
+  // under the recorder lock); started but unfinished ones become holes.
+  const uint64_t windowJobs = GlobalJobStream().CloseWindow(info.generation);
+  BenchRecorder::Frozen rec;
+  if (windowJobs != kNoWindowJobs) rec = Rec().Cut(info.generation, windowJobs);
+  if (!rec.ok) {
+    g_App.Log(L"Proof: window " + std::to_wstring(info.generation) +
+              L" was restarted or already cut before the result was written; no result file");
+    return sum;
   }
-  results.resize((size_t)c.jobs, 0);
-  done.resize((size_t)c.jobs, 0);
+  c.jobs = windowJobs;
+  c.runSeed = rec.run;
+  c.workload = rec.workload;
+  c.threads = info.threads;
+  if (rec.mixedWorkload) problem = "workload changed during the run";
+  std::vector<uint64_t> &results = rec.results;
+  std::vector<uint8_t> &done = rec.done;
   for (uint64_t i = 0; i < c.jobs; ++i)
     if (!done[i]) c.holes.push_back(i);
+  if (c.Completed() != rec.counted) // a counted job outside the window range: a stream bug
+    g_App.Log(L"Proof WARNING: " + std::to_wstring(rec.counted) + L" counted jobs but " +
+              std::to_wstring(c.Completed()) + L" inside the window range of " +
+              std::to_wstring(c.jobs));
   tree.Build(results, done);
   c.treeRoot = tree.Root();
   if (problem.empty()) problem = CheckProofShape(c);

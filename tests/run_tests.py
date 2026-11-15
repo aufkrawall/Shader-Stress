@@ -733,6 +733,12 @@ def test_smoke_benchmark_proof(b):
     check(re.search(r"Proof: \d+ jobs \(\d+ issued, \d+ unfinished\).*proof OK", log) and
           "Job stream: run seed 0x" + p["runSeed"] + " (from benchmark challenge)" in log,
           "log records the run seed origin and a one-line proof summary", log[-800:])
+    # Exact window (steady-clock deadline): the score divides by the window,
+    # not by whatever whole second a 250 ms watchdog poll saw.
+    check(abs(float(bench["durationSec"]) - 2.0) < 1e-9 and
+          "Benchmark window: 2 s on the steady clock" in log,
+          "benchmark window is exact (2.000 s deadline on the steady clock)",
+          str(bench["durationSec"]))
 
     first_done = next(i for i, o in enumerate(p["openings"]) if o["done"])
 

@@ -62,6 +62,18 @@ static void CheckCopyToClipboard(HWND hwnd) {
 // Forward declarations
 void ShowVerifyDialog(HWND parent);
 
+// Fresh counters and job stream for a (re)started run (caller holds g_StateMtx).
+static void ResetRunState() {
+  g_App.shaders = 0;
+  g_App.elapsed = 0;
+  g_App.loops = 0;
+  g_App.currentPhase = 0;
+  g_App.errors = 0;
+  for (auto &w : g_Workers)
+    w->localShaders = 0;
+  ResetVerification();
+}
+
 void InitGDI() {
   g_Font = CreateFontW(-(int)(16 * g_Scale), 0, 0, 0, FW_NORMAL, 0, 0, 0,
                        DEFAULT_CHARSET, 0, 0, 0, 0, L"Segoe UI");
@@ -343,16 +355,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
       std::lock_guard<std::mutex> lock(g_StateMtx);
 
-      auto ResetState = []() {
-        g_App.shaders = 0;
-        g_App.elapsed = 0;
-        g_App.loops = 0;
-        g_App.currentPhase = 0;
-        g_App.errors = 0;
-        for (auto &w : g_Workers)
-          w->localShaders = 0;
-        ResetVerification();
-      };
+      auto ResetState = ResetRunState;
 
       if (clickedStart) {
         g_App.running = !g_App.running;
@@ -420,6 +423,14 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         g_App.Log(L"User changed ISA to: " + GetResolvedISAName(newSel));
         if (g_App.running) {
           g_App.resetTimer = true;
+          // A benchmark scores one workload over one window: restart it
+          // (new job stream and window) instead of mixing ISAs in the proof.
+          if (g_App.mode == MODE_BENCHMARK) {
+            std::lock_guard<std::mutex> lock(g_StateMtx);
+            g_App.Log(L"Benchmark restarted for the new ISA");
+            ResetRunState();
+            StartModeWork();
+          }
         }
         InvalidateRect(h, nullptr, FALSE);
       }

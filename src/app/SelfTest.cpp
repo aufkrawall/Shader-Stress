@@ -716,6 +716,8 @@ void RunAuxSelfTests(void (*check)(bool ok, const char *name, const std::string 
 void RunPatternSelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
 // SelfTestProof.cpp: SHA-256 and the benchmark work proof.
 void RunProofSelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
+// SelfTestBench.cpp: scored benchmark window (stream range, deadline, minutes).
+void RunBenchSelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
 
 int RunSelfTests() {
   g_pass = g_fail = 0;
@@ -734,6 +736,7 @@ int RunSelfTests() {
   RunAuxSelfTests(CheckFn);
   RunPatternSelfTests(CheckFn);
   RunProofSelfTests(CheckFn);
+  RunBenchSelfTests(CheckFn);
   TestLz();
   std::cout << "Self-test: " << g_pass << " passed, " << g_fail << " failed"
             << (g_fail == 0 ? " - ALL PASSED" : "") << '\n';

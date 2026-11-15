@@ -5,9 +5,6 @@
 #include <map>
 
 namespace {
-std::atomic<uint64_t> s_jobSeq{0};
-std::atomic<uint64_t> s_runSeed{GOLDEN_RATIO};
-
 std::atomic<uint64_t> s_goldenChecks{0}, s_goldenFailures{0};
 std::atomic<uint64_t> s_pairsSameCore{0}, s_pairsCrossCore{0};
 std::atomic<uint64_t> s_decompPasses{0}, s_decompFailures{0};
@@ -37,18 +34,68 @@ uint64_t SeedForPair(uint64_t pairId, uint64_t runSeed) {
   return runSeed + pairId * GOLDEN_RATIO;
 }
 
-JobSpec NextComputeJob(int mode) {
+int64_t SteadyNowNs() {
+  return (int64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+void JobStream::Reset(uint64_t runSeed) {
+  std::lock_guard<std::mutex> lk(mtx_);
+  seq_ = 0;
+  run_ = runSeed;
+  gen_ = 0;
+  deadline_ = 0;
+  windowJobs_ = kNoWindowJobs;
+}
+
+void JobStream::BeginWindow(uint64_t generation, int64_t deadlineNs) {
+  std::lock_guard<std::mutex> lk(mtx_);
+  gen_ = generation;
+  deadline_ = deadlineNs;
+  windowJobs_ = kNoWindowJobs;
+}
+
+JobSpec JobStream::Take(int mode) {
   JobSpec s;
-  s.seq = s_jobSeq.fetch_add(1, std::memory_order_relaxed);
+  {
+    std::lock_guard<std::mutex> lk(mtx_);
+    s.seq = seq_++;
+    s.run = run_;
+    // The clock is read only while the window is open (one read per job).
+    if (gen_ && windowJobs_ == kNoWindowJobs && clock_() >= deadline_) windowJobs_ = s.seq;
+  }
   s.pairId = s.seq >> 1;
-  uint64_t runSeed = s_runSeed.load(std::memory_order_relaxed);
-  s.seed = SeedForPair(s.pairId, runSeed);
-  s.complexity = ComplexityForPair(s.pairId, runSeed, mode);
-  s.run = runSeed;
+  s.seed = SeedForPair(s.pairId, s.run);
+  s.complexity = ComplexityForPair(s.pairId, s.run, mode);
   return s;
 }
 
-uint64_t IssuedComputeJobs() { return s_jobSeq.load(std::memory_order_relaxed); }
+uint64_t JobStream::Issued() {
+  std::lock_guard<std::mutex> lk(mtx_);
+  return seq_;
+}
+
+uint64_t JobStream::RunSeed() {
+  std::lock_guard<std::mutex> lk(mtx_);
+  return run_;
+}
+
+uint64_t JobStream::CloseWindow(uint64_t generation) {
+  std::lock_guard<std::mutex> lk(mtx_);
+  if (!gen_ || generation != gen_) return kNoWindowJobs;
+  if (windowJobs_ == kNoWindowJobs) windowJobs_ = seq_; // no take since the deadline
+  return windowJobs_;
+}
+
+JobStream &GlobalJobStream() {
+  static JobStream stream;
+  return stream;
+}
+
+JobSpec NextComputeJob(int mode) { return GlobalJobStream().Take(mode); }
+
+uint64_t IssuedComputeJobs() { return GlobalJobStream().Issued(); }
 
 void PairTable::MakeRoom() {
   if (pending_.size() < kMaxPending) return;
@@ -143,19 +190,19 @@ void CountPairPlacement(int lpA, int lpB) {
 }
 
 void ResetVerification() {
-  s_jobSeq = 0;
   uint64_t t = (uint64_t)std::chrono::steady_clock::now().time_since_epoch().count();
   uint64_t seed = Mix64(t ^ 0xD6E8FEB86659FD93ull);
   if (!seed) seed = GOLDEN_RATIO;
   uint64_t challengeSeed = 0;
   const bool fromChallenge = TakeBenchChallengeSeed(challengeSeed);
   if (fromChallenge) seed = challengeSeed;
-  // Recorder and table first: an old-stream job finishing in between is a straggler.
+  // Recorder and table first: an old-stream job finishing in between is a
+  // straggler, and a job taken from the new stream finds both on the new run.
   ProofRecorderReset(seed);
   GlobalPairTable().Reset(seed);
+  GlobalJobStream().Reset(seed);
   g_App.Log(L"Job stream: run seed " + FmtHex64(seed) +
             (fromChallenge ? L" (from benchmark challenge)" : L""));
-  s_runSeed = seed;
   s_goldenChecks = 0;
   s_pairsSameCore = 0;
   s_pairsCrossCore = 0;
@@ -172,7 +219,7 @@ void ResetVerification() {
     std::lock_guard<std::mutex> lk(s_lpErrMtx);
     s_lpErrors.clear();
   }
-  g_App.Log(L"Verification reset: run seed " + FmtHex64(s_runSeed.load()));
+  g_App.Log(L"Verification reset: run seed " + FmtHex64(GlobalJobStream().RunSeed()));
 }
 
 void AddHardwareErrors(ErrorSource src, int lp, uint64_t count) {

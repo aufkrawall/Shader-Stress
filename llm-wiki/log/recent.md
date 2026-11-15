@@ -1,5 +1,22 @@
 # Recent Changes Log
 
+## 2026-11-15 — Improvement plan batch 1: RAM transient errors, exact benchmark window, V5 diag/alloc
+
+- Trigger: user-pasted improvement plan (audit follow-up, items A-E); batch 1
+  = defects without a contract change (C1, A2, B1, B2).
+- C1: `VerifyPattern` verifies per 4 KiB block; a clean re-read now yields a
+  transient error instead of 0 (`TestTransientRead`, scan/re-scan buffers).
+- A2: `JobStream` (Verification) + `BenchRecorder` (BenchProof) with a
+  steady-clock deadline and window generation; minute rates from finish-time
+  buckets, rounded. Fake-clock tests in `SelfTestBench.cpp`. GUI ISA change
+  in a running benchmark restarts it. Details: online-leaderboard.md.
+- B1: `RecordLiveInStats` (diag) fills `liveInSum` / `livePeak` /
+  `liveBlocks` once per compile (allocation-input liveness).
+- B2: `Mach::cursor` replaces a per-shader `std::vector` (ledger P074, power
+  unmeasured); invariant test rejects local vectors in V5 hot files
+  (`// cold:` marks diag/self-test lines).
+- Open: transient attribution reads from cache, not DRAM (no clflush re-read).
+
 ## 2026-10-14 — Realistic V5: real register spilling (M7, P073)
 
 - Trigger: external realism audit (pasted by the user) found that a full

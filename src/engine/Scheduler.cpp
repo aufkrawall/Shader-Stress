@@ -4,6 +4,7 @@
 #include "engine/Scheduler.h"
 #include "engine/AuxStress.h"
 #include "core/Topology.h"
+#include "engine/BenchProof.h"
 #include "engine/Verification.h"
 #if defined(__x86_64__) || defined(_M_X64)
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -337,12 +338,20 @@ void StartModeWork() {
     break;
   }
   case MODE_BENCHMARK:
-  default:
+  default: {
     for (int i = 0; i < 3; ++i) g_App.benchRates[i] = 0;
     g_App.benchWinner = -1;
     g_App.benchComplete = false;
+    // Scored window: 180 s, or the shorter --bench-window duration; power
+    // windows score nothing. Opened right before the jobs start.
+    const uint64_t limit = g_App.maxDuration.load();
+    if (!g_RunOpts.powerWindow)
+      BeginBenchWindow(limit > 0 && limit < (uint64_t)BENCHMARK_DURATION_SEC
+                           ? (uint32_t)limit
+                           : (uint32_t)BENCHMARK_DURATION_SEC);
     SetWork(cpu, 0, false, false);
     break;
+  }
   }
 }
 
