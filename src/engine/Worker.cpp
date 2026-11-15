@@ -56,16 +56,23 @@ void ResolveMismatch(WorkloadType type, const JobSpec &spec, uint64_t mine, int 
 
 } // namespace
 
-uint64_t GoldenInterval(int mode, int activeComputeWorkers) {
+uint64_t GoldenInterval(int mode, int activeComputeWorkers, int type) {
+  uint64_t jobs;
   switch (mode) {
-  case MODE_CORE_CYCLE: return 8;   // single thread: no cross-core partner
-  case MODE_BENCHMARK: return 64;
+  case MODE_CORE_CYCLE: jobs = 8; break; // single thread: no cross-core partner
+  case MODE_BENCHMARK: jobs = 64; break;
   case MODE_DYNAMIC:
     // 1-2 compute threads (light-load / single-core phases): pairs mostly run
     // on the same core, so deterministic per-core faults need golden checks.
-    return activeComputeWorkers <= 2 ? 8 : 128;
-  default: return 128;
+    jobs = activeComputeWorkers <= 2 ? 8 : 128;
+    break;
+  default: jobs = 128; break;
   }
+  // The scalar-sim golden job is ~1.4 benchmark jobs (every size class plus
+  // spilling), the synthetic ones ~7% of a job: the sim check runs 4x less
+  // often, 8x in the benchmark (512 jobs: ~0.28% of the scored time).
+  if (type == WL_SCALAR_SIM) jobs *= mode == MODE_BENCHMARK ? 8 : 4;
+  return jobs;
 }
 
 namespace {
@@ -100,9 +107,11 @@ void RunComputeJob(int idx, Worker &w, int lp) {
   // Periodic golden-value check: catches faults that hit every core the same
   // way (and single-thread modes where pairs run on one core).
   if (g_Golden.initialized.load(std::memory_order_acquire) &&
-      (count % GoldenInterval(mode, g_App.activeCompilers.load(std::memory_order_relaxed))) == 0) {
-    BeginJob(type, 42, VERIFY_COMPLEXITY);
-    uint64_t got = RunComputeWorkload(type, 42, VERIFY_COMPLEXITY);
+      (count % GoldenInterval(mode, g_App.activeCompilers.load(std::memory_order_relaxed), type)) ==
+          0) {
+    const GoldenInput in = GoldenInputFor(type);
+    BeginJob(type, in.seed, in.complexity);
+    uint64_t got = RunComputeWorkload(type, in.seed, in.complexity);
     if (CurrentJob().stopped || g_App.quit.load(std::memory_order_relaxed))
       return;
     const uint64_t expected = g_Golden.values[type];

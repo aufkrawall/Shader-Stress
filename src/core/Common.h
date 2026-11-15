@@ -164,6 +164,16 @@ constexpr int VERIFY_COMPLEXITY = 1000;
 // arithmetic model). Close to the old mean (13,919), so jobs/s stays in range;
 // every shader size class fits every job. Dynamic mode keeps the heavy tail.
 constexpr int BENCH_JOB_COMPLEXITY = 14000;
+// Golden-value inputs: the synthetic kernels use (42, VERIFY_COMPLEXITY);
+// scalar-sim uses a job that compiles every shader size class including a
+// register-spilling shader (asserted by --self-test), so the periodic golden
+// check also covers the large-shader and spill paths.
+constexpr uint64_t SIM_GOLDEN_SEED = 68;
+constexpr int SIM_GOLDEN_COMPLEXITY = 20000;
+struct GoldenInput {
+  uint64_t seed;
+  int complexity;
+};
 // Upper bound for any job complexity (keeps iteration math far from overflow).
 constexpr int MAX_JOB_COMPLEXITY = 50000000;
 // Default per-core dwell time for core-cycle mode.
@@ -597,6 +607,8 @@ extern GoldenValues g_Golden;
 // Returns the canonical StressConfig used for golden value computation and verification.
 StressConfig GetVerifyConfig();
 void InitGoldenValues();
+// Golden-value input of a workload type (see SIM_GOLDEN_SEED).
+GoldenInput GoldenInputFor(int type);
 
 struct ThreadWrapper {
   std::thread t;

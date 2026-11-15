@@ -45,6 +45,7 @@ Target version: 3.6.0 (`VERSION`).
 ### Changed
 
 - **Benchmark jobs all have the same size now** (14,000 units, close to the old average). The score counts finished jobs, and the old shader-like mix of occasional 10-40x larger jobs made the score depend on which run seed a run got (modeled spread between runs about 1%; constant jobs: none from job sizes). Benchmark scores change once and are not comparable with earlier builds; dynamic mode keeps the realistic mix. Power measurements with `--power-window` use the same benchmark jobs (power effect not measured yet).
+- **Scalar (Realistic) golden check covers the whole compiler model.** The periodic golden-value job of the realistic sim compiled only the two smallest shader sizes and never spilled registers; it now compiles every shader size class including a spilling shader. It runs every 512 jobs per worker in the benchmark (about 0.3% of the scored time; was every 64 jobs with a smaller job) and 4x less often than before in the other modes.
 
 ### New
 

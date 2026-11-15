@@ -204,10 +204,22 @@ void TestPhasePlan(SelfCheckFn check) {
   Check(overridden && selection, "patterns: compute jobs follow the phase ISA override");
   Check(manual && backToAuto,
         "patterns: a manual ISA change applies immediately inside a dynamic phase (and back to Auto)");
-  Check(GoldenInterval(MODE_DYNAMIC, 1) == 8 && GoldenInterval(MODE_DYNAMIC, 2) == 8 &&
-            GoldenInterval(MODE_DYNAMIC, 16) == 128 && GoldenInterval(MODE_BENCHMARK, 1) == 64 &&
-            GoldenInterval(MODE_CORE_CYCLE, 1) == 8 && GoldenInterval(MODE_STEADY, 1) == 128,
+  Check(GoldenInterval(MODE_DYNAMIC, 1, WL_AVX2) == 8 && GoldenInterval(MODE_DYNAMIC, 2, WL_AVX2) == 8 &&
+            GoldenInterval(MODE_DYNAMIC, 16, WL_AVX2) == 128 &&
+            GoldenInterval(MODE_BENCHMARK, 1, WL_AVX2) == 64 &&
+            GoldenInterval(MODE_CORE_CYCLE, 1, WL_SCALAR) == 8 &&
+            GoldenInterval(MODE_STEADY, 1, WL_SCALAR) == 128,
         "patterns: frequent golden checks for 1-2 dynamic threads only");
+  // The larger scalar-sim golden job (every class + spilling) runs less often:
+  // benchmark overhead stays below 0.3% of the scored time.
+  const double simOverhead = (double)SIM_GOLDEN_COMPLEXITY /
+                             ((double)GoldenInterval(MODE_BENCHMARK, 16, WL_SCALAR_SIM) *
+                              (double)BENCH_JOB_COMPLEXITY);
+  Check(GoldenInterval(MODE_BENCHMARK, 16, WL_SCALAR_SIM) == 512 &&
+            GoldenInterval(MODE_DYNAMIC, 1, WL_SCALAR_SIM) == 32 &&
+            GoldenInterval(MODE_DYNAMIC, 16, WL_SCALAR_SIM) == 512 && simOverhead < 0.003,
+        "patterns: scalar-sim golden interval keeps benchmark overhead < 0.3%",
+        std::to_string(simOverhead * 100) + "%");
   Check(SmtPrimarySlots() >= 0, "patterns: SMT primary slot count");
 
   // Phase ISA plan: heavy SIMD has the largest share of compute phases; every

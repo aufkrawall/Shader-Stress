@@ -305,6 +305,7 @@ uint64_t RunRealisticCompilerSimV5Diag(uint64_t seed, int complexity, SimV5Diag 
     const uint64_t r = Next(rng);
     uint32_t cls = std::min(corpus.classes - 1, (uint32_t)std::countr_zero(r | (1ull << 40)));
     while (cls > 0 && ClassValues(cls) > budget) --cls;
+    if (diag) st.classMask |= 1ull << cls;
     const ShaderRef &s = corpus.shaders[corpus.classFirst[cls] + (uint32_t)((r >> 40) % corpus.classCount[cls])];
     uint64_t spec[kSpecConsts]; // pipeline-state key -> specialization constants
     for (uint64_t &v : spec) {

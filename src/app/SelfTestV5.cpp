@@ -1,5 +1,6 @@
 // SelfTestV5.cpp - --self-test units for the realistic V5 compiler model:
-// determinism, cross-compiler golden checksums, unit tests of the machine
+// determinism, cross-compiler golden checksums (incl. the scalar-sim golden
+// job), unit tests of the machine
 // back end, pass statistics and the whole corpus. A few seconds of
 // single-threaded compiles, no stress workers.
 #include "core/Common.h"
@@ -79,6 +80,16 @@ void TestRealisticV5(SelfCheckFn check) {
   Check(a != RunRealisticCompilerSimV5Diag(7, 301, nullptr), "realistic V5 complexity-sensitive");
   const uint64_t golden = RunRealisticCompilerSimV5Diag(42, 1000, nullptr);
   Check(golden == 0xe595f2d2a7ac91f4ull, "realistic V5 golden checksum (all compilers)", Hex(golden));
+  // The scalar-sim golden job (periodic golden checks) reaches every shader
+  // size class and spills registers; the (42, 1000) job above compiles only
+  // the two smallest classes and never spills.
+  SimV5Diag gd;
+  const uint64_t simGolden = RunRealisticCompilerSimV5Diag(SIM_GOLDEN_SEED, SIM_GOLDEN_COMPLEXITY, &gd);
+  Check(simGolden == 0xe560917093a72630ull && simGolden == RunRealisticCompilerSimV5Diag(SIM_GOLDEN_SEED, SIM_GOLDEN_COMPLEXITY, nullptr) &&
+            gd.classMask == 0x3F && gd.spills > 0 && gd.spillReloads > 0 && gd.spillFailures == 0 &&
+            gd.spillErrors == 0 && gd.machErrors == 0 && gd.irErrors == 0,
+        "realistic V5 golden job: every size class, real spill code, pinned checksum (all compilers)",
+        Hex(simGolden) + " classes " + Hex(gd.classMask) + " spills " + std::to_string(gd.spills));
   const uint32_t at = RunRealisticCompilerSimV5AllocTest();
   Check(at == 0, "realistic V5 thread heap, monotonic buffer, StringMap, DenseMap32, SHA-1 (FIPS 180-1 vectors)",
         "failed checks " + std::to_string(at));

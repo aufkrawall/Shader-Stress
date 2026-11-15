@@ -384,17 +384,24 @@ StressConfig GetVerifyConfig() {
   return cfg;
 }
 
+GoldenInput GoldenInputFor(int type) {
+  if (type == WL_SCALAR_SIM) return GoldenInput{SIM_GOLDEN_SEED, SIM_GOLDEN_COMPLEXITY};
+  return GoldenInput{42, VERIFY_COMPLEXITY};
+}
+
 void InitGoldenValues() {
   // Compute golden values for each workload type through the same entry point
   // the workers use (one compiled body -> bit-identical results).
   g_Golden.values[WL_SCALAR] = RunComputeWorkload(WL_SCALAR, 42, VERIFY_COMPLEXITY);
-  g_Golden.values[WL_SCALAR_SIM] = RunComputeWorkload(WL_SCALAR_SIM, 42, VERIFY_COMPLEXITY);
+  const GoldenInput sim = GoldenInputFor(WL_SCALAR_SIM);
+  g_Golden.values[WL_SCALAR_SIM] = RunComputeWorkload(WL_SCALAR_SIM, sim.seed, sim.complexity);
   if (HasUsableAVX2())
     g_Golden.values[WL_AVX2] = RunComputeWorkload(WL_AVX2, 42, VERIFY_COMPLEXITY);
   if (HasUsableAVX512())
     g_Golden.values[WL_AVX512] = RunComputeWorkload(WL_AVX512, 42, VERIFY_COMPLEXITY);
   g_App.Log(L"Golden values: scalar " + FmtHex64(g_Golden.values[WL_SCALAR]) + L", sim " +
-            FmtHex64(g_Golden.values[WL_SCALAR_SIM]) + L", avx2 " +
+            FmtHex64(g_Golden.values[WL_SCALAR_SIM]) + L" (seed " + FmtHex64(sim.seed) +
+            L", complexity " + std::to_wstring(sim.complexity) + L"), avx2 " +
             FmtHex64(g_Golden.values[WL_AVX2]) + L", avx512 " +
             FmtHex64(g_Golden.values[WL_AVX512]));
 

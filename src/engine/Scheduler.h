@@ -34,7 +34,7 @@ WorkloadType ActiveComputeWorkload();
 // Worker slots before the first SMT sibling (one per core, fastest first).
 int SmtPrimarySlots();
 // Golden-value check interval for a mode and active compute worker count.
-uint64_t GoldenInterval(int mode, int activeComputeWorkers);
+uint64_t GoldenInterval(int mode, int activeComputeWorkers, int type);
 
 // Number of physical cores reachable by core cycling with the current pool.
 int CoreCycleCoreCount();

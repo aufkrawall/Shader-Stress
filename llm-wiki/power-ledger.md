@@ -321,6 +321,20 @@ CPU/steady-only rankings as proof of a global optimum.
 
 Newest first. Copy the template.
 
+### P075 — Constant benchmark jobs + heavier, rarer scalar-sim golden job (power not measured)
+
+- Date: 2026-11-15. Type: benchmark contract (improvement plan A1/A4),
+  changes the GUI-equivalent power-window job mix.
+- Change: `ComplexityForPair(..., MODE_BENCHMARK)` = 14,000 for every job
+  (was 5k-15k plus 1/16 and 1/256 spikes up to 500k, mean 13,919), so
+  fewer large shaders per unit of work in benchmark and `--power-window`
+  runs; scalar-sim golden job (seed 68, complexity 20,000: all size classes,
+  spills) every 512 jobs per worker instead of (42, 1000) every 64.
+- Expected: small shift (shader-size mix moves toward the small classes;
+  the large-shader/allocator share was the least power-dense part, P062-P064).
+- Result: **not measured**. Recheck with a 5-pair session (baseline: the
+  build before this change) when a power session is next run.
+
 ### P074 — V5: no heap vector per compile in phi-copy lowering (power not measured)
 
 - Date: 2026-11-15. Type: workload realism / defect (audit: stray CRT

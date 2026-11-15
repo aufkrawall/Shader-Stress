@@ -149,6 +149,7 @@ struct SimV5Diag {
   uint64_t mapRehashes = 0;             // DenseMap growth (constant uniquing)
   uint64_t livePeak = 0, liveInSum = 0; // largest / summed machine block live-in set (diag runs)
   uint64_t liveBlocks = 0;              // machine blocks those sums cover (diag runs)
+  uint64_t classMask = 0;               // shader size classes compiled (bit c; diag runs)
   uint64_t readErrors = 0;              // corpus decode failures (must stay 0)
   uint64_t irErrors = 0;                // ValidateIr findings (diagnostic runs; must stay 0)
   uint64_t arenaPeak = 0, arenaCap = 0, arenaOverflows = 0;
