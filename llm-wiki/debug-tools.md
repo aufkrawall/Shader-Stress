@@ -31,6 +31,16 @@ Use the first reliable source available:
 
 The helper must not install packages, download tools, edit PATH, or mutate debugger/system state. If it is unavailable, use the remaining discovery sources directly.
 
+### Zig builds in the Windows workspace sandbox
+
+Verified 2026-11-20 with the pinned Zig 0.15.2. A sandboxed build failed when
+Zig renamed temporary cache objects. A minimal `zig cc` probe also failed
+with `ZIG_GLOBAL_CACHE_DIR`, `ZIG_LOCAL_CACHE_DIR` and the process temp
+directory pointed into the workspace. The full `python build.py` succeeded
+for all 14 targets when that command was approved to run outside the sandbox
+on the same host. Use command-scoped approval for this failure. Preserve the
+pinned toolchain and the machine's normal permissions.
+
 ## Project path variables
 
 Projects may define equivalent variables in a local, uncommitted environment file:
