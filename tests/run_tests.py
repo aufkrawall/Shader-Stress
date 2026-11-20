@@ -138,6 +138,14 @@ def test_hash_roundtrip(b):
 
 
 INVALID_ARGS = [
+    (["--mode", "decompress", "--no-decompress"], 2, "--mode decompress",
+     "decode-only mode rejects disabling its workload"),
+    (["--mode", "steady", "--decomp-seed", "24301"], 2, "--decomp-seed requires",
+     "decompression seed requires decode-only mode"),
+    (["--mode", "steady", "--decomp-core", "1"], 2, "--decomp-core requires",
+     "decompression core requires decode-only mode"),
+    (["--mode", "steady", "--io-depth", "65"], 2, "--io-depth requires",
+     "I/O depth is capped at 64 slots"),
     (["--verify", "SS3-0000000000000000"], 4, "INVALID", "--verify invalid hash"),
     (["--verify", "not-a-hash"], 4, None, "--verify malformed"),
     (["--verify", "SS4-zzzzzzzzzzzzzzzzzzzzzz"], 4, "INVALID", "--verify SS4 overflow"),
@@ -661,13 +669,31 @@ def test_smoke_io_path_readonly(b):
     io_dir = os.path.join(WORK_DIR, "io-dir")
     os.makedirs(io_dir, exist_ok=True)
     _smoke(b, "steady 2 s with --io-path and --io-readonly",
-           ["--mode", "steady", "--duration", "2", "--no-ram", "--io-path", io_dir, "--io-readonly"])
+           ["--mode", "steady", "--duration", "2", "--no-ram", "--io-path", io_dir,
+            "--io-readonly", "--io-depth", "1"])
     log = open(os.path.join(WORK_DIR, "ShaderStress.log"), encoding="utf-8", errors="replace").read()
     check("[" + os.path.join(io_dir, "ShaderStress_io_") in log and "read-only (--io-readonly)" in log
+          and "queue depth 1;" in log
           and re.search(r"stopped after [1-9]\d* verified reads .*?, 0 rewrites", log) is not None
           and not os.listdir(io_dir),
           "--io-path puts the I/O file in the chosen folder (deleted after); --io-readonly never rewrites",
           "\n".join(l for l in log.splitlines() if "I/O" in l)[-1500:])
+
+
+def test_smoke_decompress_only(b):
+    out = _smoke(b, "decode-only 2 s with two workers",
+                 ["--mode", "decompress", "--duration", "2", "--decomp-seed", "24301"])
+    log = Path(WORK_DIR, "ShaderStress.log").read_text(encoding="utf-8", errors="replace")
+    fixed = re.search(r"decode \d+\.\d+, verify \d+\.\d+ \((\d+) fixed corpus checks\)", out)
+    check(re.search(r"Worker -> CPU order: \d+ \d+\s", log) and
+          re.search(r"Verified: 0 job pairs, 0 golden checks, [1-9]\d* decompression passes, RAM 0 B, I/O 0 B", out) and
+          fixed is not None and int(fixed.group(1)) >= 2,
+          "decode-only mode schedules verified decoders with no compute or auxiliary work",
+          out)
+    out = _smoke(b, "decode-only on the first physical core",
+                 ["--mode", "decompress", "--duration", "1", "--decomp-core", "1"])
+    check(re.search(r"\([1-9]\d* fixed corpus checks\)", out) is not None,
+          "explicit physical-core selection runs the fixed corpus check", out)
 
 
 def test_smoke_ram_slot(b):
@@ -961,6 +987,7 @@ def verify_comparison_builds():
 STRESS_TESTS = [
     test_repro_all_isas,
     test_smoke_steady,
+    test_smoke_decompress_only,
     test_smoke_ram_slot,
     test_smoke_io_path_readonly,
     test_smoke_dynamic,

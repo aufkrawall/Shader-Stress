@@ -337,6 +337,12 @@ void StartModeWork() {
     SetWork(std::max(0, cpu - d), d, true, true);
     break;
   }
+  case MODE_DECOMPRESS:
+    if (g_RunOpts.decompCore)
+      SetWork(0, 1, false, false, WorkerSlotForCoreRank(g_RunOpts.decompCore - 1));
+    else
+      SetWork(0, cpu, false, false);
+    break;
   case MODE_BENCHMARK:
   default: {
     for (int i = 0; i < 3; ++i) g_App.benchRates[i] = 0;

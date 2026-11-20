@@ -114,6 +114,7 @@ void Watchdog() {
   // Scored benchmark window (BenchProof.h): minutes and power follow its
   // generation; each generation is cut exactly once.
   BenchPowerStats benchPower; // readings inside the scored benchmark window
+  BenchPowerStats decompPower;
   uint64_t windowGen = 0, cutGen = 0;
   uint32_t minutesLogged = 0;
 
@@ -180,6 +181,9 @@ void Watchdog() {
         if (windowOpen && power.tick >= win.startTick &&
             power.tick < win.startTick + (uint64_t)win.seconds * 1000)
           benchPower.Add(power);
+        if (g_App.mode == MODE_DECOMPRESS && power.tick - runStart >= 2000 &&
+            (power.tick - runStart) / 1000 < g_App.maxDuration.load())
+          decompPower.Add(power);
       }
       if (dropped != lastPowerDropped) {
         g_App.Log(L"Power: " + std::to_wstring(dropped - lastPowerDropped) +
@@ -245,4 +249,6 @@ void Watchdog() {
       InvalidateRect(g_MainWindow, nullptr, FALSE);
 #endif
   }
+  g_App.decompAvgWatts = decompPower.AvgWatts();
+  g_App.decompPowerSamples = decompPower.samples;
 }

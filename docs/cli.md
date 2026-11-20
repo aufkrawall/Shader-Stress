@@ -29,7 +29,7 @@ Windows ships one GUI executable plus a tiny `.com` launcher for the CLI path.
 | Command | Arguments | Interactive | Platforms | Notes |
 | --- | --- | --- | --- | --- |
 | `--wizard` | none | yes | Windows `.com` launcher, Linux, macOS | Forces the interactive CLI wizard. |
-| `--mode` | `dynamic`, `steady`, `benchmark`, `corecycle` | no | Windows `.com` launcher, Linux, macOS | Starts a run without prompting. |
+| `--mode` | `dynamic`, `steady`, `decompress`, `benchmark`, `corecycle` | no | Windows `.com` launcher, Linux, macOS | Starts a run without prompting. |
 | `--benchmark` | none | no | Windows `.com` launcher, Linux, macOS | Shortcut for benchmark mode. |
 | `--verify` | `<hash>` | no | Windows `.com` launcher, Linux, macOS | Validates and decodes a benchmark hash. |
 | `--verify-result` | `<file>` | no | Windows `.com` launcher, Linux, macOS | Checks a benchmark result file's work proof and recomputes its sampled jobs (combine only with `--threads`, `--quiet`). Exits 4 if the proof fails. |
@@ -51,11 +51,15 @@ Windows ships one GUI executable plus a tiny `.com` launcher for the CLI path.
 | `--quiet` | none | run and repro commands | Suppresses the live dashboard and startup banner. Final results still print. |
 | `--threads` | `<n>` | run commands | Limits worker threads (1-4096). Workers are placed one per physical core first, fastest cores first. |
 | `--dwell` | `<seconds>` | `--mode corecycle` | Time per core in core-cycle mode (default 60). |
+| `--decomp-core` | `<n>` | `--mode decompress` | Runs one decoder on physical core rank N (1-based, in the topology's worker order). |
+| `--decomp-seed` | `<n>` | `--mode decompress` | First corpus seed as an unsigned decimal integer. Use the corpus seed from the error log to replay the same data. |
 | `--no-ram` | none | run commands | Never activates the RAM tester. |
 | `--no-io` | none | run commands | Never activates the storage tester (no temp file is written). |
 | `--no-decompress` | none | run commands | Assigns compute work where decompression workers would run (pure FP load). |
 | `--ram-mb` | `<MiB>` | run commands | RAM tester size (min 16; default 70% of available RAM, max 16 GiB; capped at 90% of available). |
 | `--io-mb` | `<MiB>` | run commands | Storage tester file size (min 16, default 512). |
+| `--io-depth` | `<n>` | runs with I/O enabled | Maximum queued I/O requests (1–64, default 16). A synchronous backend uses one slot. |
+| `--io-readonly` | none | runs with I/O enabled | Skips rewrites after creating the storage test file. |
 | `--force-no-spawn` | none | Linux and macOS | Disables terminal auto-spawn for wizard-style startup. |
 
 ## Wizard Behavior
@@ -84,6 +88,7 @@ The wizard is intentionally limited to interactive terminal sessions.
 
 ## Output and Logging
 
+- Decode-only runs default to 15 seconds and report fixed corpus checks and worker-seconds spent on corpus generation, staging, decode and verification. On Windows, the package-power average uses sensor samples that end at least two seconds into the run. Start the CLI as administrator for access to the sensor.
 - Runtime logs are written to `ShaderStress.log` in the current working directory.
 - Interactive terminal sessions show a live ANSI dashboard unless `--quiet` is used.
 - Non-interactive output remains plain text and ends with final summary lines.

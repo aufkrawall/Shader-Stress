@@ -129,11 +129,16 @@ void RunComputeJob(int idx, Worker &w, int lp) {
 
 void RunDecompJob(int idx, int lp, uint64_t &seq, int workload = JOB_WORKLOAD_DECOMPRESS,
                   DecompPassHook hook = nullptr, void *hookCtx = nullptr) {
-  const uint64_t seed = Mix64(((uint64_t)idx << 48) ^ (seq++) ^ 0xDEC0DE);
+  const bool isolated = g_App.mode == MODE_DECOMPRESS;
+  const uint64_t ordinal = seq++;
+  uint64_t seed = Mix64(((uint64_t)idx << 48) ^ ordinal ^ g_RunOpts.decompSeed.value_or(0xDEC0DE));
+  if (isolated && ordinal % 64 == 0)
+    seed = ordinal == 0 ? g_RunOpts.decompSeed.value_or(kDecompGoldenSeed) : kDecompGoldenSeed;
   const int complexity = 12000;
   BeginJob(workload, seed, complexity);
-  DecompressJobResult r = RunDecompressJob(seed, complexity, hook, hookCtx);
-  CountDecompPasses(r.passes, r.failures);
+  if (!JobAdmitted()) return;
+  DecompressJobResult r = RunDecompressJob(seed, complexity, hook, hookCtx, isolated);
+  CountDecompPasses(r);
   static std::atomic<bool> s_described{false};
   if (r.rebuilt && !s_described.exchange(true, std::memory_order_relaxed)) {
     g_App.Log(L"Decompression: " + FmtBytes(kDecompDatasetBytes) + L" datasets in " +
@@ -151,7 +156,8 @@ void RunDecompJob(int idx, int lp, uint64_t &seq, int workload = JOB_WORKLOAD_DE
     ReportHardwareError(memory ? ErrorSource::Ram : ErrorSource::Cpu, lp,
                         L"decompression output mismatch on " + DescribeLp(lp) + L": " +
                             std::to_wstring(r.failures) + L"/" + std::to_wstring(r.passes) +
-                            L" passes wrong (chunk " + std::to_wstring(r.firstChunk) + L", hash " +
+                            L" passes wrong (corpus seed " + std::to_wstring(r.datasetSeed) +
+                            L", chunk " + std::to_wstring(r.firstChunk) + L", hash " +
                             FmtHex64(r.firstBadHash) + L", expected " + FmtHex64(r.expectedHash) +
                             L"; " + ToWide(DecompFaultName(r.firstFault)) +
                             (r.referenceCorrupt ? L"; original copy also changed in memory" : L"") +
@@ -173,7 +179,8 @@ void RunStreamJob(int idx, Worker &w, int lp, uint64_t &seq) {
   if (!io.Configured()) {
     const uint64_t bytes =
         std::max<uint64_t>(16ull << 20, g_RunOpts.ioBytes) & ~(uint64_t)(IO_CHUNK_SIZE - 1);
-    io.Configure(IoTempFilePath(L"io"), bytes, Mix64(GetTick() ^ 0x494F5445ull), IO_QUEUE_DEPTH,
+    io.Configure(IoTempFilePath(L"io"), bytes, Mix64(GetTick() ^ 0x494F5445ull),
+                 g_RunOpts.ioDepth ? g_RunOpts.ioDepth : IO_QUEUE_DEPTH,
                  g_RunOpts.ioReadOnly ? 0 : IO_WRITE_BUDGET_PER_HOUR);
     g_App.Log(L"I/O streamer: started on worker " + std::to_wstring(idx) + L" (" +
               DescribeLp(lp) + L"), writing " + FmtBytes(bytes) +

@@ -1,5 +1,17 @@
 # Recent Changes Log
 
+## 2026-11-20 — Decode-only diagnostics
+
+- `--mode decompress` selects every worker or one physical core with
+  `--decomp-core`. The first corpus can be repeated with the logged
+  `--decomp-seed`. Default duration is 15 s.
+- The fixed corpus output is compared with the embedded reference digest.
+  The run records worker time spent on generation, staging, decode and
+  verification. The watchdog reports average package power when the
+  Windows sensor supplies samples after warm-up.
+- `--io-depth 1–64` permits bounded comparisons of storage concurrency.
+  Existing settings still select a queue depth of 16.
+
 ## 2026-11-20 — RAM and storage fault evidence
 
 - RAM verification retains first-read differences by word within a block.

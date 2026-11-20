@@ -15,9 +15,6 @@ namespace {
 // Pinned on 2026-11-15 (dataset seed 0x5EED): any change to the generator,
 // the compressor or the block format changes these. Bump deliberately, and
 // bump kBenchWorkloadRev only if the benchmark job mix itself changed.
-constexpr uint64_t kDigestSeed = 0x5EED;
-constexpr uint64_t kPinnedOriginalHash = 0xdc859a864391d4beull;
-constexpr uint64_t kPinnedCompressedHash = 0x46e20a88f2d2a564ull;
 
 std::string Hex(uint64_t v) {
   char b[24];
@@ -203,28 +200,30 @@ void TestDataset(SelfCheckFn check) {
   auto Check = [check](bool ok, const char *name, const std::string &detail = {}) {
     check(ok, name, detail);
   };
-  const DecompDatasetDigest d = DecompDatasetDigestFor(kDigestSeed);
+  const DecompDatasetDigest d = DecompDatasetDigestFor(kDecompGoldenSeed);
   Check(d.compressedHash != 0, "decompress: every dataset chunk decodes back (history in place)");
   Check(d.profileMask == 0xF && d.stats.farMatches > 0,
         "decompress: dataset holds all four profiles and far matches",
         "profiles " + std::to_string(d.profileMask) + " far " + std::to_string(d.stats.farMatches));
   Check(d.compressedBytes < kDecompDatasetBytes * 8 / 10 && d.compressedBytes > kDecompDatasetBytes / 20,
         "decompress: dataset compressible but not trivial", std::to_string(d.compressedBytes) + " bytes");
-  Check(d.originalHash == kPinnedOriginalHash && d.compressedHash == kPinnedCompressedHash,
+  Check(d.originalHash == kDecompGoldenDecodedHash && d.compressedHash == kDecompGoldenCompressedHash,
         "decompress: dataset and compressed stream pinned (cross-compiler)",
         "original " + Hex(d.originalHash) + " compressed " + Hex(d.compressedHash));
   bool profilesRotate = false;
   for (uint64_t s = 1; s < 8; ++s)
-    profilesRotate |= DecompProfileFor(s, 0) != DecompProfileFor(kDigestSeed, 0);
+    profilesRotate |= DecompProfileFor(s, 0) != DecompProfileFor(kDecompGoldenSeed, 0);
   Check(profilesRotate, "decompress: profile order depends on the seed");
 
   const uint32_t attr = RunDecompressAttributionTest();
   Check(attr == 0, "decompress: fault attribution (transient, compressed, history, persistent)",
         "failed bits " + std::to_string(attr));
 
-  const DecompressJobResult r = RunDecompressJob(3, 480);
-  Check(r.passes == 10 && r.failures == 0 && !r.aborted && r.firstFault == DecompFault::None,
-        "decompress job verifies passes",
+  const DecompressJobResult r = RunDecompressJob(kDecompGoldenSeed, kDecompChunks * 48, nullptr, nullptr, true);
+  Check(r.passes == kDecompChunks && r.failures == 0 && !r.aborted &&
+            r.firstFault == DecompFault::None && r.goldenChecks == 1 &&
+            r.datasetSeed == kDecompGoldenSeed,
+        "decompress job verifies passes and the full output against the fixed reference",
         "passes " + std::to_string(r.passes) + " failures " + std::to_string(r.failures));
   Check(HashBytes(reinterpret_cast<const uint8_t *>("abcdefgh"), 8) !=
             HashBytes(reinterpret_cast<const uint8_t *>("abcdefgh"), 7),

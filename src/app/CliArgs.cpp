@@ -49,6 +49,7 @@ std::optional<int> ParseModeValue(const std::wstring &text) {
   const std::wstring lowered = ToLowerCopy(text);
   if (lowered == L"dynamic") return MODE_DYNAMIC;
   if (lowered == L"steady") return MODE_STEADY;
+  if (lowered == L"decompress") return MODE_DECOMPRESS;
   if (lowered == L"benchmark") return MODE_BENCHMARK;
   if (lowered == L"corecycle" || lowered == L"core-cycle" || lowered == L"cycle")
     return MODE_CORE_CYCLE;
@@ -122,6 +123,7 @@ void PrintCliHelp() {
       << "  dynamic     16 rotating load patterns: full load, transients, square waves,\n"
       << "              ramps, RAM/IO mixes and a single-core boost sweep (default).\n"
       << "  steady      Constant full load: compute + decompression + RAM + I/O testers.\n"
+      << "  decompress  Verified decompression on all selected workers (default 15 s).\n"
       << "  benchmark   Fixed 180 s throughput run with a shareable result hash.\n"
       << "  corecycle   One compute thread per physical core in turn (max single-core\n"
       << "              boost); finds per-core instability such as unstable undervolts.\n"
@@ -140,10 +142,13 @@ void PrintCliHelp() {
       << "  --no-ram                 Never run the RAM tester.\n"
       << "  --no-io                  Never run the storage tester (no temp file writes).\n"
       << "  --no-decompress          Use compute workers instead of decompression workers.\n"
+      << "  --decomp-seed <n>        First decompression corpus seed (decompress mode).\n"
+      << "  --decomp-core <n>        Run one decode worker on physical core N (1-based rank).\n"
       << "  --ram-mb <n>             RAM tester size (default 70% of free RAM; dynamic: max 16 GiB).\n"
       << "  --io-mb <n>              Storage tester file size (default 512).\n"
       << "  --io-path <dir>          Storage tester folder (default: temp folder): the drive tested.\n"
-      << "  --io-readonly            Storage tester only reads (otherwise rewrites ~2 GiB/h).\n"
+      << "  --io-readonly            Skip rewrites after creating the storage test file.\n"
+      << "  --io-depth <n>           Storage I/O queue depth (1-64, default 16).\n"
       << "  --verify <hash>          Decode and validate a benchmark hash.\n"
       << "  --verify-result <file>   Check a result file's work proof by recomputing its sampled\n"
       << "                           jobs (seconds; --threads N to parallelize).\n"
@@ -207,12 +212,22 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
       auto parsedMode = ParseModeValue(args[++i]);
       if (!parsedMode) {
         AddError(result.errors,
-                 L"Invalid value for --mode. Use dynamic, steady, benchmark, or corecycle.");
+                 L"Invalid value for --mode. Use dynamic, steady, decompress, benchmark, or corecycle.");
         continue;
       }
       o.mode = *parsedMode;
       o.hasMode = true;
       o.runRequested = true;
+      continue;
+    }
+    if (lowered == L"--decomp-seed") {
+      if (i + 1 >= args.size()) {
+        AddError(result.errors, L"Missing value for --decomp-seed.");
+        break;
+      }
+      o.run.decompSeed = ParseUint64(args[++i]);
+      if (!o.run.decompSeed) AddError(result.errors, L"--decomp-seed requires an unsigned integer.");
+      o.hasRunTuning = true;
       continue;
     }
     if (lowered == L"--isa") {
@@ -228,6 +243,16 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
       }
       o.workload = *parsedIsa;
       o.hasIsa = true;
+      continue;
+    }
+    if (lowered == L"--decomp-core") {
+      if (TakePositiveInt(args, i, L"--decomp-core", 1, 4096, o.run.decompCore, result.errors))
+        o.hasRunTuning = true;
+      continue;
+    }
+    if (lowered == L"--io-depth") {
+      if (TakePositiveInt(args, i, L"--io-depth", 1, 64, o.run.ioDepth, result.errors))
+        o.hasRunTuning = true;
       continue;
     }
     if (lowered == L"--duration" || lowered == L"--max-duration") {
@@ -392,7 +417,7 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
   if (o.verifyResultRequested &&
       (o.verifyRequested || o.reproRequested || o.forceWizard || o.runRequested || o.hasMode ||
        o.hasIsa || o.selfTestRequested || o.hashRoundtripRequested || o.noAvx512 || o.noAvx2 ||
-       o.run.noRam || o.run.noIo || o.run.noDecomp || o.run.ramBytes || o.run.ioReadOnly ||
+       o.run.noRam || o.run.noIo || o.run.noDecomp || o.run.ramBytes || o.run.ioReadOnly || o.run.ioDepth ||
        !o.run.ioDir.empty())) {
     AddError(result.errors, L"--verify-result only combines with --threads and --quiet.");
   }
@@ -412,7 +437,7 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
   if (o.reproRequested && o.hasRunTuning)
     AddError(result.errors, L"--repro cannot be combined with --threads, --dwell, --no-ram, "
                             L"--no-io, --no-decompress, --ram-mb, --io-mb, --io-path or "
-                            L"--io-readonly.");
+                            L"--io-readonly, --io-depth or decompression options.");
 
   if (o.benchmarkRequested && o.hasMode && o.mode != MODE_BENCHMARK)
     AddError(result.errors, L"--benchmark cannot be combined with another --mode.");
@@ -424,6 +449,15 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
   }
   if (o.hasDwell && !(o.hasMode && o.mode == MODE_CORE_CYCLE) && !o.forceWizard)
     AddError(result.errors, L"--dwell only applies to --mode corecycle.");
+  if (o.run.decompSeed && (!o.hasMode || o.mode != MODE_DECOMPRESS))
+    AddError(result.errors, L"--decomp-seed requires --mode decompress.");
+  if (o.run.decompCore && (!o.hasMode || o.mode != MODE_DECOMPRESS))
+    AddError(result.errors, L"--decomp-core requires --mode decompress.");
+  if (o.hasMode && o.mode == MODE_DECOMPRESS &&
+      (o.forceWizard || o.reproRequested || o.hasIsa || o.run.noDecomp || o.selfTestRequested ||
+       o.hashRoundtripRequested || o.perfStatsRequested))
+    AddError(result.errors, L"--mode decompress cannot be combined with wizard, replay, "
+                            L"compute ISA, or other diagnostic options.");
 
   const bool hasPrimaryAction = o.forceWizard || o.verifyRequested || o.verifyResultRequested ||
                                 o.reproRequested ||
@@ -464,6 +498,7 @@ uint64_t CliRunDurationSeconds(const CliOptions &options) {
     return options.powerWindowSeconds;
   if (options.mode == MODE_BENCHMARK)
     return options.benchWindowSeconds ? options.benchWindowSeconds : BENCHMARK_DURATION_SEC;
+  if (options.mode == MODE_DECOMPRESS && !options.hasDuration) return 15;
   return options.hasDuration ? options.durationSeconds : 0;
 }
 

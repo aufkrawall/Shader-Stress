@@ -11,6 +11,9 @@
 constexpr size_t kDecompChunkBytes = 256 * 1024;
 constexpr int kDecompChunks = 16;
 constexpr size_t kDecompDatasetBytes = kDecompChunkBytes * kDecompChunks;
+constexpr uint64_t kDecompGoldenSeed = 0x5EED;
+constexpr uint64_t kDecompGoldenDecodedHash = 0xdc859a864391d4beull;
+constexpr uint64_t kDecompGoldenCompressedHash = 0x46e20a88f2d2a564ull;
 constexpr size_t LZH_MIN_MATCH = 4;
 constexpr size_t LZH_WINDOW = kDecompDatasetBytes - 1; // max offset (< 2^24)
 constexpr size_t LZH_HASH_BITS = 16;
@@ -63,6 +66,7 @@ enum class DecompFault {
   CompressedCorrupt, // compressed chunk changed in memory since it was written
   HistoryCorrupt,    // an earlier decoded chunk (match source) changed in memory
   Persistent,        // wrong twice from intact inputs: persistent CPU fault
+  GoldenMismatch,    // a known complete corpus differed from the pinned output
 };
 const char *DecompFaultName(DecompFault f);
 
@@ -75,6 +79,9 @@ struct DecompressJobResult {
   int firstChunk = -1;        // chunk of the first failure
   DecompFault firstFault = DecompFault::None;
   bool referenceCorrupt = false; // the original data also changed in memory
+  uint64_t datasetSeed = 0;
+  uint64_t goldenChecks = 0;
+  uint64_t buildNs = 0, copyNs = 0, decodeNs = 0, verifyNs = 0;
   // Dataset rebuilt by this job (diagnostics): compressed size, matches that
   // reach into earlier chunks, profiles present (bit per DecompProfile).
   bool rebuilt = false;
@@ -93,7 +100,8 @@ using DecompPassHook = void (*)(void *ctx);
 // input is copied to a rotating alignment every pass, the output ring moves
 // to a new alignment every cycle through the chunks.
 DecompressJobResult RunDecompressJob(uint64_t seed, int complexity,
-                                     DecompPassHook hook = nullptr, void *hookCtx = nullptr);
+                                     DecompPassHook hook = nullptr, void *hookCtx = nullptr,
+                                     bool profile = false);
 // Self-test hooks: dataset digest (compressed + original hashes, stats) and
 // the fault attribution scenarios (returns failed-check bits).
 struct DecompDatasetDigest {

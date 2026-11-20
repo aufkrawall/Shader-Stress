@@ -137,6 +137,8 @@ struct VerifyStats {
   uint64_t goldenFailures = 0;
   uint64_t decompPasses = 0;
   uint64_t decompFailures = 0;
+  uint64_t decompGoldenChecks = 0;
+  uint64_t decompBuildNs = 0, decompCopyNs = 0, decompDecodeNs = 0, decompVerifyNs = 0;
   uint64_t cpuErrors = 0;
   uint64_t ramErrors = 0;
   uint64_t ioErrors = 0;
@@ -146,7 +148,8 @@ struct VerifyStats {
 };
 VerifyStats GetVerifyStats();
 void CountGoldenCheck(bool failed);
-void CountDecompPasses(uint64_t passes, uint64_t failures);
+struct DecompressJobResult;
+void CountDecompPasses(const DecompressJobResult &result);
 void CountRamVerified(uint64_t bytes);
 void CountIoVerified(uint64_t bytes);
 void CountComputeAborted();

@@ -2,12 +2,15 @@
 #include "engine/Verification.h"
 #include "core/Topology.h"
 #include "engine/BenchProof.h"
+#include "workloads/Decompress.h"
 #include <map>
 
 namespace {
 std::atomic<uint64_t> s_goldenChecks{0}, s_goldenFailures{0};
 std::atomic<uint64_t> s_pairsSameCore{0}, s_pairsCrossCore{0};
 std::atomic<uint64_t> s_decompPasses{0}, s_decompFailures{0};
+std::atomic<uint64_t> s_decompGolden{0};
+std::atomic<uint64_t> s_decompBuildNs{0}, s_decompCopyNs{0}, s_decompDecodeNs{0}, s_decompVerifyNs{0};
 std::atomic<uint64_t> s_cpuErrors{0}, s_ramErrors{0}, s_ioErrors{0};
 std::atomic<uint64_t> s_ramBytes{0}, s_ioBytes{0};
 std::atomic<uint64_t> s_computeAborted{0};
@@ -211,6 +214,8 @@ void ResetVerification() {
   s_goldenFailures = 0;
   s_decompPasses = 0;
   s_decompFailures = 0;
+  s_decompGolden = 0;
+  s_decompBuildNs = s_decompCopyNs = s_decompDecodeNs = s_decompVerifyNs = 0;
   s_cpuErrors = 0;
   s_ramErrors = 0;
   s_ioErrors = 0;
@@ -264,6 +269,11 @@ VerifyStats GetVerifyStats() {
   v.goldenFailures = s_goldenFailures.load(std::memory_order_relaxed);
   v.decompPasses = s_decompPasses.load(std::memory_order_relaxed);
   v.decompFailures = s_decompFailures.load(std::memory_order_relaxed);
+  v.decompGoldenChecks = s_decompGolden.load(std::memory_order_relaxed);
+  v.decompBuildNs = s_decompBuildNs.load(std::memory_order_relaxed);
+  v.decompCopyNs = s_decompCopyNs.load(std::memory_order_relaxed);
+  v.decompDecodeNs = s_decompDecodeNs.load(std::memory_order_relaxed);
+  v.decompVerifyNs = s_decompVerifyNs.load(std::memory_order_relaxed);
   v.cpuErrors = s_cpuErrors.load(std::memory_order_relaxed);
   v.ramErrors = s_ramErrors.load(std::memory_order_relaxed);
   v.ioErrors = s_ioErrors.load(std::memory_order_relaxed);
@@ -281,10 +291,16 @@ void CountGoldenCheck(bool failed) {
     s_goldenFailures.fetch_add(1, std::memory_order_relaxed);
 }
 
-void CountDecompPasses(uint64_t passes, uint64_t failures) {
-  s_decompPasses.fetch_add(passes, std::memory_order_relaxed);
-  if (failures)
-    s_decompFailures.fetch_add(failures, std::memory_order_relaxed);
+void CountDecompPasses(const DecompressJobResult &r) {
+  s_decompPasses.fetch_add(r.passes, std::memory_order_relaxed);
+  if (r.failures) s_decompFailures.fetch_add(r.failures, std::memory_order_relaxed);
+  if (r.goldenChecks) s_decompGolden.fetch_add(r.goldenChecks, std::memory_order_relaxed);
+  if (r.buildNs) s_decompBuildNs.fetch_add(r.buildNs, std::memory_order_relaxed);
+  if (r.decodeNs) {
+    s_decompCopyNs.fetch_add(r.copyNs, std::memory_order_relaxed);
+    s_decompDecodeNs.fetch_add(r.decodeNs, std::memory_order_relaxed);
+    s_decompVerifyNs.fetch_add(r.verifyNs, std::memory_order_relaxed);
+  }
 }
 
 void CountRamVerified(uint64_t bytes) {

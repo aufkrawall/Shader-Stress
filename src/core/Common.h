@@ -185,6 +185,7 @@ enum RunMode : int {
   MODE_STEADY = 1,
   MODE_DYNAMIC = 2,
   MODE_CORE_CYCLE = 3,
+  MODE_DECOMPRESS = 4,
 };
 
 struct ScopedHandle {
@@ -355,8 +356,11 @@ struct RunOptions {
   bool noRam = false;           // never activate the RAM tester
   bool noIo = false;            // never activate the I/O tester
   bool noDecomp = false;        // turn decompression workers into compute workers
+  std::optional<uint64_t> decompSeed; // first corpus in a decompression-only run
+  int decompCore = 0;           // 1-based physical core rank, 0 = use all workers
   uint64_t ramBytes = 0;        // 0 = automatic (70% of available RAM; dynamic mode max 16 GiB)
   uint64_t ioBytes = IO_FILE_SIZE_DEFAULT;
+  int ioDepth = 0;              // 0 = use the default queue depth
   std::wstring ioDir;           // --io-path: folder of the I/O tester file (empty = temp)
   bool ioReadOnly = false;      // --io-readonly: no rewrites of the I/O tester file
   int coreCycleDwellSec = CORE_CYCLE_DEFAULT_DWELL_SEC;
@@ -465,6 +469,8 @@ struct AppState {
   alignas(64) std::atomic<int> loops{0};
   std::atomic<int> activeCompilers{0};        // display copy of the assignment
   std::atomic<int> activeDecomp{0};
+  std::atomic<double> decompAvgWatts{-1.0};
+  std::atomic<uint64_t> decompPowerSamples{0};
   std::atomic<bool> ioActive{false};
   std::atomic<bool> ramActive{false};
   std::atomic<bool> resetTimer{false};

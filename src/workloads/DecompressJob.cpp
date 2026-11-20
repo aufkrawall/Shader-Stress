@@ -9,6 +9,11 @@
 namespace {
 constexpr int kRegenerateJobs = 4; // fresh data every 4 jobs (variety)
 constexpr size_t kAlign = 64;      // alignment rotation range (bytes)
+using JobClock = std::chrono::steady_clock;
+uint64_t StageNanos(JobClock::time_point from) {
+  return (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
+      JobClock::now() - from).count();
+}
 
 struct DecompDataset {
   std::vector<uint8_t> original;           // kDecompDatasetBytes
@@ -21,12 +26,16 @@ struct DecompDataset {
   LzhScratch scratch;
   LzhStats stats;
   uint64_t jobs = 0, cycle = 0, passSeq = 0;
+  uint64_t seed = 0;
   int next = 0;          // next chunk to decode
   size_t outAlign = 0;   // ring base offset of the current cycle
   bool valid = false;
+  bool goldenPending = false;
 };
 
 void Build(DecompDataset &ds, uint64_t seed) {
+  ds.seed = seed;
+  ds.goldenPending = seed == kDecompGoldenSeed;
   ds.original.resize(kDecompDatasetBytes);
   GenerateDecompDataset(ds.original.data(), seed);
   ds.table.assign((size_t)1 << LZH_HASH_BITS, 0xFFFFFFFFu);
@@ -58,22 +67,36 @@ void Build(DecompDataset &ds, uint64_t seed) {
 
 // Decodes chunk c from the staging copy into the ring; returns its hash
 // (~expected on malformed input).
-uint64_t DecodeChunk(DecompDataset &ds, int c, const uint8_t *src) {
+uint64_t DecodeChunk(DecompDataset &ds, int c, const uint8_t *src, DecompressJobResult *timing = nullptr) {
   uint8_t *base = ds.ring.data() + ds.outAlign;
   const size_t start = (size_t)c * kDecompChunkBytes;
+  if (!timing) {
+    const size_t got = LzhDecompressChunk(src, ds.chunkLen[c], base, start, kDecompChunkBytes, ds.scratch);
+    return got == kDecompChunkBytes ? HashBytes(base + start, kDecompChunkBytes) : ~ds.chunkHash[c];
+  }
+  const auto decodeStart = JobClock::now();
   const size_t got = LzhDecompressChunk(src, ds.chunkLen[c], base, start, kDecompChunkBytes, ds.scratch);
-  return got == kDecompChunkBytes ? HashBytes(base + start, kDecompChunkBytes) : ~ds.chunkHash[c];
+  const auto verifyStart = JobClock::now();
+  timing->decodeNs += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(
+      verifyStart - decodeStart).count();
+  const uint64_t hash = got == kDecompChunkBytes ? HashBytes(base + start, kDecompChunkBytes)
+                                               : ~ds.chunkHash[c];
+  timing->verifyNs += StageNanos(verifyStart);
+  return hash;
 }
 
 // One pass: copy chunk `c` to a rotating input alignment, decode, hash.
 // `corruptStagingForTest` flips a byte of the copy only (self-test: a fault
 // between memory and the decoder that a second decode does not see).
-uint64_t DecodePass(DecompDataset &ds, int c, bool corruptStagingForTest = false) {
+uint64_t DecodePass(DecompDataset &ds, int c, bool corruptStagingForTest = false,
+                    DecompressJobResult *timing = nullptr) {
   const size_t inAlign = (size_t)((ds.passSeq++ * 7) % kAlign);
   uint8_t *src = ds.staging.data() + inAlign;
+  const auto copyStart = timing ? JobClock::now() : JobClock::time_point{};
   std::memcpy(src, ds.compressed.data() + ds.chunkAt[c], ds.chunkLen[c]);
+  if (timing) timing->copyNs += StageNanos(copyStart);
   if (corruptStagingForTest) src[ds.chunkLen[c] / 2] ^= 0x10;
-  return DecodeChunk(ds, c, src);
+  return DecodeChunk(ds, c, src, timing);
 }
 
 // Attribution of a failed pass of chunk c (see DecompFault).
@@ -108,22 +131,26 @@ const char *DecompFaultName(DecompFault f) {
   case DecompFault::CompressedCorrupt: return "compressed data changed in memory";
   case DecompFault::HistoryCorrupt: return "an earlier decoded chunk changed in memory";
   case DecompFault::Persistent: return "persistent CPU fault (wrong twice from intact inputs)";
+  case DecompFault::GoldenMismatch: return "decoded corpus differs from the fixed reference";
   }
   return "?";
 }
 
 DecompressJobResult RunDecompressJob(uint64_t seed, int complexity, DecompPassHook hook,
-                                     void *hookCtx) {
+                                     void *hookCtx, bool profile) {
   DecompDataset &ds = ThreadDataset();
   DecompressJobResult res;
   if (!ds.valid || (ds.jobs % kRegenerateJobs) == 0) {
+    const auto buildStart = profile ? JobClock::now() : JobClock::time_point{};
     Build(ds, seed);
+    if (profile) res.buildNs = StageNanos(buildStart);
     StartCycle(ds);
     res.rebuilt = true;
     res.compressedBytes = ds.compressed.size();
     res.farMatches = ds.stats.farMatches;
     for (int c = 0; c < kDecompChunks; ++c) res.profileMask |= 1u << (int)DecompProfileFor(seed, c);
   }
+  res.datasetSeed = ds.seed;
   ++ds.jobs;
   if (!ds.valid) {
     res.failures = 1;
@@ -138,7 +165,7 @@ DecompressJobResult RunDecompressJob(uint64_t seed, int complexity, DecompPassHo
     }
     if (ds.next == kDecompChunks) StartCycle(ds);
     const int c = ds.next++;
-    const uint64_t h = DecodePass(ds, c);
+    const uint64_t h = DecodePass(ds, c, false, profile ? &res : nullptr);
     ++res.passes;
     if (h != ds.chunkHash[c]) [[unlikely]] {
       bool refBad = false;
@@ -154,6 +181,21 @@ DecompressJobResult RunDecompressJob(uint64_t seed, int complexity, DecompPassHo
       StartCycle(ds); // later chunks would decode from the wrong history
       // Data that changed in memory fails every cycle: report it once.
       if (fault == DecompFault::CompressedCorrupt || fault == DecompFault::HistoryCorrupt) break;
+    } else if (ds.goldenPending && c + 1 == kDecompChunks) {
+      ds.goldenPending = false;
+      const auto verifyStart = profile ? JobClock::now() : JobClock::time_point{};
+      const uint64_t decoded = HashBytes(ds.ring.data() + ds.outAlign, kDecompDatasetBytes);
+      if (profile) res.verifyNs += StageNanos(verifyStart);
+      ++res.goldenChecks;
+      if (decoded != kDecompGoldenDecodedHash) {
+        if (res.failures == 0) {
+          res.firstBadHash = decoded;
+          res.expectedHash = kDecompGoldenDecodedHash;
+          res.firstFault = DecompFault::GoldenMismatch;
+        }
+        ++res.failures;
+        break;
+      }
     }
     if (hook) hook(hookCtx);
   }

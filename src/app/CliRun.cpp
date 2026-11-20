@@ -71,6 +71,8 @@ static void ResetAppState() {
   g_App.assignment = 0;
   g_App.activeCompilers = 0;
   g_App.activeDecomp = 0;
+  g_App.decompAvgWatts = -1.0;
+  g_App.decompPowerSamples = 0;
   g_App.loops = 0;
   g_App.ioActive = false;
   g_App.ramActive = false;
@@ -353,6 +355,19 @@ static void PrintFinalResults(const CliOptions &options) {
             << ToNarrow(FmtBytes(v.ioBytesVerified)) << "\n";
   std::cout << "Errors: " << (unsigned long long)g_App.errors.load() << " (CPU " << v.cpuErrors
             << ", RAM " << v.ramErrors << ", I/O " << v.ioErrors << ")\n";
+  if (options.mode == MODE_DECOMPRESS) {
+    auto seconds = [](uint64_t ns) { return ToNarrow(FmtFixed((double)ns / 1e9, 3)); };
+    std::cout << "Decompression worker-seconds: corpus " << seconds(v.decompBuildNs)
+              << ", staging " << seconds(v.decompCopyNs) << ", decode " << seconds(v.decompDecodeNs)
+              << ", verify " << seconds(v.decompVerifyNs) << " (" << v.decompGoldenChecks
+              << " fixed corpus checks)\n";
+    if (const auto samples = g_App.decompPowerSamples.load())
+      std::cout << "Avg CPU package power: " << ToNarrow(FmtFixed(g_App.decompAvgWatts, 1))
+                << " W (" << samples << " samples after warm-up)\n";
+    else
+      std::cout << "CPU package power unavailable for this run.\n";
+    if (v.decompPasses == 0) std::cout << "Coverage incomplete: no decompression blocks checked.\n";
+  }
   std::wstring cpus = FormatErrorCpus(16);
   if (!cpus.empty()) std::cout << "Error CPUs: " << ToNarrow(cpus) << "\n";
   if (g_App.mode == MODE_BENCHMARK && !options.powerWindowSeconds) {
@@ -381,17 +396,28 @@ static int RunStressCommand(const CliOptions &options, const CliEnvironment &env
               L"limit " + std::to_wstring(options.powerWindowSeconds) + L" s; no benchmark score/hash.");
   }
   SetFpuFlushMode();
-  InitGoldenValues();
-  DetectBestConfig();
+  if (options.mode != MODE_DECOMPRESS) {
+    InitGoldenValues();
+    DetectBestConfig();
+  }
   if (!options.challenge.empty()) SetBenchChallenge(options.challenge);
   ResetVerification();
   const int cpu = CreateWorkerPool();
+  if (options.run.decompCore) {
+    const int slot = WorkerSlotForCoreRank(options.run.decompCore - 1);
+    if (slot < 0 || slot >= cpu) {
+      std::cerr << "Requested decompression core is outside the available worker slots.\n";
+      CleanupWorkers();
+      return (int)CliExitCode::EnvironmentError;
+    }
+  }
 
   if (!options.quiet) {
     PrintCliVersion();
     std::cout << "CPU: " << ToNarrow(g_Cpu.brand) << '\n'
-              << "Mode: " << ToNarrow(GetModeName(g_App.mode.load())) << '\n'
-              << "ISA: " << ToNarrow(GetResolvedISAName(g_App.selectedWorkload.load())) << '\n';
+              << "Mode: " << ToNarrow(GetModeName(g_App.mode.load())) << '\n';
+    if (options.mode != MODE_DECOMPRESS)
+      std::cout << "ISA: " << ToNarrow(GetResolvedISAName(g_App.selectedWorkload.load())) << '\n';
     if (g_App.maxDuration > 0)
       std::cout << "Duration: " << (unsigned long long)g_App.maxDuration.load() << "s\n";
     std::cout << "Starting stress test with " << cpu << " threads...\n";
@@ -418,6 +444,8 @@ static int RunStressCommand(const CliOptions &options, const CliEnvironment &env
   if (WasInterrupted()) std::cout << "\nInterrupted. Stopping...\n";
   PrintFinalResults(options);
   if (WasInterrupted()) return (int)CliExitCode::Interrupted;
+  if (options.mode == MODE_DECOMPRESS && !g_App.errors && !GetVerifyStats().decompPasses)
+    return (int)CliExitCode::EnvironmentError;
   return g_App.errors.load() > 0 ? (int)CliExitCode::HardwareErrors : (int)CliExitCode::Success;
 }
 
