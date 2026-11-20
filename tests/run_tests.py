@@ -642,7 +642,10 @@ def test_repro_all_isas(b):
 
 
 def _smoke(b, name, args, timeout=60):
-    ret, out, err = run(b, args + LIGHT, timeout=timeout)
+    # Exercise realistic compute in the short mixed-mode runs. ISA-specific
+    # regression coverage is provided by single-job and golden checksum tests.
+    isa = [] if "decompress" in args else ["--isa", "scalar-sim"]
+    ret, out, err = run(b, args + LIGHT + isa, timeout=timeout)
     ok = ret == 0 and re.search(r"Errors: 0 \(CPU 0, RAM 0, I/O 0\)", out) is not None
     check(ok, name, out + err)
     return out

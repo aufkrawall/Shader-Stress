@@ -106,7 +106,7 @@ SRC_COMMON = [
 # build's ISA level before the CRT and static constructors run.
 GUARDED_CPUS = ("x86_64_v3", "x86_64_v4")
 GUARD_ENTRY = "ShaderStressGuardedEntry"
-SRC_FILES_WINDOWS = SRC_COMMON + ["src/app/Gui.cpp"]
+SRC_FILES_WINDOWS = SRC_COMMON + ["src/app/Gui.cpp", "src/app/GuiRunControls.cpp"]
 SRC_FILES_UNIX = SRC_COMMON + ["src/app/TerminalUtils.cpp"]
 
 APP_VERSION_TEXT, APP_VERSION_MAJOR, APP_VERSION_MINOR, APP_VERSION_PATCH = load_version()

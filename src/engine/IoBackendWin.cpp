@@ -5,13 +5,15 @@
 
 #ifdef PLATFORM_WINDOWS
 namespace {
+constexpr DWORD kScratchShare = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 class WinBackend final : public IoBackend {
 public:
   ~WinBackend() override { Close(); }
 
   bool CreatePatternFile(const std::wstring &path) override {
-    create_ = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
-                          FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    create_ = CreateFileW(path.c_str(), GENERIC_WRITE | DELETE, kScratchShare, nullptr, CREATE_NEW,
+                          FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_SEQUENTIAL_SCAN |
+                              FILE_FLAG_DELETE_ON_CLOSE, nullptr);
     return create_ != INVALID_HANDLE_VALUE;
   }
   bool AppendChunk(const void *p, size_t len) override {
@@ -19,20 +21,17 @@ public:
     return WriteFile(create_, p, (DWORD)len, &written, nullptr) && written == len;
   }
   bool FinishCreate() override {
-    const bool ok = FlushFileBuffers(create_) != FALSE; // reads must come from the device
-    CloseHandle(create_);
-    create_ = INVALID_HANDLE_VALUE;
-    return ok;
+    // Keep the delete-on-close handle open until all I/O handles are closed.
+    return FlushFileBuffers(create_) != FALSE;
   }
 
   bool OpenUncached(const std::wstring &path, int slots, bool writable, std::wstring &mode) override {
-    const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE;
-    read_ = CreateFileW(path.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING,
+    read_ = CreateFileW(path.c_str(), GENERIC_READ, kScratchShare, nullptr, OPEN_EXISTING,
                         FILE_FLAG_NO_BUFFERING | FILE_FLAG_OVERLAPPED | FILE_FLAG_RANDOM_ACCESS, nullptr);
-    sync_ = CreateFileW(path.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING,
+    sync_ = CreateFileW(path.c_str(), GENERIC_READ, kScratchShare, nullptr, OPEN_EXISTING,
                         FILE_FLAG_NO_BUFFERING, nullptr);
     if (writable)
-      write_ = CreateFileW(path.c_str(), GENERIC_WRITE, share, nullptr, OPEN_EXISTING,
+      write_ = CreateFileW(path.c_str(), GENERIC_WRITE, kScratchShare, nullptr, OPEN_EXISTING,
                            FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH | FILE_FLAG_OVERLAPPED,
                            nullptr);
     if (read_ == INVALID_HANDLE_VALUE || sync_ == INVALID_HANDLE_VALUE ||
@@ -134,7 +133,7 @@ public:
            L" free of " + FmtBytes(total.QuadPart) + L")";
   }
 
-  void Delete(const std::wstring &path) override { DeleteFileW(path.c_str()); }
+  void Delete(const std::wstring &) override {} // the OS removes the file with its final handle
 
 private:
   struct Slot {

@@ -55,9 +55,8 @@ void FillIoChunk(uint64_t *p, uint64_t firstBlock, size_t blocks, uint64_t seed)
 }
 
 size_t VerifyIoChunk(const uint64_t *p, uint64_t firstBlock, size_t blocks, uint64_t seed,
-                     uint64_t &hash, PatternError &first) {
+                     PatternError &first) {
   size_t bad = 0;
-  uint64_t h = hash;
   for (size_t b = 0; b < blocks; ++b) {
     for (size_t w = 0; w < IO_BLOCK_SIZE / 8; ++w) {
       uint64_t got = p[b * (IO_BLOCK_SIZE / 8) + w];
@@ -67,10 +66,8 @@ size_t VerifyIoChunk(const uint64_t *p, uint64_t firstBlock, size_t blocks, uint
           first = PatternError{(firstBlock + b) * IO_BLOCK_SIZE + w * 8, exp, got};
         ++bad;
       }
-      h = (h ^ got) * 0x9E3779B97F4A7C15ull;
     }
   }
-  hash = h;
   return bad;
 }
 
@@ -158,7 +155,7 @@ struct IoStreamer::Impl {
   uint32_t sector = 4096;
   bool writable = false, writeInFlight = false;
   uint64_t writeChunk = 0, readStartTick = 0, sweepOffset = 0;
-  uint64_t rng = 1, hash = 0;
+  uint64_t rng = 1;
   int consecutiveFailures = 0;
   IoStreamStats stats;
   uint64_t sizeCount[kReadSizeCount] = {};
@@ -190,7 +187,9 @@ struct IoStreamer::Impl {
         return;
       }
       fileExists = true;
+#ifndef PLATFORM_WINDOWS
       SetCrashCleanupFile(path);
+#endif
       createStart = std::chrono::steady_clock::now();
       written = 0;
       createBuf = ScopedMem(IO_CHUNK_SIZE);
@@ -391,7 +390,6 @@ struct IoStreamer::Impl {
                 size_t bad, const PatternError &first) {
     const uint64_t firstBlock = segOff / IO_BLOCK_SIZE, blocks = segLen / IO_BLOCK_SIZE;
     const uint64_t *seg = s.buf.As<uint64_t>() + (segOff - s.offset) / 8;
-    uint64_t scratch = 0;
     PatternError retryFirst, ignored;
     const bool reread = io->ReadSync(rereadBuf.ptr, segOff, (uint32_t)segLen);
     if (fault == IoTestFault::DifferentRetry) {
@@ -399,11 +397,11 @@ struct IoStreamer::Impl {
       fault = IoTestFault::None;
     }
     const bool cleanAgain = reread && VerifyIoChunk(rereadBuf.As<uint64_t>(), firstBlock, (size_t)blocks,
-                                                    IoGenerationSeed(seed, gen), scratch, retryFirst) == 0;
+                                                    IoGenerationSeed(seed, gen), retryFirst) == 0;
     const bool sameBad = reread && !cleanAgain && std::memcmp(seg, rereadBuf.ptr, (size_t)segLen) == 0;
     const bool stale = sameBad && gen != 0 &&
-                       VerifyIoChunk(seg, firstBlock, (size_t)blocks, IoGenerationSeed(seed, gen - 1),
-                                     scratch, ignored) == 0;
+                       VerifyIoChunk(seg, firstBlock, (size_t)blocks,
+                                     IoGenerationSeed(seed, gen - 1), ignored) == 0;
     std::wstring kind;
     if (!reread) {
       ++stats.rereadFailures;
@@ -465,7 +463,7 @@ struct IoStreamer::Impl {
         PatternError first;
         const size_t bad = VerifyIoChunk(p + (at - s.offset) / 8, at / IO_BLOCK_SIZE,
                                          (size_t)((segEnd - at) / IO_BLOCK_SIZE),
-                                         IoGenerationSeed(seed, gen), hash, first);
+                                         IoGenerationSeed(seed, gen), first);
         if (bad) [[unlikely]]
           Classify(s, at, segEnd - at, chunk, gen, bad, first);
         verified += segEnd - at;
@@ -555,7 +553,9 @@ struct IoStreamer::Impl {
       if (fileExists) io->Delete(path);
     }
     if (fileExists) {
+#ifndef PLATFORM_WINDOWS
       SetCrashCleanupFile(L"");
+#endif
       fileExists = false;
     }
     slots.reset();

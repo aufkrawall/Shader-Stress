@@ -321,6 +321,13 @@ CPU/steady-only rankings as proof of a global optimum.
 
 Newest first. Copy the template.
 
+### P078 — Storage verification without an unused serial hash (unmeasured)
+
+- Date: 2026-11-21. Change: every word is compared with its expected offset and
+  generation as before. The running hash did not contribute to that verdict.
+- Scope: mixed and isolated storage tests. The per-byte dependency chain is
+  gone. Package power and verified throughput were not measured.
+
 ### P077 — I/O streamer: QD16 mixed reads, budgeted rewrites (power not measured)
 
 - Date: 2026-11-15. Type: workload realism (improvement plan E1-E4).

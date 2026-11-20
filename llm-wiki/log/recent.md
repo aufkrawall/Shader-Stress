@@ -1,5 +1,18 @@
 # Recent Changes Log
 
+## 2026-11-21 — Isolated GUI workloads
+
+- The GUI starts the selected number of workers. The workload selector can
+  use the existing mode buttons or choose decompression, shader compilation,
+  storage, or RAM alone. Controls apply before Start.
+- Isolated I/O workers own separate scratch files and queues. They split the
+  configured file size and the aggregate rewrite budget. Windows uses
+  delete-on-close for cleanup after crashes. Isolated RAM workers split a
+  memory budget captured before allocation. Setup failures report incomplete
+  coverage and park the affected worker.
+- Storage verification checks each word against its offset and generation.
+  The unused serial hash has been removed. Power effect remains unmeasured.
+
 ## 2026-11-20 — Decode-only diagnostics
 
 - `--mode decompress` selects every worker or one physical core with

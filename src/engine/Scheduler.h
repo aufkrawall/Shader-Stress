@@ -10,6 +10,7 @@ WorkerRole WaitForRole(int workerIdx, const Worker &w, uint32_t *admittedGen);
 void StartWorkerThreads();
 // Terminates, wakes and joins all worker threads (and aux testers).
 void StopWorkerPool();
+void WaitForAssignmentChange(const Worker &worker, uint32_t generation);
 
 // Interruptible pacing sleep for load patterns; returns false when the
 // current mode loop must exit (stop/quit/mode change).

@@ -44,6 +44,10 @@ bottom of this page.
 
 ### Windows GUI
 
+Choose **Workload** to run only decompression, shader compilation, I/O stress,
+or RAM stress. Choose **Threads** before starting. **Use selected mode** keeps
+the selected Dynamic, Steady, Benchmark, or Core Cycle behavior.
+
 Run `ShaderStress.exe` from Explorer or a shortcut with no arguments.
 
 ### Windows CLI

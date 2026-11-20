@@ -89,6 +89,31 @@ void TestSlotPlanner(SelfCheckFn check) {
           }
   }
   Check(ok, "slots: planner sweep (no oversubscription, aux only dropped when short)", bad);
+
+  struct CheckMode {
+    RunMode mode;
+    WorkerRole role;
+  };
+  for (const CheckMode mode : {CheckMode{MODE_DECOMPRESS, WorkerRole::Decompress},
+                               CheckMode{MODE_COMPILE, WorkerRole::Compute},
+                               CheckMode{MODE_STORAGE, WorkerRole::Stream},
+                               CheckMode{MODE_RAM, WorkerRole::Ram}}) {
+    bool exact = true;
+    for (int count : {1, 2, 16, 257, 4096}) {
+      WorkAssignment isolated = PlanIsolatedWork(mode.mode, count);
+      isolated.paused = true;
+      const WorkAssignment decoded = WorkAssignment::Unpack(isolated.Pack());
+      exact &= decoded.paused && decoded.Active() == count && RoleOf(count, decoded) == WorkerRole::Idle;
+      for (int idx = 0; idx < count; ++idx)
+        exact &= RoleOf(idx, decoded) == mode.role &&
+                 RamTesterIndexOf(idx, decoded) == (mode.role == WorkerRole::Ram ? idx : -1);
+    }
+    Check(exact, "slots: isolated workload uses exactly the requested workers", ToNarrow(GetModeName(mode.mode)));
+  }
+  const WorkAssignment pinned = PlanIsolatedWork(MODE_DECOMPRESS, 16, 7);
+  Check(pinned.Active() == 1 && RoleOf(6, pinned) == WorkerRole::Idle &&
+            RoleOf(7, pinned) == WorkerRole::Decompress && RoleOf(8, pinned) == WorkerRole::Idle,
+        "slots: explicit decode core still selects exactly one worker", Describe(pinned));
 }
 
 void TestRandomChains(SelfCheckFn check) {
@@ -241,23 +266,22 @@ void TestIoPattern(SelfCheckFn check) {
   constexpr size_t kWords = 2 * IO_BLOCK_SIZE / 8;
   std::vector<uint64_t> buf(kWords);
   FillIoChunk(buf.data(), 40, 2, 0xABC);
-  uint64_t h1 = 0, h2 = 0;
   PatternError first;
-  Check(VerifyIoChunk(buf.data(), 40, 2, 0xABC, h1, first) == 0 && h1 != 0,
+  Check(VerifyIoChunk(buf.data(), 40, 2, 0xABC, first) == 0,
         "io: clean chunk verifies");
   buf[IO_BLOCK_SIZE / 8 + 3] ^= 0x10;
-  size_t bad = VerifyIoChunk(buf.data(), 40, 2, 0xABC, h2, first);
+  size_t bad = VerifyIoChunk(buf.data(), 40, 2, 0xABC, first);
   Check(bad == 1 && first.index == 41 * IO_BLOCK_SIZE + 3 * 8 &&
             (first.expected ^ first.actual) == 0x10,
         "io: corrupted word located by file offset");
-  Check(VerifyIoChunk(buf.data(), 39, 2, 0xABC, h2, first) > 500,
+  Check(VerifyIoChunk(buf.data(), 39, 2, 0xABC, first) > 500,
         "io: misdirected read (wrong block) detected");
   // Generation tags: a rewritten chunk differs from its previous version in
   // every word, generation 0 is the created file's pattern.
   FillIoChunk(buf.data(), 40, 2, IoGenerationSeed(0xABC, 3));
   Check(IoGenerationSeed(0xABC, 0) == 0xABC &&
-            VerifyIoChunk(buf.data(), 40, 2, IoGenerationSeed(0xABC, 2), h2, first) == kWords &&
-            VerifyIoChunk(buf.data(), 40, 2, IoGenerationSeed(0xABC, 3), h2, first) == 0,
+            VerifyIoChunk(buf.data(), 40, 2, IoGenerationSeed(0xABC, 2), first) == kWords &&
+            VerifyIoChunk(buf.data(), 40, 2, IoGenerationSeed(0xABC, 3), first) == 0,
         "io: generation tag changes every word (stale data detected)");
 
   // Read size mix: 4 KiB - 1 MiB, multiples of 4 KiB, 64 KiB most common.

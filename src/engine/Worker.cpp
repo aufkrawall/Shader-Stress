@@ -82,7 +82,7 @@ void RunComputeJob(int idx, Worker &w, int lp) {
   // Revoked admission: take no job from the stream (its partner would wait).
   if (!JobAdmitted()) return;
   const int mode = g_App.mode.load(std::memory_order_relaxed);
-  const WorkloadType type = ActiveComputeWorkload();
+  const WorkloadType type = mode == MODE_COMPILE ? WL_SCALAR_SIM : ActiveComputeWorkload();
   const JobSpec spec = NextComputeJob(mode);
 
   BeginJob(type, spec.seed, spec.complexity);
@@ -201,6 +201,27 @@ void RunStreamJob(int idx, Worker &w, int lp, uint64_t &seq) {
   for (int i = 0; i < 64 && !StopRequested() && !io.Stats().disabled; ++i)
     io.Service(true);
 }
+
+bool RunStorageOnly(int idx, int count) {
+  BeginJob(JOB_WORKLOAD_STREAM, 0, 0);
+  if (!JobAdmitted()) return true;
+  // Split the configured file size and hourly write budget across the
+  // workers. Each owns its file and queue through completion and cleanup.
+  const uint64_t chunks = std::max<uint64_t>(g_RunOpts.ioBytes / IO_CHUNK_SIZE, count);
+  const uint64_t bytes = (chunks / count + ((uint64_t)idx < chunks % count)) * IO_CHUNK_SIZE;
+  const uint64_t budget = g_RunOpts.ioReadOnly ? 0 : IO_WRITE_BUDGET_PER_HOUR / count;
+  const int depth = g_RunOpts.ioDepth ? g_RunOpts.ioDepth : IO_QUEUE_DEPTH;
+  const std::wstring tag = L"io_" + std::to_wstring(idx);
+  IoStreamer io;
+  io.Configure(IoTempFilePath(tag.c_str()), bytes, Mix64(GetTick() ^ (uint64_t)idx),
+               std::max(1, depth / count + (idx < depth % count)), budget);
+  g_App.Log(L"I/O stress worker " + std::to_wstring(idx) + L"/" + std::to_wstring(count) +
+            L": " + FmtBytes(bytes) + L" scratch file");
+  while (!StopRequested() && !io.Stats().disabled) io.Service(true);
+  const bool usable = !io.Stats().disabled;
+  io.Shutdown();
+  return usable;
+}
 } // namespace
 
 void WorkerThread(int idx) {
@@ -225,13 +246,23 @@ void WorkerThread(int idx) {
     AdmitWork(role, gen);
     switch (role) {
     case WorkerRole::Compute: RunComputeJob(idx, w, lp); break;
-    case WorkerRole::Stream: RunStreamJob(idx, w, lp, decompSeq); break;
+    case WorkerRole::Stream:
+      if (g_App.mode == MODE_STORAGE) {
+        const WorkAssignment assignment = WorkAssignment::Unpack(g_App.assignment.load());
+        if (assignment.io && !RunStorageOnly(idx, assignment.io))
+          WaitForAssignmentChange(w, gen);
+      } else {
+        RunStreamJob(idx, w, lp, decompSeq);
+      }
+      break;
     case WorkerRole::Ram: {
-      const int tester = RamTesterIndexOf(
-          idx, WorkAssignment::Unpack(g_App.assignment.load(std::memory_order_acquire)));
-      // Unavailable tester (allocation failed): keep the slot busy with compute.
-      if (!RunRamTesterSlice(idx, tester, RamThreadCountFor((int)g_Workers.size())))
-        RunComputeJob(idx, w, lp);
+      const WorkAssignment assignment = WorkAssignment::Unpack(g_App.assignment.load());
+      const bool isolated = g_App.mode == MODE_RAM;
+      const int count = isolated ? assignment.ram : RamThreadCountFor((int)g_Workers.size());
+      if (!RunRamTesterSlice(idx, RamTesterIndexOf(idx, assignment), count)) {
+        if (isolated) WaitForAssignmentChange(w, gen);
+        else RunComputeJob(idx, w, lp);
+      }
       break;
     }
     default: RunDecompJob(idx, lp, decompSeq); break;

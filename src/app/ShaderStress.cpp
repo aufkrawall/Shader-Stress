@@ -173,7 +173,7 @@ int RunWindowsGui() {
   InitGDI();
 
   RECT rc = {0, 0, S(760), S(730)};
-  DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE;
+  DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VISIBLE | WS_CLIPCHILDREN;
   AdjustWindowRect(&rc, style, FALSE);
   int windowWidth = rc.right - rc.left;
   int windowHeight = rc.bottom - rc.top;

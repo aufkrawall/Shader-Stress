@@ -145,20 +145,32 @@ struct RamTester {
   }
 };
 
-RamTester s_testers[RAM_MAX_TESTERS];
+std::mutex s_testersMtx;
+std::vector<std::unique_ptr<RamTester>> s_testers;
+std::atomic<uint64_t> s_isolatedRamBytes{0};
+
+RamTester *GetRamTester(int idx, bool create) {
+  std::lock_guard<std::mutex> lock(s_testersMtx);
+  if (create && (size_t)idx >= s_testers.size()) s_testers.resize((size_t)idx + 1);
+  if ((size_t)idx >= s_testers.size()) return nullptr;
+  auto &tester = s_testers[(size_t)idx];
+  if (create && !tester) tester = std::make_unique<RamTester>();
+  return tester.get();
+}
 
 bool Allocate(RamTester &t, int idx, int count) {
-  uint64_t total = ComputeRamTestBytes();
+  const bool isolated = g_App.mode == MODE_RAM;
+  const uint64_t total = isolated ? s_isolatedRamBytes.load() : ComputeRamTestBytes();
   uint64_t share = (total / (uint64_t)std::max(1, count)) & ~(uint64_t)4095;
   if (share < (16u << 20)) {
     g_App.Log(L"RAM tester " + std::to_wstring(idx) + L": not enough free memory (" +
-              FmtBytes(share) + L"), tester disabled until released; slot runs compute jobs");
+              FmtBytes(share) + L"), coverage incomplete");
     return false;
   }
   t.mem = ScopedMem((size_t)share);
   if (!t.mem) {
     g_App.Log(L"RAM tester " + std::to_wstring(idx) + L": allocation of " + FmtBytes(share) +
-              L" failed, tester disabled until released; slot runs compute jobs");
+              L" failed, coverage incomplete");
     return false;
   }
   std::wstring lockHow;
@@ -330,6 +342,10 @@ AuxStatus GetAuxStatus() {
   return s_status;
 }
 
+void SnapshotIsolatedRamBudget() {
+  s_isolatedRamBytes = ComputeRamTestBytes();
+}
+
 void AuxStatusSetRam(int threads, uint64_t bytesDelta, uint64_t passesDelta) {
   std::lock_guard<std::mutex> lk(s_statusMtx);
   if (threads >= 0) s_status.ramThreads = threads;
@@ -349,8 +365,8 @@ void AuxStatusReset() {
 }
 
 bool RunRamTesterSlice(int workerIdx, int testerIdx, int testerCount, uint64_t maxSteps) {
-  if (testerIdx < 0 || testerIdx >= RAM_MAX_TESTERS) return true; // stale role snapshot
-  RamTester &t = s_testers[testerIdx];
+  if (testerIdx < 0 || testerIdx >= testerCount) return true; // stale role snapshot
+  RamTester &t = *GetRamTester(testerIdx, true);
   std::lock_guard<std::mutex> lk(t.mtx);
   // ReleaseAuxResources withdraws the role before taking this lock: never
   // (re)allocate for a stale role.
@@ -401,13 +417,16 @@ bool RunRamTesterSlice(int workerIdx, int testerIdx, int testerCount, uint64_t m
 }
 
 bool ReleaseRamTesters() {
+  std::lock_guard<std::mutex> testersLock(s_testersMtx);
   bool any = false;
-  for (RamTester &t : s_testers) {
+  for (size_t idx = 0; idx < s_testers.size(); ++idx) {
+    if (!s_testers[idx]) continue;
+    RamTester &t = *s_testers[idx];
     std::lock_guard<std::mutex> lk(t.mtx);
     if (t.mem && (t.progress || t.phaseIdx)) {
       // Diagnostics only: errors of the unfinished pass were reported when found.
       const uint64_t total = t.PhaseTotal();
-      g_App.Log(Fmt("RAM tester %d released mid-pass: pass %llu, ", (int)(&t - s_testers),
+      g_App.Log(Fmt("RAM tester %d released mid-pass: pass %llu, ", (int)idx,
                     (unsigned long long)t.pass) +
                 RamPhaseName(t.Phase()) +
                 Fmt(" %.0f%%, %llu MiB checked in primary verify, %llu error(s) this pass (all reported)",
@@ -434,8 +453,10 @@ bool ReleaseRamTesters() {
 }
 
 bool RamTesterCorruptForTest(int testerIdx, uint64_t wordIdx, uint64_t xorMask) {
-  if (testerIdx < 0 || testerIdx >= RAM_MAX_TESTERS) return false;
-  RamTester &t = s_testers[testerIdx];
+  if (testerIdx < 0) return false;
+  RamTester *tester = GetRamTester(testerIdx, false);
+  if (!tester) return false;
+  RamTester &t = *tester;
   std::lock_guard<std::mutex> lk(t.mtx);
   if (!t.mem || wordIdx >= t.words) return false;
   t.mem.As<uint64_t>()[wordIdx] ^= xorMask;

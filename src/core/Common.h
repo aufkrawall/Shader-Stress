@@ -186,6 +186,9 @@ enum RunMode : int {
   MODE_DYNAMIC = 2,
   MODE_CORE_CYCLE = 3,
   MODE_DECOMPRESS = 4,
+  MODE_COMPILE = 5,
+  MODE_STORAGE = 6,
+  MODE_RAM = 7,
 };
 
 struct ScopedHandle {
@@ -402,8 +405,10 @@ WorkloadType ResolveSelectedWorkload(int workloadSel);
 void ApplyWorkloadConfig(int workloadSel);
 
 // Packed work assignment so readers always observe a consistent snapshot.
-// Layout: [offset:16][comps:16][decomp:16][flags:16] (flags: bit0 io stream
-// slot, bits1-8 RAM tester slots, bit9 paused). Every role occupies one pinned
+// Layout: [offset:16][comps:16][decoder or storage count:16][flags:16].
+// Bit 0 denotes the mixed-mode stream slot, bits 1–13 hold the RAM worker
+// count, bit 14 denotes an isolated storage pool, and bit 15 denotes a pause.
+// Every role occupies one pinned
 // worker slot, in the order compute, decompress, I/O stream, RAM testers (from
 // `offset`). `paused` (dynamic load patterns): running jobs park in place and
 // resume unchanged when the pause ends, so work across load steps is verified.
@@ -411,24 +416,30 @@ struct WorkAssignment {
   int offset = 0;
   int comps = 0;
   int decomp = 0;
-  bool io = false;  // one I/O streaming worker (decompression + async verified reads)
-  int ram = 0;      // RAM tester workers (0..255)
+  int io = 0;      // one in mixed modes, or all workers in isolated storage mode
+  int ram = 0;
   bool paused = false;
 
-  int Active() const { return comps + decomp + (io ? 1 : 0) + ram; }
+  int Active() const { return comps + decomp + io + ram; }
   uint64_t Pack() const {
+    const bool parallelIo = io > 1;
     return ((uint64_t)(uint16_t)offset << 48) | ((uint64_t)(uint16_t)comps << 32) |
-           ((uint64_t)(uint16_t)decomp << 16) | (io ? 1u : 0u) |
-           ((uint64_t)(uint8_t)ram << 1) | (paused ? (1u << 9) : 0u);
+           ((uint64_t)(uint16_t)(parallelIo ? io : decomp) << 16) | (io == 1 ? 1u : 0u) |
+           ((uint64_t)(ram & 0x1FFF) << 1) | (parallelIo ? (1u << 14) : 0u) |
+           (paused ? (1u << 15) : 0u);
   }
   static WorkAssignment Unpack(uint64_t v) {
     WorkAssignment a;
     a.offset = (int)(uint16_t)(v >> 48);
     a.comps = (int)(uint16_t)(v >> 32);
-    a.decomp = (int)(uint16_t)(v >> 16);
-    a.io = (v & 1u) != 0;
-    a.ram = (int)(uint8_t)(v >> 1);
-    a.paused = (v & (1u << 9)) != 0;
+    const int sharedCount = (int)(uint16_t)(v >> 16);
+    if (v & (1u << 14)) a.io = sharedCount;
+    else {
+      a.decomp = sharedCount;
+      a.io = (int)(v & 1u);
+    }
+    a.ram = (int)((v >> 1) & 0x1FFF);
+    a.paused = (v & (1u << 15)) != 0;
     return a;
   }
   bool operator==(const WorkAssignment &o) const {
@@ -446,6 +457,7 @@ int RamTesterIndexOf(int workerIdx, const WorkAssignment &a);
 // short: >= 1 compute/decompress worker, then the I/O stream, then RAM.
 WorkAssignment PlanWork(int slots, int ramWanted, int comps, int decomp, bool io, bool ram,
                         int offset, bool noDecomp);
+WorkAssignment PlanIsolatedWork(RunMode mode, int slots, int decodeCoreSlot = -1);
 
 struct AppState {
   // Cache-line 1: Worker-Read-Hot — read by ALL worker threads every

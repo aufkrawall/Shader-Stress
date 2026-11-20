@@ -1,4 +1,5 @@
 // Gui.cpp - Windows GDI GUI, button handling, painting
+#include "app/GuiRunControls.h"
 #include "engine/AuxStress.h"
 #include "engine/BenchProof.h"
 #include "engine/Scheduler.h"
@@ -24,6 +25,8 @@ static int s_width = 0, s_height = 0;
 // Clipboard state (accessed from WM_TIMER and WM_PAINT)
 static std::wstring s_lastCopiedHash;
 static uint64_t s_clipboardNotifyTime = 0;
+
+static int s_mixedMode = MODE_DYNAMIC;
 
 // Copies the current benchmark log to the clipboard when a new hash is detected.
 // Called from the timer handler (not from WM_PAINT) to keep painting lightweight.
@@ -127,6 +130,22 @@ void CleanupGDI() {
 }
 
 LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+  if (m == WM_CREATE) {
+    CreateRunControls(h, g_Font);
+    return 0;
+  }
+  if (m == WM_COMMAND && LOWORD(w) == kWorkloadControl && HIWORD(w) == CBN_SELCHANGE &&
+      !g_App.running) {
+    g_App.mode = SelectedGuiMode(s_mixedMode);
+    g_App.Log(L"Mode changed to: " + GetModeName(g_App.mode.load()));
+    InvalidateRect(h, nullptr, FALSE);
+    return 0;
+  }
+  if (m == WM_CTLCOLORLISTBOX || m == WM_CTLCOLOREDIT || m == WM_CTLCOLORSTATIC) {
+    SetTextColor((HDC)w, RGB(225, 225, 225));
+    SetBkColor((HDC)w, RGB(40, 40, 40));
+    return (LRESULT)s_EditBrush;
+  }
   if (m == WM_DESTROY) {
     if (s_memDC)
       DeleteDC(s_memDC);
@@ -175,11 +194,12 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     };
 
     bool run = g_App.running;
+    const bool modeOptions = UsesModeWorkload();
     btn(1, run ? L"STOP" : L"START", S(10), S(10), run);
-    btn(2, L"Dynamic", S(160), S(10), g_App.mode == MODE_DYNAMIC);
-    btn(3, L"Steady", S(310), S(10), g_App.mode == MODE_STEADY);
-    btn(4, L"Benchmark", S(460), S(10), g_App.mode == MODE_BENCHMARK);
-    btn(5, L"Core Cycle", S(610), S(10), g_App.mode == MODE_CORE_CYCLE);
+    btn(2, L"Dynamic", S(160), S(10), g_App.mode == MODE_DYNAMIC, modeOptions);
+    btn(3, L"Steady", S(310), S(10), g_App.mode == MODE_STEADY, modeOptions);
+    btn(4, L"Benchmark", S(460), S(10), g_App.mode == MODE_BENCHMARK, modeOptions);
+    btn(5, L"Core Cycle", S(610), S(10), g_App.mode == MODE_CORE_CYCLE, modeOptions);
 
     int y2 = S(50);
     int sel = g_App.selectedWorkload.load();
@@ -192,15 +212,22 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 #endif
 
     // Workload selection - MAX POWER variants + Realistic
-    btn(10, L"Auto", S(10), y2, sel == WL_AUTO);
-    btn(11, L"AVX-512", S(160), y2, sel == WL_AVX512, has512);
-    btn(12, L"AVX2", S(310), y2, sel == WL_AVX2, hasAVX2);
+    btn(10, L"Auto", S(10), y2, sel == WL_AUTO, modeOptions);
+    btn(11, L"AVX-512", S(160), y2, sel == WL_AVX512, modeOptions && has512);
+    btn(12, L"AVX2", S(310), y2, sel == WL_AVX2, modeOptions && hasAVX2);
 #if defined(_M_ARM64) || defined(__aarch64__)
-    btn(13, L"NEON (Synthetic)", S(460), y2, sel == WL_SCALAR);
+    btn(13, L"NEON (Synthetic)", S(460), y2, sel == WL_SCALAR, modeOptions);
 #else
-    btn(13, L"SSE2 (Synthetic)", S(460), y2, sel == WL_SCALAR);
+    btn(13, L"SSE2 (Synthetic)", S(460), y2, sel == WL_SCALAR, modeOptions);
 #endif
-    btn(14, L"Scalar (Realistic)", S(610), y2, sel == WL_SCALAR_SIM);
+    btn(14, L"Scalar (Realistic)", S(610), y2,
+        sel == WL_SCALAR_SIM || g_App.mode == MODE_COMPILE,
+        modeOptions || g_App.mode == MODE_COMPILE);
+
+    RECT workloadLabel{S(10), S(kRunOptionsTop), S(90), S(150)};
+    RECT threadsLabel{S(367), S(kRunOptionsTop), S(434), S(150)};
+    DrawTextW(s_memDC, L"Workload", -1, &workloadLabel, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+    DrawTextW(s_memDC, L"Threads", -1, &threadsLabel, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
 
     // Second row - Checkbox for auto-stop and Verify Hash button
     int y3 = S(90);
@@ -250,7 +277,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
 
     std::wstring modeName = GetModeName(g_App.mode.load());
-    std::wstring activeISA = GetResolvedISAName(sel);
+    std::wstring activeISA = modeOptions ? GetResolvedISAName(sel) : L"—";
+    if (g_App.mode == MODE_COMPILE) activeISA = GetResolvedISAName(WL_SCALAR_SIM);
     const int patternIsa = PatternWorkloadNow();
     if (g_App.mode == MODE_DYNAMIC && patternIsa >= 0)
       activeISA = L"Auto per phase, now " + GetResolvedISAName(patternIsa);
@@ -331,12 +359,13 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (aux.ramBytes)
       part3 += L" (" + FmtBytes(aux.ramBytes) + L", " + std::to_wstring(aux.ramPasses) +
                L" passes, " + FmtBytes(vs.ramBytesVerified) + L" verified)";
-    part3 += L"\nI/O Tester: " +
-             std::wstring(g_App.ioActive ? L"ACTIVE [1 worker: decompress + async reads]" : L"Idle");
+    part3 += L"\nI/O Tester: " + std::wstring(wa.io ? L"ACTIVE" : L"Idle");
+    if (wa.io) part3 += L" [" + std::to_wstring(wa.io) +
+                        (g_App.mode == MODE_STORAGE ? L" worker(s)]" : L" worker: decode + I/O]");
     if (vs.ioBytesVerified)
       part3 += L" (" + FmtBytes(vs.ioBytesVerified) + L" verified)";
 
-    RECT tr{S(20), S(130), S(740), S(725)};
+    RECT tr{S(20), S(163), S(740), S(725)};
     DrawTextW(s_memDC, part1.c_str(), -1, &tr, DT_LEFT | DT_NOCLIP);
     RECT measure = tr;
     DrawTextW(s_memDC, part1.c_str(), -1, &measure, DT_LEFT | DT_CALCRECT);
@@ -359,7 +388,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (g_App.mode == 0 && !paintHash.empty()) {
       SetTextColor(s_memDC, RGB(120, 200, 255)); // Light blue for hash
       // Moved from 610 to 480 to give more room
-      RECT hashRect = {S(480), S(125), S(750), S(200)};
+      RECT hashRect = {S(480), S(163), S(750), S(220)};
       std::wstring hashLabel = L"Hash:\n" + paintHash;
       DrawTextW(s_memDC, hashLabel.c_str(), -1, &hashRect, DT_LEFT | DT_NOCLIP);
     }
@@ -367,7 +396,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     // Notification
     if (s_clipboardNotifyTime > 0 && (GetTickCount64() - s_clipboardNotifyTime < 5000)) {
       SetTextColor(s_memDC, RGB(80, 255, 80));
-      RECT noteRect = {S(480), S(200), S(750), S(240)};
+      RECT noteRect = {S(480), S(220), S(750), S(260)};
       DrawTextW(s_memDC, L"[Copied to Clipboard]", -1, &noteRect,
                 DT_LEFT | DT_NOCLIP);
     }
@@ -399,21 +428,24 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       auto ResetState = ResetRunState;
 
       if (clickedStart) {
-        g_App.running = !g_App.running;
-        if (g_App.running) {
+        if (!g_App.running) {
+          ApplyGuiThreadCount();
+          g_App.running = true;
           g_App.Log(L"State changed: STARTED");
           g_App.resetTimer = true; // Only reset on START
           ResetState();
           StartModeWork();
         } else {
+          g_App.running = false;
           g_App.Log(L"State changed: STOPPED");
           if (g_DynThread && g_DynThread->t.joinable())
             g_DynThread->t.join();
-          SetWork(0, 0, false, false);
-          ReleaseAuxResources();
+          StopWorkerPool();
           // Do NOT reset timer or benchmark data on stop
         }
-      } else if (newMode != -1 && newMode != g_App.mode) {
+        SyncRunControls();
+      } else if (UsesModeWorkload() && newMode != -1 && newMode != g_App.mode) {
+        s_mixedMode = newMode;
         g_App.mode = newMode;
         g_App.Log(L"Mode changed to: " + GetModeName(newMode));
 
@@ -437,7 +469,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       }
       InvalidateRect(h, nullptr, FALSE);
     }
-    if (y > S(50) && y < S(80)) {
+    if (UsesModeWorkload() && y > S(50) && y < S(80)) {
 #if defined(_M_ARM64) || defined(__aarch64__)
       bool has512 = false;
       bool hasAVX2 = false;
@@ -483,7 +515,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         g_App.autoStopBenchmark = !g_App.autoStopBenchmark;
         InvalidateRect(h, nullptr, FALSE);
       }
-      if (x > S(kIoFieldLeft) && x < S(kIoFieldRight)) {
+      if (x > S(kIoFieldLeft) && x < S(kIoFieldRight) &&
+          !(g_App.running && g_App.mode == MODE_STORAGE)) {
         ChooseIoFolder(h);
         InvalidateRect(h, nullptr, FALSE);
       }
@@ -493,6 +526,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
   }
   if (m == WM_TIMER) {
+    SyncRunControls();
     CheckCopyToClipboard(h);
     InvalidateRect(h, nullptr, FALSE);
     return 0;

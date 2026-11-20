@@ -1,6 +1,6 @@
 # Error Detection and Verification
 
-Last verified: 2026-11-20 for decompression, RAM and I/O. Stale-risk: low for implementation details. Relative detection rates on marginal hardware are unmeasured.
+Last verified: 2026-11-21 for decompression, RAM and I/O. Stale-risk: low for implementation details. Relative detection rates on marginal hardware are unmeasured.
 
 ## Summary
 
@@ -22,6 +22,12 @@ on `inf`, which masked errors.
 
 ## Workload effectiveness
 
+- On Windows, the GUI can select only decompression, shader compilation, I/O
+  or RAM and start a specified number of workers. The isolated storage pool
+  splits scratch space, queue depth (at least one slot per worker), and the
+  hourly rewrite budget. RAM-only snapshots one memory budget for all workers.
+  An unavailable isolated worker logs incomplete coverage and parks. See
+  `GuiRunControls.cpp`, `PlanIsolatedWork` and `RunStorageOnly`.
 - Prefer workloads that detect verified corruption or reproducible failures quickly and consistently. Compare the fraction of runs that detect a fault and the time to first detection over repeated runs of equal duration on known marginal configurations. Include known-good configurations to check false reports. Short smoke tests check execution and verification paths on the test host. Assess package power and workload throughput alongside detection.
 - UE5 and Oodle provide a reference for faults observed during asset loading. Use that reference to select coverage worth testing. Keep synthetic checks that improve detection or fault attribution.
 

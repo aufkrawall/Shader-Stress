@@ -89,7 +89,7 @@ void FillIoChunk(uint64_t *p, uint64_t firstBlock, size_t blocks, uint64_t seed)
 // Verifies `blocks` blocks and folds them into `hash`. Returns the mismatch
 // count; `first` receives the first mismatch (index = file byte offset).
 size_t VerifyIoChunk(const uint64_t *p, uint64_t firstBlock, size_t blocks, uint64_t seed,
-                     uint64_t &hash, PatternError &first);
+                     PatternError &first);
 
 // ---------------------------------------------------------------------------
 // RAM testers (WorkerRole::Ram)
@@ -101,6 +101,7 @@ int RamThreadCountFor(int logicalCpus);
 // Bytes the RAM testers would allocate in total right now (0 = unavailable):
 // --ram-mb, else 70% of free memory (capped at 16 GiB in dynamic mode only).
 uint64_t ComputeRamTestBytes();
+void SnapshotIsolatedRamBudget();
 // Runs RAM tester `testerIdx` (of `testerCount`) on the calling pinned worker
 // until its current pass completes or the worker's role changes. Interrupted
 // passes resume where they stopped (on whichever worker holds the role next).

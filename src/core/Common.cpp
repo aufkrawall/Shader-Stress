@@ -96,6 +96,9 @@ std::wstring GetModeName(int mode) {
   case MODE_STEADY: return L"Steady";
   case MODE_CORE_CYCLE: return L"Core Cycle";
   case MODE_DECOMPRESS: return L"Decompression";
+  case MODE_COMPILE: return L"Shader compilation";
+  case MODE_STORAGE: return L"I/O stress";
+  case MODE_RAM: return L"RAM stress";
   case MODE_DYNAMIC:
   default: return L"Dynamic";
   }

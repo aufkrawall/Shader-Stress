@@ -61,17 +61,15 @@ WorkerRole RoleOf(int workerIdx, const WorkAssignment &a) {
   rel -= a.comps;
   if (rel < a.decomp) return WorkerRole::Decompress;
   rel -= a.decomp;
-  if (a.io) {
-    if (rel == 0) return WorkerRole::Stream;
-    --rel;
-  }
+  if (rel < a.io) return WorkerRole::Stream;
+  rel -= a.io;
   if (rel < a.ram) return WorkerRole::Ram;
   return WorkerRole::Idle;
 }
 
 int RamTesterIndexOf(int workerIdx, const WorkAssignment &a) {
   if (RoleOf(workerIdx, a) != WorkerRole::Ram) return -1;
-  return workerIdx - a.offset - a.comps - a.decomp - (a.io ? 1 : 0);
+  return workerIdx - a.offset - a.comps - a.decomp - a.io;
 }
 
 WorkAssignment PlanWork(int slots, int ramWanted, int comps, int decomp, bool io, bool ram,
@@ -113,6 +111,30 @@ WorkAssignment PlanWork(int slots, int ramWanted, int comps, int decomp, bool io
   a.ram = std::clamp(free, 0, ramSlots);
   a.offset = std::clamp(offset, 0, std::max(0, slots - a.Active()));
   return a;
+}
+
+WorkAssignment PlanIsolatedWork(RunMode mode, int slots, int decodeCoreSlot) {
+  WorkAssignment a;
+  slots = std::clamp(slots, 0, 4096);
+  switch (mode) {
+  case MODE_COMPILE: a.comps = slots; break;
+  case MODE_DECOMPRESS:
+    if (decodeCoreSlot < 0) a.decomp = slots;
+    else if (decodeCoreSlot < slots) {
+      a.offset = decodeCoreSlot;
+      a.decomp = 1;
+    }
+    break;
+  case MODE_STORAGE: a.io = slots; break;
+  case MODE_RAM: a.ram = slots; break;
+  default: break;
+  }
+  return a;
+}
+
+void WaitForAssignmentChange(const Worker &worker, uint32_t generation) {
+  std::unique_lock<std::mutex> lock(s_workMtx);
+  s_workCv.wait(lock, [&] { return worker.terminate.load() || g_App.workGen.load() != generation; });
 }
 
 WorkerRole WaitForRole(int workerIdx, const Worker &w, uint32_t *admittedGen) {
@@ -228,6 +250,8 @@ void StartWorkerThreads() {
 void StopWorkerPool() {
   ReleaseAuxResources();
   {
+    std::lock_guard<std::mutex> assignmentLock(s_setWorkMtx);
+    PublishAssignment({});
     std::lock_guard<std::mutex> lk(s_workMtx);
     for (auto &w : g_Workers) w->terminate = true;
   }
@@ -338,11 +362,20 @@ void StartModeWork() {
     break;
   }
   case MODE_DECOMPRESS:
-    if (g_RunOpts.decompCore)
-      SetWork(0, 1, false, false, WorkerSlotForCoreRank(g_RunOpts.decompCore - 1));
-    else
-      SetWork(0, cpu, false, false);
+  case MODE_COMPILE:
+  case MODE_STORAGE:
+  case MODE_RAM: {
+    std::lock_guard<std::mutex> lock(s_setWorkMtx);
+    const auto mode = (RunMode)g_App.mode.load();
+    const int core = g_RunOpts.decompCore ? WorkerSlotForCoreRank(g_RunOpts.decompCore - 1) : -1;
+    if (mode == MODE_RAM) SnapshotIsolatedRamBudget();
+    const WorkAssignment a = PlanIsolatedWork(mode, cpu, core);
+    StartWorkerThreads();
+    g_App.pulsePeriod = 0;
+    g_App.pulseOn = 0;
+    PublishAssignment(a);
     break;
+  }
   case MODE_BENCHMARK:
   default: {
     for (int i = 0; i < 3; ++i) g_App.benchRates[i] = 0;
