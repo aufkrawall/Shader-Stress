@@ -23,6 +23,7 @@ inline uint64_t IoWord(uint64_t block, size_t word, uint64_t seed) {
 constexpr int kMaxReadFailures = 8; // consecutive failures before giving up
 constexpr uint16_t kGenUnknown = 0xFFFF; // chunk content unknown: not verified until rewritten
 constexpr size_t kBlocksPerGenChunk = IO_GEN_CHUNK / IO_BLOCK_SIZE;
+constexpr uint32_t kSweepRequest = 256 * 1024;
 
 // Read sizes and their weights (percent): 64 KiB most common, a tail of
 // small and large requests as in asset streaming.
@@ -135,7 +136,7 @@ struct IoStreamer::Impl {
     ScopedMem buf{0};
     uint64_t offset = 0;
     uint32_t len = 0;
-    bool busy = false, write = false;
+    bool busy = false, write = false, readback = false, sweep = false;
     uint64_t chunk = 0; // write: chunk index and the generation it carries
     uint16_t gen = 0;
   };
@@ -152,11 +153,11 @@ struct IoStreamer::Impl {
   // Read phase
   std::unique_ptr<Slot[]> slots; // fixed addresses: transfers reference them
   int slotCount = 0;
-  ScopedMem rereadBuf{0};
+  ScopedMem rereadBuf{0}, writeBuf{0};
   std::vector<uint16_t> gens; // generation on the device per IO_GEN_CHUNK
   uint32_t sector = 4096;
   bool writable = false, writeInFlight = false;
-  uint64_t writeChunk = 0, readStartTick = 0;
+  uint64_t writeChunk = 0, readStartTick = 0, sweepOffset = 0;
   uint64_t rng = 1, hash = 0;
   int consecutiveFailures = 0;
   IoStreamStats stats;
@@ -234,8 +235,9 @@ struct IoStreamer::Impl {
       }
     }
     rereadBuf = ScopedMem(IO_MAX_REQUEST);
-    if (!rereadBuf) {
-      Disable(L"re-read buffer allocation failed");
+    if (writable) writeBuf = ScopedMem(IO_GEN_CHUNK);
+    if (!rereadBuf || (writable && !writeBuf)) {
+      Disable(L"write or re-read buffer allocation failed");
       return;
     }
     gens.assign((size_t)(bytes / IO_GEN_CHUNK), 0);
@@ -270,7 +272,8 @@ struct IoStreamer::Impl {
     if (!writable || writeInFlight || writesPaused) return false;
     if (budgetPerHour == IO_WRITE_UNLIMITED) return true;
     const double ms = (double)(GetTick() - readStartTick);
-    return (double)(stats.writeBytes + IO_GEN_CHUNK) <= ms * (double)budgetPerHour / 3600000.0;
+    return (double)(stats.writeBytesIssued + IO_GEN_CHUNK) <=
+           ms * (double)budgetPerHour / 3600000.0;
   }
 
   bool TryIssueWrite(int i) {
@@ -281,7 +284,7 @@ struct IoStreamer::Impl {
       if (OverlapsPendingRead(off, IO_GEN_CHUNK)) continue; // a read would see half of it
       const uint16_t old = gens[c];
       const uint16_t gen = old == kGenUnknown ? 1 : (uint16_t)((old + 1) % kGenUnknown);
-      uint64_t *p = s.buf.As<uint64_t>();
+      uint64_t *p = writeBuf.As<uint64_t>();
       uint16_t dataGen = gen;
       if (fault == IoTestFault::LoseNextWrite && old != kGenUnknown) {
         dataGen = old; // the device "keeps" the old data: a lost write
@@ -296,12 +299,14 @@ struct IoStreamer::Impl {
       }
       s.busy = true;
       s.write = true;
+      s.readback = s.sweep = false;
       s.offset = off;
       s.len = (uint32_t)IO_GEN_CHUNK;
       s.chunk = c;
       s.gen = gen;
       writeInFlight = true;
       writeChunk = c;
+      stats.writeBytesIssued += s.len;
       io->Submit(i, p, off, s.len, true);
       return true;
     }
@@ -319,6 +324,7 @@ struct IoStreamer::Impl {
       if (writeInFlight && off < wOff + IO_GEN_CHUNK && wOff < off + len) continue;
       s.busy = true;
       s.write = false;
+      s.readback = s.sweep = false;
       s.offset = off;
       s.len = (uint32_t)len;
       io->Submit(i, s.buf.ptr, off, s.len, false);
@@ -327,17 +333,41 @@ struct IoStreamer::Impl {
     // Every pick hit the chunk being written: the slot stays idle until the next step.
   }
 
+  bool IssueSweep(int i) {
+    Slot &s = slots[i];
+    const uint64_t len = std::min<uint64_t>(kSweepRequest, bytes - sweepOffset);
+    const uint64_t wOff = writeChunk * IO_GEN_CHUNK;
+    if (writeInFlight && sweepOffset < wOff + IO_GEN_CHUNK && wOff < sweepOffset + len)
+      return false;
+    s.busy = s.sweep = true;
+    s.write = s.readback = false;
+    s.offset = sweepOffset;
+    s.len = (uint32_t)len;
+    sweepOffset += len;
+    if (sweepOffset == bytes) sweepOffset = 0;
+    io->Submit(i, s.buf.ptr, s.offset, s.len, false);
+    return true;
+  }
+
   void Issue(int i) {
+    // Keep one lane for deterministic coverage. With a single slot,
+    // alternate the sweep with the normal random read / rewrite lane.
+    if (i == 0 && (slotCount > 1 || !slots[i].sweep) && IssueSweep(i)) return;
     if (WriteAllowed() && TryIssueWrite(i)) return;
     IssueRead(i);
   }
 
-  void FinishWrite(Slot &s, bool ok) {
-    writeInFlight = false;
-    if (!ok) {
+  std::wstring TransferDetail(const Slot &s, const IoCompletion &done) {
+    return L" at offset " + FmtHex64(s.offset) + L" (" + std::to_wstring(done.transferred) +
+           L"/" + std::to_wstring(s.len) + L" bytes, OS error " + std::to_wstring(done.nativeError) + L")";
+  }
+
+  void FinishWrite(Slot &s, const IoCompletion &done) {
+    if (!done.ok) {
+      writeInFlight = false;
       ++stats.writeFailures;
       gens[s.chunk] = kGenUnknown; // partially written: not verifiable until rewritten
-      ReportHardwareError(ErrorSource::Io, -1, L"write failed at offset " + FmtHex64(s.offset));
+      ReportHardwareError(ErrorSource::Io, -1, L"write failed" + TransferDetail(s, done));
       if (++consecutiveFailures >= kMaxReadFailures)
         Disable(std::to_wstring(kMaxReadFailures) + L" consecutive I/O failures");
       return;
@@ -346,6 +376,12 @@ struct IoStreamer::Impl {
     gens[s.chunk] = s.gen;
     ++stats.writes;
     stats.writeBytes += s.len;
+    // Reuse the slot only after the write has completed, keeping the write
+    // buffer separate from the verification read. Serialize the next write
+    // until this read-back has completed.
+    s.busy = s.readback = true;
+    s.write = false;
+    io->Submit(done.slot, s.buf.ptr, s.offset, s.len, false);
   }
 
   // A verified segment (one generation chunk of a read) mismatched: re-read
@@ -356,25 +392,35 @@ struct IoStreamer::Impl {
     const uint64_t firstBlock = segOff / IO_BLOCK_SIZE, blocks = segLen / IO_BLOCK_SIZE;
     const uint64_t *seg = s.buf.As<uint64_t>() + (segOff - s.offset) / 8;
     uint64_t scratch = 0;
-    PatternError ignored;
+    PatternError retryFirst, ignored;
     const bool reread = io->ReadSync(rereadBuf.ptr, segOff, (uint32_t)segLen);
+    if (fault == IoTestFault::DifferentRetry) {
+      if (reread) rereadBuf.As<uint64_t>()[0] ^= 1;
+      fault = IoTestFault::None;
+    }
     const bool cleanAgain = reread && VerifyIoChunk(rereadBuf.As<uint64_t>(), firstBlock, (size_t)blocks,
-                                                    IoGenerationSeed(seed, gen), scratch, ignored) == 0;
-    const bool stale = gen != 0 && gen != kGenUnknown &&
+                                                    IoGenerationSeed(seed, gen), scratch, retryFirst) == 0;
+    const bool sameBad = reread && !cleanAgain && std::memcmp(seg, rereadBuf.ptr, (size_t)segLen) == 0;
+    const bool stale = sameBad && gen != 0 &&
                        VerifyIoChunk(seg, firstBlock, (size_t)blocks, IoGenerationSeed(seed, gen - 1),
                                      scratch, ignored) == 0;
     std::wstring kind;
     if (!reread) {
+      ++stats.rereadFailures;
       kind = L"re-read failed";
     } else if (cleanAgain) {
       ++stats.transientMismatches;
       kind = L"re-read clean: transient (transfer or buffer error)";
     } else if (stale) {
       ++stats.staleMismatches;
-      kind = L"stale: the device returned the previous generation (lost write)";
-    } else {
+      kind = L"stale: both reads returned the previous generation";
+    } else if (sameBad) {
       ++stats.persistentMismatches;
-      kind = L"re-read same: persistent (data wrong on the device)";
+      kind = L"re-read reproduced the same bad bytes";
+    } else {
+      ++stats.changedMismatches;
+      kind = L"re-read returned different bad bytes at offset " + FmtHex64(retryFirst.index) +
+             L" (got " + FmtHex64(retryFirst.actual) + L")";
     }
     const bool quarantine = !cleanAgain;
     if (quarantine) {
@@ -391,19 +437,24 @@ struct IoStreamer::Impl {
     AddHardwareErrors(ErrorSource::Io, -1, bad - 1);
   }
 
-  void FinishRead(Slot &s, bool ok) {
-    if (!ok) {
+  void FinishRead(Slot &s, const IoCompletion &done) {
+    if (s.readback) writeInFlight = false;
+    const bool firstSweep = s.sweep && stats.sweeps == 0;
+    if (s.sweep && s.offset + s.len == bytes) ++stats.sweeps;
+    if (!done.ok) {
       ++stats.readFailures;
-      ReportHardwareError(ErrorSource::Io, -1, L"read failed at offset " + FmtHex64(s.offset));
+      ReportHardwareError(ErrorSource::Io, -1,
+                          std::wstring(s.readback ? L"write read-back failed" : L"read failed") +
+                              TransferDetail(s, done));
       if (++consecutiveFailures >= kMaxReadFailures)
         Disable(std::to_wstring(kMaxReadFailures) + L" consecutive I/O failures");
       return;
     }
     consecutiveFailures = 0;
     uint64_t *p = s.buf.As<uint64_t>();
-    if (fault == IoTestFault::CorruptNextRead) {
+    if (fault == IoTestFault::CorruptNextRead || fault == IoTestFault::DifferentRetry) {
       p[s.len / 16] ^= 1ull << 5; // after the transfer: the device copy stays intact
-      fault = IoTestFault::None;
+      if (fault == IoTestFault::CorruptNextRead) fault = IoTestFault::None;
     }
     uint64_t verified = 0;
     for (uint64_t at = s.offset; at < s.offset + s.len;) {
@@ -424,6 +475,8 @@ struct IoStreamer::Impl {
       at = segEnd;
     }
     CountIoVerified(verified);
+    if (firstSweep) stats.firstSweepVerified += verified;
+    if (s.readback && verified == s.len) ++stats.writeReadbacks;
     ++stats.reads;
     stats.readBytes += s.len;
     for (int k = 0; k < kReadSizeCount; ++k)
@@ -443,8 +496,8 @@ struct IoStreamer::Impl {
     for (int k = 0; k < n && phase == Phase::Read; ++k) {
       Slot &s = slots[done[k].slot];
       s.busy = false;
-      if (s.write) FinishWrite(s, done[k].ok);
-      else FinishRead(s, done[k].ok);
+      if (s.write) FinishWrite(s, done[k]);
+      else FinishRead(s, done[k]);
     }
     if (phase != Phase::Read) return; // disabled while processing
     if (busy && n == 0) ++stats.pendingCalls;
@@ -459,10 +512,14 @@ struct IoStreamer::Impl {
            std::to_wstring(stats.writes) + L" rewrites (" + FmtBytes(stats.writeBytes) + L", " +
            FmtBudget(budgetPerHour) +
            Fmt("), read failures %llu, write failures %llu, mismatches transient %llu / stale %llu / "
-               "persistent %llu, quarantined chunks %llu",
+               "persistent %llu / different on retry %llu / retry failed %llu, quarantined chunks %llu",
                (unsigned long long)stats.readFailures, (unsigned long long)stats.writeFailures,
                (unsigned long long)stats.transientMismatches, (unsigned long long)stats.staleMismatches,
-               (unsigned long long)stats.persistentMismatches, (unsigned long long)stats.quarantinedChunks);
+               (unsigned long long)stats.persistentMismatches, (unsigned long long)stats.changedMismatches,
+               (unsigned long long)stats.rereadFailures, (unsigned long long)stats.quarantinedChunks) +
+           L", first sweep checked " + FmtBytes(stats.firstSweepVerified) + L" of " + FmtBytes(bytes) +
+           L", rewrites checked " + std::to_wstring(stats.writeReadbacks) +
+           L", write attempts " + FmtBytes(stats.writeBytesIssued);
   }
 
   void MaybeLog() {
@@ -505,6 +562,7 @@ struct IoStreamer::Impl {
     slotCount = 0;
     createBuf = ScopedMem(0);
     rereadBuf = ScopedMem(0);
+    writeBuf = ScopedMem(0);
     writeInFlight = false;
   }
 };
@@ -542,7 +600,9 @@ void IoStreamer::Shutdown(bool quiet) {
   if (m.phase == Impl::Phase::Idle) return;
   const bool wasActive = m.phase != Impl::Phase::Disabled;
   m.CloseAll();
-  if (!quiet && wasActive) {
+  if (!quiet && m.stats.reads == 0)
+    g_App.Log(L"I/O coverage incomplete: no completed reads were checked.");
+  if (!quiet && (wasActive || m.stats.reads != 0)) {
     const double sec = m.readStartTick ? (double)(GetTick() - m.readStartTick) / 1000.0 : 0.0;
     g_App.Log(L"I/O streamer: stopped after " + m.Counters() + L"; read sizes " + m.SizeMix() +
               Fmt("; %.0f reads/s, %.0f MiB/s over %.1f s", sec > 0 ? (double)m.stats.reads / sec : 0.0,

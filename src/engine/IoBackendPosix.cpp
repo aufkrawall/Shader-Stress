@@ -113,7 +113,7 @@ public:
 #endif
     // Synchronous transfer (fallback mode or a full AIO queue); Reap reports it.
     const ssize_t got = write ? pwrite(fd_, buf, len, (off_t)offset) : pread(fd_, buf, len, (off_t)offset);
-    s.ok = got == (ssize_t)len;
+    s.SetResult(got, got < 0 ? errno : 0);
     s.done = true;
     EvictIfCached(offset, len);
   }
@@ -132,7 +132,7 @@ public:
       for (long k = 0; k < got; ++k) {
         const int i = (int)ev[k].data;
         if (i < 0 || i >= count_ || !slots_[i].pending) continue;
-        slots_[i].ok = ev[k].res == (int64_t)slots_[i].len;
+        slots_[i].SetResult(ev[k].res, ev[k].res < 0 ? (int)-ev[k].res : 0);
         out[n++] = Finish(i);
       }
     }
@@ -140,8 +140,10 @@ public:
     if (async_) {
       for (int i = 0; i < count_ && n < max; ++i) {
         Slot &s = slots_[i];
-        if (!s.pending || s.done || aio_error(&s.cb) == EINPROGRESS) continue;
-        s.ok = aio_return(&s.cb) == (ssize_t)s.len;
+        if (!s.pending || s.done) continue;
+        const int error = aio_error(&s.cb);
+        if (error == EINPROGRESS) continue;
+        s.SetResult(aio_return(&s.cb), error);
         out[n++] = Finish(i);
       }
       if (n == 0 && wait && inFlight_ > 0) {
@@ -151,8 +153,10 @@ public:
             oldest = i;
         if (oldest >= 0) {
           const aiocb *list[1] = {&slots_[oldest].cb};
-          while (aio_error(&slots_[oldest].cb) == EINPROGRESS) aio_suspend(list, 1, nullptr);
-          slots_[oldest].ok = aio_return(&slots_[oldest].cb) == (ssize_t)slots_[oldest].len;
+          Slot &s = slots_[oldest];
+          int error;
+          while ((error = aio_error(&s.cb)) == EINPROGRESS) aio_suspend(list, 1, nullptr);
+          s.SetResult(aio_return(&s.cb), error);
           out[n++] = Finish(oldest);
         }
       }
@@ -255,9 +259,14 @@ public:
 
 private:
   struct Slot {
-    bool pending = false, done = false, ok = false, write = false;
+    bool pending = false, done = false, write = false;
     uint32_t len = 0;
     uint64_t seq = 0;
+    uint32_t nativeError = 0, transferred = 0;
+    void SetResult(int64_t result, int error) {
+      nativeError = error > 0 ? (uint32_t)error : 0;
+      transferred = result > 0 ? (uint32_t)result : 0;
+    }
 #if defined(PLATFORM_LINUX)
     iocb cb{};
 #elif defined(PLATFORM_MACOS)
@@ -266,9 +275,10 @@ private:
   };
 
   IoCompletion Finish(int i) {
-    slots_[i].pending = false;
+    Slot &s = slots_[i];
+    s.pending = false;
     --inFlight_;
-    return IoCompletion{i, slots_[i].ok};
+    return IoCompletion{i, !s.nativeError && s.transferred == s.len, s.nativeError, s.transferred};
   }
 
   void EvictIfCached(uint64_t offset, uint32_t len) {

@@ -1,5 +1,17 @@
 # Recent Changes Log
 
+## 2026-11-20 — RAM and storage fault evidence
+
+- RAM verification retains first-read differences by word within a block.
+  A retry at a different word can no longer mask the original offset.
+  Ascending passes begin checking the first written regions after a 32 MiB
+  gap and finish the tail in the normal verify phase.
+- The storage tester checks the whole file in order on one lane alongside
+  the random reads. It charges attempted rewrites to the byte budget and
+  queues readback of each completed rewrite in a separate buffer. Native
+  transfer errors, repeatable corruption and changed corruption on retry
+  have distinct evidence. Targeted regression cases live in `SelfTestAux.cpp`.
+
 ## 2026-11-15 — Improvement plan batch 4: I/O streamer rework (E1-E4)
 
 - `IoStress.cpp` rewritten around `IoBackend` (`IoBackendWin.cpp`, `IoBackendPosix.cpp`):

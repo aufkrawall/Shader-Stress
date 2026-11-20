@@ -65,7 +65,8 @@ public:
     s.seq = issued_++;
     const HANDLE h = write ? write_ : read_;
     const BOOL started = write ? WriteFile(h, buf, len, nullptr, &s.ov) : ReadFile(h, buf, len, nullptr, &s.ov);
-    s.failed = !started && GetLastError() != ERROR_IO_PENDING;
+    const DWORD error = started ? ERROR_SUCCESS : GetLastError();
+    s.issueError = error == ERROR_IO_PENDING ? ERROR_SUCCESS : error;
     ++inFlight_;
   }
 
@@ -73,7 +74,7 @@ public:
     int n = 0;
     for (int i = 0; i < count_ && n < max; ++i) {
       Slot &s = slots_[i];
-      if (!s.pending || (!s.failed && !HasOverlappedIoCompleted(&s.ov))) continue;
+      if (!s.pending || (!s.issueError && !HasOverlappedIoCompleted(&s.ov))) continue;
       out[n++] = Finish(i, false);
     }
     if (n == 0 && wait && inFlight_ > 0) {
@@ -138,7 +139,8 @@ public:
 private:
   struct Slot {
     OVERLAPPED ov{};
-    bool pending = false, failed = false, write = false;
+    bool pending = false, write = false;
+    DWORD issueError = ERROR_SUCCESS;
     uint32_t len = 0;
     uint64_t seq = 0;
   };
@@ -147,10 +149,12 @@ private:
     Slot &s = slots_[i];
     DWORD got = 0;
     const HANDLE h = s.write ? write_ : read_;
-    const bool ok = !s.failed && GetOverlappedResult(h, &s.ov, &got, wait ? TRUE : FALSE) && got == s.len;
+    DWORD error = s.issueError;
+    if (!error && !GetOverlappedResult(h, &s.ov, &got, wait ? TRUE : FALSE))
+      error = GetLastError();
     s.pending = false;
     --inFlight_;
-    return IoCompletion{i, ok};
+    return IoCompletion{i, !error && got == s.len, (uint32_t)error, (uint32_t)got};
   }
 
   // Logical sector of the volume (unbuffered I/O alignment), 4 KiB to 64 KiB

@@ -20,11 +20,10 @@ struct PatternError {
   uint64_t index = 0;     // word index within the verified region
   uint64_t expected = 0;
   uint64_t actual = 0;
-  // Transient read error: the first read of a verify block differed, the
-  // re-read of that block was clean. `index` is the block's first word,
-  // `expected` is 0 and `actual` holds the flipped-bit mask (OR of the first
-  // read's differences), so expected ^ actual still shows the flipped bits.
+  // A transient record retains the first observation at this exact word.
+  // transientMask identifies the bits that did not recur at that word.
   bool transient = false;
+  uint64_t transientMask = 0;
 };
 
 // Writes PatternWord(base + i, seed) ^ invert to p[0..n).
@@ -41,13 +40,9 @@ void FillPatternMode(uint64_t *p, size_t n, uint64_t base, uint64_t seed, uint64
 // a block with a difference is re-read word by word.
 constexpr size_t RAM_VERIFY_BLOCK_WORDS = 4096 / sizeof(uint64_t);
 // Verifies p[0..n); returns the error count and records up to maxRecords.
-// Every mismatching word of the re-read is one error. Bits that differed in
-// the first read but not in the re-read are one extra transient error per
-// block (PatternError::transient): a fault in the load path that a single
-// read can show and the re-read does not (the re-read usually hits the cache,
-// so it separates core/cache-to-register faults from data really stored
-// wrong). `rescan` (default: p) is the memory the re-read uses; only the
-// self-test passes a different buffer, to inject a one-read fault.
+// A mismatching word of the re-read is one error. At each word, bits seen
+// only on the first read count as a separate transient error. `rescan`
+// (default: p) lets the self-test supply a different re-read buffer.
 size_t VerifyPattern(const uint64_t *p, size_t n, uint64_t base, uint64_t seed,
                      uint64_t invert, PatternError *records, size_t maxRecords,
                      size_t *recorded, const uint64_t *rescan = nullptr);
@@ -133,13 +128,16 @@ constexpr uint64_t IO_WRITE_UNLIMITED = ~0ull;   // self-test: rewrite whenever 
 struct IoStreamStats {
   uint64_t reads = 0, readBytes = 0;   // verified reads
   uint64_t writes = 0, writeBytes = 0; // 64 KiB chunk rewrites
+  uint64_t writeBytesIssued = 0, writeReadbacks = 0;
+  uint64_t firstSweepVerified = 0, sweeps = 0;
   uint64_t serviceCalls = 0;   // Service() calls in the read phase
   uint64_t pendingCalls = 0;   // ... that found every transfer still in flight (device-bound)
   uint64_t drainedCalls = 0;   // ... that found every transfer complete (service too rare)
   uint64_t readFailures = 0, writeFailures = 0;
   uint64_t transientMismatches = 0;  // re-read clean (transfer / buffer error)
-  uint64_t staleMismatches = 0;      // the previous generation came back (lost write)
-  uint64_t persistentMismatches = 0; // re-read wrong as well (data wrong on the device)
+  uint64_t staleMismatches = 0;      // both reads returned the previous generation
+  uint64_t persistentMismatches = 0; // both reads returned the same wrong data
+  uint64_t changedMismatches = 0, rereadFailures = 0;
   uint64_t quarantinedChunks = 0;    // excluded from verification until rewritten
   uint64_t skippedBytes = 0;         // read bytes of excluded chunks (not verified)
   uint32_t sectorSize = 0;     // alignment in use (queried)
@@ -151,7 +149,7 @@ struct IoStreamStats {
 // Self-test fault injection: the next completed read is corrupted after the
 // transfer; the next rewrite keeps the old data (lost write) or writes one
 // wrong word. After a write fault no further rewrites start until resumed.
-enum class IoTestFault { None, CorruptNextRead, LoseNextWrite, CorruptNextWrite };
+enum class IoTestFault { None, CorruptNextRead, DifferentRetry, LoseNextWrite, CorruptNextWrite };
 
 // Pattern generations: a chunk rewritten with generation g holds
 // PatternWord(..., IoGenerationSeed(seed, g)); generation 0 = created file.

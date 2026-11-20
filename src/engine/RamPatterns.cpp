@@ -56,32 +56,50 @@ size_t VerifyPattern(const uint64_t *p, size_t n, uint64_t base, uint64_t seed,
     if (records && recorded && *recorded < maxRecords) records[(*recorded)++] = e;
   };
   size_t bad = 0;
+  // Keep the initial observation by word, without spilling a clean block
+  // to scratch. The hot loop can compare a whole cache line at a time.
+  uint16_t firstIndex[RAM_VERIFY_BLOCK_WORDS];
+  uint64_t firstDiff[RAM_VERIFY_BLOCK_WORDS];
   for (size_t b = 0; b < n; b += RAM_VERIFY_BLOCK_WORDS) {
     const size_t end = std::min(n, b + RAM_VERIFY_BLOCK_WORDS);
-    // Branch-free accumulation in the hot loop; only re-read a block on a hit.
-    uint64_t diff = 0;
-    for (size_t i = b; i < end; ++i)
-      diff |= p[i] ^ (PatternWord(base + i, seed) ^ invert);
-    if (diff == 0) [[likely]]
+    size_t firstCount = 0;
+    for (size_t i = b; i < end;) {
+      const size_t words = std::min<size_t>(RAM_LINE_WORDS, end - i);
+      uint64_t differences[RAM_LINE_WORDS];
+      uint64_t any = 0;
+      for (size_t j = 0; j < words; ++j) {
+        differences[j] = p[i + j] ^ (PatternWord(base + i + j, seed) ^ invert);
+        any |= differences[j];
+      }
+      if (any) [[unlikely]] {
+        for (size_t j = 0; j < words; ++j) {
+          if (!differences[j]) continue;
+          firstIndex[firstCount] = (uint16_t)(i + j - b);
+          firstDiff[firstCount++] = differences[j];
+        }
+      }
+      i += words;
+    }
+    if (firstCount == 0) [[likely]]
       continue;
     // Compiler barrier: the re-read below must load the words again instead
     // of reusing values from the accumulation loop.
     std::atomic_signal_fence(std::memory_order_seq_cst);
-    uint64_t again = 0; // bits that differ in the re-read
+    size_t first = 0;
     for (size_t i = b; i < end; ++i) {
       const uint64_t exp = PatternWord(base + i, seed) ^ invert;
       const uint64_t got = rescan[i];
       if (got != exp) {
         record(PatternError{base + i, exp, got, false});
-        again |= got ^ exp;
         ++bad;
       }
-    }
-    // Bits that only the first read saw (all of them when the re-read is
-    // clean) were a transient read error: one error for the block.
-    if (const uint64_t once = diff & ~again) {
-      record(PatternError{base + b, 0, once, true});
-      ++bad;
+      if (first < firstCount && firstIndex[first] == i - b) {
+        const uint64_t observed = firstDiff[first++];
+        if (const uint64_t once = observed & ~(got ^ exp)) {
+          record(PatternError{base + i, exp, exp ^ observed, true, once});
+          ++bad;
+        }
+      }
     }
   }
   return bad;

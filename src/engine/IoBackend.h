@@ -15,6 +15,8 @@
 struct IoCompletion {
   int slot = -1;
   bool ok = false; // full length transferred
+  uint32_t nativeError = 0; // Win32 error or errno, 0 for a short transfer
+  uint32_t transferred = 0;
 };
 
 class IoBackend {

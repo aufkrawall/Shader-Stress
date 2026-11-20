@@ -40,6 +40,7 @@ uint64_t AvailablePhysicalBytes() {
 }
 
 constexpr size_t kChunkWords = (8u << 20) / sizeof(uint64_t); // 8 MiB per step
+constexpr size_t kEarlyVerifyGap = (32u << 20) / sizeof(uint64_t);
 constexpr uint64_t kRandomBlock = 65536;                       // random reads per step
 constexpr uint64_t kInvertLines = kChunkWords / RAM_LINE_WORDS; // lines per inversion step
 constexpr size_t kMaxRecords = 8;
@@ -111,6 +112,7 @@ struct RamTester {
   RamPhase phases[kRamPhases] = {};
   int phaseCount = 0, phaseIdx = 0;
   uint64_t progress = 0;     // words (fill/verify/complement/burst), reads (random), lines (invert)
+  size_t primaryVerified = 0; // contiguous prefix checked against the original pattern
   uint64_t invertPos = 0;    // next line of the random-order inversion
   uint64_t slices = 0;       // slices that touched the current pass
   double sec[kRamPhases] = {}; // active seconds per phase kind in the current pass
@@ -127,6 +129,7 @@ struct RamTester {
     phaseCount = RamPassPhases(pass, phases);
     phaseIdx = 0;
     progress = 0;
+    primaryVerified = 0;
     invertPos = 0;
     slices = 0;
     for (double &s : sec) s = 0;
@@ -193,8 +196,9 @@ void ReportNew(RamTester &t, int idx, RamPhase found) {
                                L" offset " + FmtHex64((e.index - t.baseIndex) * 8);
     if (e.transient)
       ReportHardwareError(ErrorSource::Ram, -1,
-                          L"transient read error: " + where + L" (4 KiB block) flipped bits " +
-                              FmtHex64(e.actual) + L", re-read clean");
+                          L"transient read error: " + where + L" expected " + FmtHex64(e.expected) +
+                              L" first read " + FmtHex64(e.actual) + L", bits absent on retry " +
+                              FmtHex64(e.transientMask));
     else
       ReportHardwareError(ErrorSource::Ram, -1,
                           where + L" expected " + FmtHex64(e.expected) + L" got " +
@@ -242,6 +246,13 @@ void FinishPass(RamTester &t, int idx) {
 }
 
 // One bounded step of the current phase; returns true when the phase ended.
+void VerifyRamChunk(RamTester &t, const uint64_t *p, size_t start, uint64_t seed, uint64_t invert) {
+  const size_t n = std::min(kChunkWords, t.words - start);
+  t.errors += VerifyPattern(p + start, n, t.baseIndex + start, seed, invert,
+                            t.records, kMaxRecords, &t.recorded);
+  CountRamVerified(n * sizeof(uint64_t));
+}
+
 bool RunStep(RamTester &t, uint64_t *p, uint64_t seed, uint64_t invert) {
   const uint64_t total = t.PhaseTotal();
   switch (t.Phase()) {
@@ -260,10 +271,9 @@ bool RunStep(RamTester &t, uint64_t *p, uint64_t seed, uint64_t invert) {
   case RamPhase::Complement: {
     const size_t n = std::min<size_t>(kChunkWords, t.words - (size_t)t.progress);
     const uint64_t expectInvert = t.Phase() == RamPhase::Complement ? ~invert : invert;
-    t.errors += VerifyPattern(p + t.progress, n, t.baseIndex + t.progress, seed, expectInvert,
-                              t.records, kMaxRecords, &t.recorded);
-    CountRamVerified(n * sizeof(uint64_t));
+    VerifyRamChunk(t, p, (size_t)t.progress, seed, expectInvert);
     t.progress += n;
+    if (t.Phase() == RamPhase::Verify) t.primaryVerified = (size_t)t.progress;
     break;
   }
   case RamPhase::Random: {
@@ -361,8 +371,18 @@ bool RunRamTesterSlice(int workerIdx, int testerIdx, int testerCount, uint64_t m
   for (uint64_t step = 0; step < maxSteps && !StopRequested(); ++step) {
     const auto t0 = std::chrono::steady_clock::now();
     const size_t errorsBefore = t.errors;
-    const RamPhase ph = t.Phase();
-    const bool phaseDone = RunStep(t, p, seed, invert);
+    // On ascending passes, interleave verification of old regions with the
+    // initial fill. Keep a gap before revisiting an already written region.
+    const bool early = t.Phase() == RamPhase::Fill && RamFillFor(t.pass) == RamFill::Ascending &&
+                       t.progress - t.primaryVerified > kEarlyVerifyGap;
+    const RamPhase ph = early ? RamPhase::Verify : t.Phase();
+    bool phaseDone = false;
+    if (early) {
+      VerifyRamChunk(t, p, t.primaryVerified, seed, invert);
+      t.primaryVerified += kChunkWords;
+    } else {
+      phaseDone = RunStep(t, p, seed, invert);
+    }
     t.sec[(int)ph] += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     if (t.errors != errorsBefore) [[unlikely]]
       ReportNew(t, testerIdx, ph);
@@ -372,6 +392,7 @@ bool RunRamTesterSlice(int workerIdx, int testerIdx, int testerCount, uint64_t m
         FinishPass(t, testerIdx);
         break; // one pass per slice: the worker re-checks its role between passes
       }
+      if (t.Phase() == RamPhase::Verify) t.progress = t.primaryVerified;
     }
   }
   // An interrupted pass keeps its state: the next slice (possibly on another
@@ -389,8 +410,9 @@ bool ReleaseRamTesters() {
       g_App.Log(Fmt("RAM tester %d released mid-pass: pass %llu, ", (int)(&t - s_testers),
                     (unsigned long long)t.pass) +
                 RamPhaseName(t.Phase()) +
-                Fmt(" %.0f%%, %llu error(s) this pass (all reported)",
+                Fmt(" %.0f%%, %llu MiB checked in primary verify, %llu error(s) this pass (all reported)",
                     total ? 100.0 * (double)t.progress / (double)total : 0.0,
+                    (unsigned long long)(t.primaryVerified * sizeof(uint64_t) >> 20),
                     (unsigned long long)t.errors));
     }
     if (t.mem) {

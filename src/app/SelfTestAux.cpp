@@ -131,9 +131,9 @@ void TestTransientRead(SelfCheckFn check) {
   PatternError rec[4];
   size_t n = 0;
   size_t bad = VerifyPattern(scan.data(), scan.size(), base, seed, ~0ull, rec, 4, &n, clean.data());
-  Check(bad == 1 && n == 1 && rec[0].transient && rec[0].index == base + 1024 &&
-            (rec[0].expected ^ rec[0].actual) == ((1ull << 5) | (1ull << 63)),
-        "ram: one-read fault reported as a transient error (block offset + flipped-bit mask)",
+  Check(bad == 1 && n == 1 && rec[0].transient && rec[0].index == base + 1234 &&
+            rec[0].actual == scan[1234] && rec[0].transientMask == ((1ull << 5) | (1ull << 63)),
+        "ram: one-read fault retains the exact word, first value and flipped bits",
         std::to_string(bad) + " error(s)");
   // Fault stored in memory, plus one more bit seen only by the first read:
   // the stored word is located, the extra bit is a transient error.
@@ -145,10 +145,17 @@ void TestTransientRead(SelfCheckFn check) {
   bad = VerifyPattern(scan.data(), scan.size(), base, seed, ~0ull, rec, 4, &n, stored.data());
   Check(bad == 2 && n == 2 && !rec[0].transient && rec[0].index == base + 3000 &&
             (rec[0].expected ^ rec[0].actual) == (1ull << 9) && rec[1].transient &&
-            rec[1].index == base + (3000 / RAM_VERIFY_BLOCK_WORDS) * RAM_VERIFY_BLOCK_WORDS &&
-            rec[1].actual == (1ull << 10),
+            rec[1].index == base + 3000 && rec[1].actual == scan[3000] &&
+            rec[1].transientMask == (1ull << 10),
         "ram: stored fault located, extra first-read bits reported as transient",
         std::to_string(bad) + " error(s)");
+  scan = clean;
+  scan[2999] ^= 1ull << 9;
+  n = 0;
+  bad = VerifyPattern(scan.data(), scan.size(), base, seed, ~0ull, rec, 4, &n, stored.data());
+  Check(bad == 2 && n == 2 && rec[0].transient && rec[0].index == base + 2999 &&
+            rec[0].transientMask == (1ull << 9) && !rec[1].transient && rec[1].index == base + 3000,
+        "ram: the same bit at a different word on retry preserves both observations");
   n = 0;
   Check(VerifyPattern(clean.data(), clean.size(), base, seed, ~0ull, rec, 4, &n) == 0 && n == 0,
         "ram: clean blocks verify without a re-read error");
@@ -286,13 +293,16 @@ void TestIoStreamer(SelfCheckFn check) {
   IoStreamStats st = io.Stats();
   Check(st.ready && !st.disabled && FileExists(path), "io stream: pattern file created");
   // block = true guarantees >= 1 verified read per call: no sleeps, no timing.
-  for (int i = 0; i < 256 && io.Stats().reads < 32 && !io.Stats().disabled; ++i)
+  for (int i = 0; i < 256 && !io.Stats().disabled &&
+                  (io.Stats().reads < 32 || io.Stats().firstSweepVerified < (1u << 20)); ++i)
     io.Service(true);
   for (int i = 0; i < 4; ++i) io.Service(false); // non-blocking path with reads in flight
   st = io.Stats();
   Check(st.reads >= 32 && st.readFailures == 0 && GetVerifyStats().ioErrors == ioErrorsBefore,
         "io stream: queued uncached reads verified",
         "reads " + std::to_string(st.reads) + " failures " + std::to_string(st.readFailures));
+  Check(st.firstSweepVerified == (1u << 20) && st.sweeps >= 1,
+        "io stream: deterministic sweep checks every byte of the file");
   io.Shutdown(true); // cancels + drains in-flight reads before freeing buffers
   Check(!io.Configured() && !FileExists(path), "io stream: shutdown drains I/O and deletes file");
   io.Shutdown(true);
@@ -327,6 +337,9 @@ void TestIoStreamerWrites(SelfCheckFn check) {
             st.transientMismatches + st.staleMismatches + st.persistentMismatches == 0 &&
             GetVerifyStats().ioErrors == ioErrorsBefore,
         "io stream: generation rewrites interleaved with verified reads", describe(st));
+  Check(st.writeReadbacks + 1 >= st.writes && st.writeReadbacks <= st.writes &&
+            st.writeBytesIssued >= st.writeBytes,
+        "io stream: each completed rewrite queues a verification read before the next write");
 
   io.InjectForTest(IoTestFault::CorruptNextRead);
   for (int i = 0; i < 64 && io.Stats().transientMismatches == 0; ++i) io.Service(true);
@@ -347,6 +360,11 @@ void TestIoStreamerWrites(SelfCheckFn check) {
   st = io.Stats();
   Check(st.persistentMismatches == 1 && st.staleMismatches == 1,
         "io stream: wrong data written -> persistent", describe(st));
+  io.InjectForTest(IoTestFault::DifferentRetry);
+  for (int i = 0; i < 64 && io.Stats().changedMismatches == 0; ++i) io.Service(true);
+  st = io.Stats();
+  Check(st.changedMismatches == 1 && st.persistentMismatches == 1 && st.quarantinedChunks == 3,
+        "io stream: different corruption on retry is distinct from identical bad bytes", describe(st));
   Check(GetVerifyStats().ioErrors > ioErrorsBefore + 2, "io stream: classified mismatches count as I/O errors",
         std::to_string(GetVerifyStats().ioErrors - ioErrorsBefore));
   io.Shutdown(true);
@@ -411,6 +429,18 @@ void TestRamInterruptedPass(SelfCheckFn check) {
   Check(errorsNow() == before3 && GetAuxStatus().ramPasses == passesBefore + 2,
         "ram: odd and even passes with all write phases complete without errors",
         std::to_string(GetAuxStatus().ramPasses - passesBefore) + " passes");
+  ReleaseRamTesters();
+  AuxStatusReset();
+
+  // With six chunks, five writes leave the 32 MiB verification gap.
+  // The next step must check chunk zero while the last chunk is still unwritten.
+  g_RunOpts.ramBytes = 48ull << 20;
+  const uint64_t beforeEarly = errorsNow();
+  const bool started = RunRamTesterSlice(0, 0, 1, 5);
+  const bool injectedEarly = RamTesterCorruptForTest(0, 777, 1);
+  RunRamTesterSlice(0, 0, 1, 1);
+  Check(started && injectedEarly && errorsNow() == beforeEarly + 1 && GetAuxStatus().ramPasses == 0,
+        "ram: verifies the first chunk before the initial fill finishes");
   ReleaseRamTesters();
   AuxStatusReset();
 
