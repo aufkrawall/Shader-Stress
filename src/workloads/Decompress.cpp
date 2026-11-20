@@ -164,9 +164,19 @@ size_t LzhDecompressChunk(const uint8_t *src, size_t srcLen, uint8_t *out, size_
     if ((token & 15u) == 15u && !GetLength(ex, exEnd, ml)) return kFail;
     if (ml > (size_t)(oend - op)) return kFail;
     const uint8_t *match = op - off;
-    if (off >= 8) {
-      // Wild copy in 8-byte steps; may write up to 7 bytes past the match
-      // (inside the chunk's literal tail or the slack), overwritten later.
+    if (off >= 16 && ml >= 16) {
+      // Each source load is non-overlapping at this width, even when the
+      // match as a whole reads back bytes it just wrote. The tail writes at
+      // most 15 bytes into the literal tail or output slack.
+      uint8_t *const copyEnd = op + ml;
+      do {
+        std::memcpy(op, match, 16);
+        op += 16;
+        match += 16;
+      } while (op < copyEnd);
+      op = copyEnd;
+    } else if (off >= 8) {
+      // Shorter matches and narrower histories keep the 8-byte copy.
       uint8_t *const cpyEnd = op + ml;
       do {
         std::memcpy(op, match, 8);
@@ -174,6 +184,9 @@ size_t LzhDecompressChunk(const uint8_t *src, size_t srcLen, uint8_t *out, size_
         match += 8;
       } while (op < cpyEnd);
       op = cpyEnd;
+    } else if (off == 1) {
+      std::memset(op, *match, ml); // every emitted byte repeats the same source
+      op += ml;
     } else {
       // Overlapping short-offset match (run-length style): byte by byte.
       for (size_t i = 0; i < ml; ++i) op[i] = match[i];

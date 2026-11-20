@@ -122,6 +122,7 @@ Target version: 3.6.0 (`VERSION`).
 
 ### Improved
 
+- **Decompression and RAM hot loops** use wider copies for eligible LZ matches and fetch upcoming cache lines during random-order RAM inversion. The checks still verify the same decoded bytes and RAM patterns.
 - **RAM coverage starts during the initial fill** on large ascending passes, and the incomplete-pass report includes unique bytes checked against the initial pattern.
 - **Storage coverage** includes a deterministic sweep beside mixed random reads. Completed rewrites queue an immediate readback, and all write attempts count against the rewrite budget.
 - **Decompression workers decode like a game-asset decompressor.** Literals and match tokens are now Huffman-coded (canonical, length-limited, four interleaved streams decoded through a lookup table before the LZ stage), and each thread's 4 MiB dataset is split into 16 chunks of 256 KiB whose matches reach up to 4 MiB back into earlier chunks (24-bit offsets). Datasets mix text, binary records, float arrays and incompressible data, are regenerated every 4 jobs instead of every 32, and input and output buffers move to new alignments as they are reused. A chunk decodes in ~0.35 ms (5700X), so the I/O streamer that runs between decodes keeps most of its throughput (3-second smoke runs: 5.0-5.9 GiB read vs 5.9-6.9 GiB before). Power draw is not measured.

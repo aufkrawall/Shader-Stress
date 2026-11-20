@@ -152,6 +152,15 @@ void TestLzh(SelfCheckFn check) {
   edges &= LzhRoundtrip(rnd, rnd.size()).ok;
   Check(edges, "lzh: edge cases (empty, tiny, runs, incompressible)");
 
+  bool copyWidths = true;
+  for (size_t period : {1, 7, 8, 15, 16, 17, 33}) {
+    std::vector<uint8_t> periodic(551);
+    for (size_t i = 0; i < periodic.size(); ++i) periodic[i] = (uint8_t)(i % period);
+    const LzhRun copy = LzhRoundtrip(periodic, 163);
+    copyWidths &= copy.ok && copy.stats.matchBytes > 400;
+  }
+  Check(copyWidths, "lzh: match copies around the 8- and 16-byte overlap boundaries");
+
   // Second block = copy of the first: every match reaches into the history.
   std::vector<uint8_t> twice(2 * 40000);
   for (size_t i = 0; i < 40000; ++i) twice[i] = twice[i + 40000] = (uint8_t)((x = Mix64(x)) >> 56);

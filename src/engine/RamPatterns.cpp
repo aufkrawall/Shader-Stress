@@ -160,7 +160,24 @@ size_t InvertLinesRandomOrder(uint64_t *p, uint64_t lines, uint64_t base, uint64
   if (lines == 0) return 0;
   size_t bad = 0;
   uint64_t at = *pos % lines;
+  auto next = [lines, step](uint64_t index) {
+    index += step;
+    return index >= lines ? index - lines : index;
+  };
+  constexpr uint64_t lookahead = 4;
+  uint64_t future = at;
+  for (uint64_t i = 0; i < std::min(count, lookahead); ++i) future = next(future);
   for (uint64_t k = 0; k < count; ++k) {
+    // Fetch actual lines from the same inversion walk while earlier
+    // read/verify/write operations are still in flight.
+    if (count - k > lookahead) {
+#if defined(__x86_64__) || defined(_M_X64)
+      _mm_prefetch(reinterpret_cast<const char *>(p + future * RAM_LINE_WORDS), _MM_HINT_T0);
+#elif defined(__clang__) || defined(__GNUC__)
+      __builtin_prefetch(p + future * RAM_LINE_WORDS, 1, 3);
+#endif
+      future = next(future);
+    }
     uint64_t *w = p + at * RAM_LINE_WORDS;
     const uint64_t first = base + at * RAM_LINE_WORDS;
     for (size_t j = 0; j < RAM_LINE_WORDS; ++j) {
@@ -173,8 +190,7 @@ size_t InvertLinesRandomOrder(uint64_t *p, uint64_t lines, uint64_t base, uint64
       }
       w[j] = ~exp; // complement of what must be stored (not of what was read)
     }
-    at += step;
-    if (at >= lines) at -= lines;
+    at = next(at);
   }
   *pos = at;
   return bad;

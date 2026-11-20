@@ -1,5 +1,13 @@
 # Recent Changes Log
 
+## 2026-11-21 — Decompression copies and RAM inversion
+
+- LZ uses 16-byte copies for eligible long matches and a repeated-byte fill
+  for offset 1. Tests cover both sides of the 8- and 16-byte overlap boundaries.
+- Random RAM inversion prefetches four lines ahead in the existing
+  permutation. The verify-and-invert order and mismatch reporting are stable
+  across interrupted slices. Throughput and power effects are unmeasured.
+
 ## 2026-11-21 — Isolated GUI workloads
 
 - The GUI starts the selected number of workers. The workload selector can

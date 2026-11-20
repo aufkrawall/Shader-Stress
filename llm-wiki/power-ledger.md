@@ -321,6 +321,21 @@ CPU/steady-only rankings as proof of a global optimum.
 
 Newest first. Copy the template.
 
+### P080 — RAM inversion prefetch (unmeasured)
+
+- Date: 2026-11-21. Change: prefetch actual inversion lines four steps ahead
+  in the same coprime walk, allowing several memory requests to overlap.
+- Scope: the RAM random-order verify-and-invert phase. Verified throughput
+  and package power were not measured.
+
+### P079 — Wider LZ match copies (unmeasured)
+
+- Date: 2026-11-21. Change: use 16-byte copies for sufficiently long matches
+  with offsets of at least 16 and byte-fill for offset 1. Keep the remaining
+  overlap cases and required bounds checks.
+- Scope: the LZ match-copy stage. Decoded bytes and checksums are pinned by
+  tests. Throughput and package power were not measured.
+
 ### P078 — Storage verification without an unused serial hash (unmeasured)
 
 - Date: 2026-11-21. Change: every word is compared with its expected offset and
