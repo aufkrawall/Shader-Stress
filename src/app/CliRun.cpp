@@ -370,6 +370,8 @@ static void PrintFinalResults(const CliOptions &options) {
     if (!g_App.runPowerSamples.load()) std::cout << "CPU package power unavailable for this run.\n";
     if (v.decompPasses == 0) std::cout << "Coverage incomplete: no decompression blocks checked.\n";
   }
+  if (options.mode == MODE_STORAGE && v.ioBytesVerified == 0)
+    std::cout << "Coverage incomplete: no storage reads checked.\n";
   std::wstring cpus = FormatErrorCpus(16);
   if (!cpus.empty()) std::cout << "Error CPUs: " << ToNarrow(cpus) << "\n";
   if (g_App.mode == MODE_BENCHMARK && !options.powerWindowSeconds) {
@@ -418,7 +420,7 @@ static int RunStressCommand(const CliOptions &options, const CliEnvironment &env
     PrintCliVersion();
     std::cout << "CPU: " << ToNarrow(g_Cpu.brand) << '\n'
               << "Mode: " << ToNarrow(GetModeName(g_App.mode.load())) << '\n';
-    if (options.mode != MODE_DECOMPRESS)
+    if (options.mode != MODE_DECOMPRESS && options.mode != MODE_STORAGE)
       std::cout << "ISA: " << ToNarrow(GetResolvedISAName(g_App.selectedWorkload.load())) << '\n';
     if (g_App.maxDuration > 0)
       std::cout << "Duration: " << (unsigned long long)g_App.maxDuration.load() << "s\n";
@@ -447,6 +449,8 @@ static int RunStressCommand(const CliOptions &options, const CliEnvironment &env
   PrintFinalResults(options);
   if (WasInterrupted()) return (int)CliExitCode::Interrupted;
   if (options.mode == MODE_DECOMPRESS && !g_App.errors && !GetVerifyStats().decompPasses)
+    return (int)CliExitCode::EnvironmentError;
+  if (options.mode == MODE_STORAGE && !g_App.errors && !GetVerifyStats().ioBytesVerified)
     return (int)CliExitCode::EnvironmentError;
   return g_App.errors.load() > 0 ? (int)CliExitCode::HardwareErrors : (int)CliExitCode::Success;
 }

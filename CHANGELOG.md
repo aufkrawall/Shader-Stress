@@ -53,6 +53,8 @@ Target version: 3.6.0 (`VERSION`).
 
 ### New
 
+- **The storage-only test now streams compressed data like a game.** Workers read compressed blocks from the drive, check them as stored and unpack them straight from the transfer buffer; a wrong result is reported as a storage, RAM or CPU fault depending on where the data went bad. Raw pattern reads, the full-file sweep and rewrites continue beside it. CPU load rises from about 4% to 30% at full drive speed (about 2.4 GiB/s on a 970 EVO, Ryzen 7 5700X, 16 workers); the drive remains the limit, so a slower drive means less load. Package power not measured.
+- **`--mode storage`** runs the storage-only test from the command line (default 15 s).
 - **Package power for every run and every Dynamic phase.** All modes now report average CPU package power at the end (it used to be decode-only and benchmark), and each Dynamic phase summary in the log adds average power, effective clock and highest temperature, so a load shape that draws little power or throttles is visible. Needs admin rights and the power sensor on Windows, as before.
 - **GUI workload and thread controls** let you run only decompression, shader compilation, I/O stress, or RAM stress with a selected number of workers.
 - **Decode-only diagnostic** runs verified decompression on all selected workers or one physical core, with a reusable corpus seed, fixed-reference checks, per-stage timings, and average package power when available. Storage queue depth is adjustable with `--io-depth`.

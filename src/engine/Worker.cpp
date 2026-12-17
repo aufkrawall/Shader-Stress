@@ -3,6 +3,7 @@
 // Every role runs on its own pinned worker (one per logical CPU).
 #include "engine/AuxStress.h"
 #include "engine/BenchProof.h"
+#include "engine/IoAssets.h"
 #include "engine/RelayCheck.h"
 #include "workloads/Decompress.h"
 #include "engine/Scheduler.h"
@@ -274,11 +275,14 @@ bool RunStorageOnly(int idx, int count) {
   const uint64_t chunks = std::max<uint64_t>(g_RunOpts.ioBytes / IO_CHUNK_SIZE, count);
   const uint64_t bytes = (chunks / count + ((uint64_t)idx < chunks % count)) * IO_CHUNK_SIZE;
   const uint64_t budget = g_RunOpts.ioReadOnly ? 0 : IO_WRITE_BUDGET_PER_HOUR / count;
-  const int depth = g_RunOpts.ioDepth ? g_RunOpts.ioDepth : IO_QUEUE_DEPTH;
+  const int depth = g_RunOpts.ioDepth ? g_RunOpts.ioDepth : std::max(IO_QUEUE_DEPTH, IO_DEPTH_PER_WORKER * count);
+  // Most of the file holds compressed blocks: reading and comparing alone needs
+  // a few percent of the CPU even at the full speed of an NVMe drive.
+  const uint64_t assetBytes = g_RunOpts.noDecomp ? 0 : IoAssetBytesFor(bytes);
   const std::wstring tag = L"io_" + std::to_wstring(idx);
   IoStreamer io;
-  io.Configure(IoTempFilePath(tag.c_str()), bytes, Mix64(GetTick() ^ (uint64_t)idx),
-               std::max(1, depth / count + (idx < depth % count)), budget);
+  io.Configure(IoTempFilePath(tag.c_str()), bytes - assetBytes, Mix64(GetTick() ^ (uint64_t)idx),
+               std::max(1, depth / count + (idx < depth % count)), budget, assetBytes);
   g_App.Log(L"I/O stress worker " + std::to_wstring(idx) + L"/" + std::to_wstring(count) +
             L": " + FmtBytes(bytes) + L" scratch file");
   while (!StopRequested() && !io.Stats().disabled) io.Service(true);

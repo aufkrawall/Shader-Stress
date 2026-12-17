@@ -69,6 +69,7 @@ Run `ShaderStress.exe` from Explorer or a shortcut with no arguments.
 ShaderStress.com --mode dynamic --duration 3600
 ShaderStress.com --mode steady --isa avx2 --duration 600
 ShaderStress.com --mode decompress --threads 16 --duration 15
+ShaderStress.com --mode storage --io-path D:\ --duration 60     (read, unpack and check compressed data from drive D:)
 ShaderStress.com --mode steady --no-ram --no-io --no-decompress     (pure FP load on all threads)
 ShaderStress.com --mode corecycle --isa scalar --dwell 120          (per-core stability)
 ShaderStress.com --benchmark

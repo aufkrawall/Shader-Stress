@@ -3,6 +3,7 @@
 // streamer round trip). Single-threaded, a few MiB, well under a second.
 #include "core/Topology.h"
 #include "engine/AuxStress.h"
+#include "engine/IoAssets.h"
 #include "engine/Scheduler.h"
 #include "engine/Verification.h"
 #include "workloads/Workloads.h"
@@ -443,6 +444,131 @@ void TestIoStreamerWrites(SelfCheckFn check) {
         "io path: chosen directory used, missing directory rejected");
 }
 
+// Compressed blocks of the storage-only test: layout, checks and fault
+// attribution on a 4 MiB area in memory.
+void TestIoAssets(SelfCheckFn check) {
+  auto Check = [check](bool ok, const char *name, const std::string &detail = {}) {
+    check(ok, name, detail);
+  };
+  constexpr uint64_t kArea = 4ull << 20;
+  auto build = [&](IoAssets &a, std::vector<uint8_t> &bytes) {
+    a.Begin(kArea, 77);
+    bytes.resize((size_t)kArea);
+    bool ok = true;
+    for (size_t at = 0; at < kArea; at += IO_CHUNK_SIZE) ok &= a.Produce(bytes.data() + at, IO_CHUNK_SIZE);
+    return ok;
+  };
+  IoAssets a, twin;
+  std::vector<uint8_t> area, same;
+  bool layout = build(a, area) && build(twin, same) && area == same && a.Blocks().size() > 12;
+  uint64_t end = 0;
+  uint32_t profiles = 0;
+  size_t stored = 0;
+  bool clean = true;
+  for (size_t i = 0; i < a.Blocks().size(); ++i) {
+    const IoAssetBlock &b = a.Blocks()[i];
+    layout &= b.offset == end && b.offset % IO_BLOCK_SIZE == 0 && b.bytes % IO_BLOCK_SIZE == 0 &&
+              b.packed <= b.bytes && b.packed + IO_BLOCK_SIZE > b.bytes;
+    end = b.offset + b.bytes;
+    stored += b.bytes;
+    profiles |= 1u << (int)DecompProfileFor(b.seed, 0);
+    clean &= a.Check(i, area.data() + b.offset) == IoAssetResult::Ok;
+  }
+  Check(layout && end <= kArea && profiles == 0xF && stored < a.Blocks().size() * kDecompChunkBytes,
+        "io assets: blocks are packed back to back, reproducible and hold all data profiles",
+        std::to_string(a.Blocks().size()) + " blocks, profiles " + std::to_string(profiles));
+  Check(clean, "io assets: every block unpacks to its original data");
+
+  const IoAssetBlock b = a.Blocks()[3];
+  uint8_t *data = area.data() + b.offset;
+  const size_t word = b.packed / 16;
+  data[word * 8 + 1] ^= 0x04;
+  PatternError first;
+  const bool wrong = a.Check(3, data) == IoAssetResult::StoredWrong;
+  const size_t bad = a.Compare(3, data, first);
+  data[word * 8 + 1] ^= 0x04;
+  Check(wrong && bad == 1 && first.index == b.offset + word * 8 && (first.expected ^ first.actual) == 0x400 &&
+            a.Compare(3, data, first) == 0,
+        "io assets: a flipped stored bit is a storage error, located by regenerating the block",
+        std::to_string(bad) + " bad word(s)");
+  a.InjectForTest(IoAssetFault::DecodeOnce);
+  const IoAssetResult once = a.Check(3, data);
+  a.InjectForTest(IoAssetFault::DecodeTwice);
+  const IoAssetResult twice = a.Check(3, data);
+  a.InjectForTest(IoAssetFault::BufferFlip);
+  const IoAssetResult flipped = a.Check(3, data);
+  data[b.packed / 2] ^= 0x20;
+  Check(once == IoAssetResult::DecodeTransient && twice == IoAssetResult::DecodePersistent &&
+            flipped == IoAssetResult::BufferChanged && a.Check(3, data) == IoAssetResult::Ok,
+        "io assets: intact data unpacked wrong is a CPU fault, changed in between a memory fault");
+  Check(IoAssetBytesFor(32ull << 20) == 24ull << 20 && IoAssetBytesFor(512ull << 20) == 64ull << 20 &&
+            IoAssetBytesFor(1ull << 20) == 0 && IoAssetBytesFor(IO_CHUNK_SIZE) == 0 &&
+            IoAssetBytesFor((7ull << 20) + IO_CHUNK_SIZE) % IO_CHUNK_SIZE == 0,
+        "io assets: share of the file (three quarters, at most 64 MiB, none in tiny files)");
+}
+
+// The same through a real 4 MiB file: 1 MiB of patterns, 3 MiB of blocks.
+void TestIoAssetStreaming(SelfCheckFn check) {
+  auto Check = [check](bool ok, const char *name, const std::string &detail = {}) {
+    check(ok, name, detail);
+  };
+  const std::wstring path = IoTempFilePath(L"selftesta");
+  const JobContext savedCtx = CurrentJob();
+  CurrentJob().lp = GetTopology().cpus[0].lp; // injected CPU errors name a CPU
+  IoStreamer io;
+  io.Configure(path, 1u << 20, 0xA55E7ull, 2, IO_WRITE_UNLIMITED, 3u << 20);
+  for (int i = 0; i < 64 && !io.Stats().ready && !io.Stats().disabled; ++i) io.Service(true);
+  const VerifyStats before = GetVerifyStats();
+  auto run = [&](auto done) {
+    for (int i = 0; i < 4000 && !io.Stats().disabled && !done(io.Stats()); ++i) io.Service(true);
+    return io.Stats();
+  };
+  IoStreamStats st = run([](const IoStreamStats &s) {
+    return s.assetsUnpacked >= 2 * s.assetCount && s.writes >= 4 && s.firstSweepVerified == (1u << 20);
+  });
+  VerifyStats now = GetVerifyStats();
+  Check(st.assetCount > 8 && st.assetsUnpacked >= 2 * st.assetCount && st.writes >= 4 &&
+            st.firstSweepVerified == (1u << 20) && now.ioErrors == before.ioErrors &&
+            now.cpuErrors == before.cpuErrors && now.decompPasses - before.decompPasses >= st.assetsUnpacked,
+        "io assets: blocks are read, checked and unpacked next to sweeps and rewrites of the pattern area",
+        std::to_string(st.assetsUnpacked) + " of " + std::to_string(st.assetCount) + " blocks, writes " +
+            std::to_string(st.writes));
+
+  // A damaged transfer may hit either kind of read: repeat until a block was hit.
+  for (int i = 0; i < 200 && io.Stats().assetMismatches == 0; ++i) {
+    const uint64_t seen = io.Stats().transientMismatches;
+    io.InjectForTest(IoTestFault::CorruptNextRead);
+    run([&](const IoStreamStats &s) { return s.transientMismatches > seen; });
+  }
+  st = io.Stats();
+  Check(st.assetMismatches == 1 && st.assetUnpackErrors == 0 && st.quarantinedChunks == 0 &&
+            GetVerifyStats().cpuErrors == before.cpuErrors,
+        "io assets: a damaged transfer is a transient storage error, not a CPU error");
+  for (int i = 0; i < 200 && io.Stats().assetMismatches == 1; ++i) {
+    const uint64_t seen = io.Stats().changedMismatches;
+    io.InjectForTest(IoTestFault::DifferentRetry);
+    run([&](const IoStreamStats &s) { return s.changedMismatches > seen; });
+  }
+  Check(io.Stats().assetMismatches == 2 && io.Stats().quarantinedChunks >= 1,
+        "io assets: a block that is wrong on both reads is excluded");
+
+  now = GetVerifyStats();
+  for (IoTestFault f : {IoTestFault::UnpackOnce, IoTestFault::UnpackTwice, IoTestFault::UnpackBuffer}) {
+    const uint64_t seen = io.Stats().assetUnpackErrors;
+    io.InjectForTest(f);
+    run([&](const IoStreamStats &s) { return s.assetUnpackErrors > seen; });
+  }
+  st = io.Stats();
+  const VerifyStats after = GetVerifyStats();
+  Check(st.assetUnpackErrors == 3 && after.cpuErrors == now.cpuErrors + 2 &&
+            after.ramErrors == now.ramErrors + 1 && after.ioErrors == now.ioErrors,
+        "io assets: faults after an intact transfer count as CPU or RAM errors, not storage errors",
+        std::to_string(st.assetUnpackErrors) + " unpack errors");
+  io.Shutdown(true);
+  Check(!FileExists(path), "io assets: shutdown deletes the file");
+  CurrentJob() = savedCtx;
+}
+
 // Regression (review of 7075df0): mismatches stayed pending until a pass
 // finished, and stopping/releasing the tester reset them unreported. One real
 // 16 MiB tester on this thread (two fill steps, one verify step), no timing.
@@ -522,4 +648,6 @@ void RunAuxSelfTests(SelfCheckFn check) {
   TestIoPattern(check);
   TestIoStreamer(check);
   TestIoStreamerWrites(check);
+  TestIoAssets(check);
+  TestIoAssetStreaming(check);
 }

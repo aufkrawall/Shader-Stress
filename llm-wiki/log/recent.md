@@ -1,5 +1,12 @@
 # Recent Changes Log
 
+## 2026-12-17 — Storage-only test unpacks compressed blocks
+
+- `IoAssets.h/.cpp`, `--mode storage`; pattern/path helpers moved to `IoFile.cpp` (pure
+  move, `IoStress.cpp` had reached the 800-line limit).
+- Open: package power of the new load (user reading before the change: 42 W); whether the
+  mixed-mode stream worker should use compressed blocks too.
+
 ## 2026-12-17 — Storage reads ran one at a time; first package power readings
 
 - Found through the user's storage-only run (16 workers 2.5 GiB/s vs one worker 0.85):

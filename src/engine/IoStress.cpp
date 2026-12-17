@@ -4,22 +4,17 @@
 // word of each completed read and, within a byte budget, rewrites 64 KiB
 // chunks with a new generation of the pattern. It is driven by the pinned
 // stream worker between its decompression passes, so the worker's logical CPU
-// stays busy while the device works. Platform I/O: IoBackend*.cpp.
+// stays busy while the device works. The storage-only test reads compressed
+// blocks as well and unpacks them (IoAssets.h). Platform I/O: IoBackend*.cpp;
+// pattern contents and file location: IoFile.cpp.
 #include "engine/AuxStress.h"
+#include "core/Topology.h"
+#include "engine/IoAssets.h"
 #include "engine/IoBackend.h"
 #include "engine/Verification.h"
 #include "workloads/Workloads.h"
 
-#if !defined(PLATFORM_WINDOWS)
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-
 namespace {
-inline uint64_t IoWord(uint64_t block, size_t word, uint64_t seed) {
-  return PatternWord(block * (IO_BLOCK_SIZE / 8) + word, seed);
-}
-
 constexpr int kMaxReadFailures = 8; // consecutive failures before giving up
 constexpr uint16_t kGenUnknown = 0xFFFF; // chunk content unknown: not verified until rewritten
 constexpr size_t kBlocksPerGenChunk = IO_GEN_CHUNK / IO_BLOCK_SIZE;
@@ -32,46 +27,12 @@ constexpr uint32_t kReadWeights[] = {8, 12, 40, 15, 13, 8, 4};
 constexpr int kReadSizeCount = 7;
 static_assert(kReadSizes[kReadSizeCount - 1] == IO_MAX_REQUEST, "largest read fills a slot buffer");
 
-std::mutex &IoDirMutex() {
-  static std::mutex m;
-  return m;
-}
-std::wstring &IoDirStorage() {
-  static std::wstring dir;
-  return dir;
-}
-
 std::wstring FmtBudget(uint64_t perHour) {
   if (perHour == 0) return L"read-only (--io-readonly)";
   if (perHour == IO_WRITE_UNLIMITED) return L"budget unlimited (self-test)";
   return L"budget " + FmtBytes(perHour) + L"/h";
 }
 } // namespace
-
-void FillIoChunk(uint64_t *p, uint64_t firstBlock, size_t blocks, uint64_t seed) {
-  for (size_t b = 0; b < blocks; ++b)
-    for (size_t w = 0; w < IO_BLOCK_SIZE / 8; ++w)
-      p[b * (IO_BLOCK_SIZE / 8) + w] = IoWord(firstBlock + b, w, seed);
-}
-
-size_t VerifyIoChunk(const uint64_t *p, uint64_t firstBlock, size_t blocks, uint64_t seed,
-                     PatternError &first) {
-  size_t bad = 0;
-  for (size_t b = 0; b < blocks; ++b) {
-    for (size_t w = 0; w < IO_BLOCK_SIZE / 8; ++w) {
-      uint64_t got = p[b * (IO_BLOCK_SIZE / 8) + w];
-      uint64_t exp = IoWord(firstBlock + b, w, seed);
-      if (got != exp) [[unlikely]] {
-        if (bad == 0)
-          first = PatternError{(firstBlock + b) * IO_BLOCK_SIZE + w * 8, exp, got};
-        ++bad;
-      }
-    }
-  }
-  return bad;
-}
-
-uint64_t IoGenerationSeed(uint64_t seed, uint16_t gen) { return seed ^ ((uint64_t)gen * GOLDEN_RATIO); }
 
 uint32_t IoReadSizeFor(uint64_t r) {
   uint32_t pick = (uint32_t)(r % 100);
@@ -80,48 +41,6 @@ uint32_t IoReadSizeFor(uint64_t r) {
     pick -= kReadWeights[i];
   }
   return kReadSizes[2];
-}
-
-void SetIoDirectory(const std::wstring &dir) {
-  std::lock_guard<std::mutex> lk(IoDirMutex());
-  IoDirStorage() = dir;
-}
-
-std::wstring IoDirectory() {
-  std::lock_guard<std::mutex> lk(IoDirMutex());
-  return IoDirStorage();
-}
-
-bool IsUsableIoDirectory(const std::wstring &dir) {
-  if (dir.empty()) return false;
-#ifdef PLATFORM_WINDOWS
-  const DWORD a = GetFileAttributesW(dir.c_str());
-  return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
-#else
-  struct stat st{};
-  return stat(ToNarrow(dir).c_str(), &st) == 0 && S_ISDIR(st.st_mode) &&
-         access(ToNarrow(dir).c_str(), W_OK) == 0;
-#endif
-}
-
-std::wstring IoTempFilePath(const wchar_t *tag) {
-  std::wstring base = IoDirectory();
-#ifdef PLATFORM_WINDOWS
-  if (base.empty()) {
-    wchar_t dir[MAX_PATH];
-    DWORD n = GetTempPathW(MAX_PATH, dir);
-    base = (n > 0 && n < MAX_PATH) ? std::wstring(dir) : std::wstring(L".\\");
-  }
-  if (base.back() != L'\\' && base.back() != L'/') base += L'\\';
-  return base + L"ShaderStress_" + tag + L"_" + std::to_wstring(GetCurrentProcessId()) + L".tmp";
-#else
-  if (base.empty()) {
-    const char *env = getenv("TMPDIR");
-    base = ToWide((env && *env) ? env : (access("/var/tmp", W_OK) == 0 ? "/var/tmp" : "/tmp"));
-  }
-  if (base.back() != L'/') base += L'/';
-  return base + L"ShaderStress_" + tag + L"_" + std::to_wstring((long)getpid()) + L".tmp";
-#endif
 }
 
 // ---------------------------------------------------------------------------
@@ -137,6 +56,8 @@ struct IoStreamer::Impl {
     uint64_t chunk = 0; // write: chunk index and the generation it carries
     uint16_t gen = 0;
     uint64_t seq = 0; // issue order
+    int asset = -1;    // compressed block read by this slot, at buf + lead
+    uint32_t lead = 0;
   };
 
   Phase phase = Phase::Idle;
@@ -159,6 +80,10 @@ struct IoStreamer::Impl {
   uint64_t rng = 1;
   uint64_t issued = 0;
   int consecutiveFailures = 0;
+  // Compressed blocks follow the pattern area [0, bytes) in the file.
+  uint64_t assetBytes = 0;
+  std::unique_ptr<IoAssets> assets;
+  size_t assetNext = 0, assetStep = 1; // scattered order, every block once per round
   IoStreamStats stats;
   uint64_t sizeCount[kReadSizeCount] = {};
   uint64_t lastLogTick = 0, lastLogReads = 0, lastLogBytes = 0;
@@ -206,13 +131,24 @@ struct IoStreamer::Impl {
       }
     }
     uint64_t *p = createBuf.As<uint64_t>();
-    FillIoChunk(p, written / IO_BLOCK_SIZE, IO_CHUNK_SIZE / IO_BLOCK_SIZE, seed); // generation 0
+    if (written < bytes) {
+      FillIoChunk(p, written / IO_BLOCK_SIZE, IO_CHUNK_SIZE / IO_BLOCK_SIZE, seed); // generation 0
+    } else {
+      if (!assets) {
+        assets = std::make_unique<IoAssets>();
+        assets->Begin(assetBytes, Mix64(seed ^ 0x4153534554ull));
+      }
+      if (!assets->Produce(createBuf.As<uint8_t>(), IO_CHUNK_SIZE)) {
+        Disable(L"building the compressed blocks failed");
+        return;
+      }
+    }
     if (!io->AppendChunk(p, IO_CHUNK_SIZE)) {
       Disable(L"write failed at offset " + FmtHex64(written));
       return;
     }
     written += IO_CHUNK_SIZE;
-    if (written >= bytes) {
+    if (written >= bytes + assetBytes) {
       const bool flushed = io->FinishCreate(); // reads must come from the device, not dirty cache
       createBuf = ScopedMem(0);
       if (!flushed) {
@@ -248,6 +184,11 @@ struct IoStreamer::Impl {
     }
     gens.assign((size_t)(bytes / IO_GEN_CHUNK), 0);
     rng = seed | 1u;
+    if (assets && assets->Blocks().empty()) assets.reset();
+    if (assets) {
+      stats.assetCount = assets->Blocks().size();
+      assetStep = (size_t)RamCoprimeStep(stats.assetCount);
+    }
     phase = Phase::Read;
     stats.ready = true;
     stats.sectorSize = sector;
@@ -255,8 +196,10 @@ struct IoStreamer::Impl {
     const double sec =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - createStart).count();
     g_App.Log(L"I/O streamer: " + FmtBytes(bytes) + L" pattern file written (" +
-              Fmt("%.0f MiB/s", sec > 0 ? (double)bytes / 1048576.0 / sec : 0.0) +
-              L", interleaved with decompression) on " + io->Describe(path) + L" [" + path + L"]");
+              Fmt("%.0f MiB/s", sec > 0 ? (double)(bytes + assetBytes) / 1048576.0 / sec : 0.0) +
+              (assets ? L", plus " + std::to_wstring(stats.assetCount) + L" compressed blocks in " +
+                            FmtBytes(assetBytes) + L") on "
+                      : std::wstring(L", interleaved with decompression) on ")) + io->Describe(path) + L" [" + path + L"]");
     g_App.Log(L"I/O streamer: " + mode + L"; reads 4 KiB-1 MiB (64 KiB most common), queue depth " +
               std::to_wstring(slotCount) + L"; writes " +
               (writable ? L"64 KiB chunk rewrites with a generation tag, " : L"none, ") +
@@ -355,7 +298,31 @@ struct IoStreamer::Impl {
     return true;
   }
 
+  // Reads one compressed block (widened to whole sectors).
+  bool IssueAsset(int i) {
+    const std::vector<IoAssetBlock> &blocks = assets->Blocks();
+    for (int attempt = 0; attempt < 8; ++attempt) {
+      const size_t k = assetNext;
+      assetNext = (assetNext + assetStep) % blocks.size();
+      const uint64_t at = bytes + blocks[k].offset, from = at / sector * sector;
+      const uint64_t len = (at + blocks[k].bytes - from + sector - 1) / sector * sector;
+      if (blocks[k].excluded || len > IO_MAX_REQUEST) continue;
+      Slot &s = slots[i];
+      s.busy = true;
+      s.write = s.readback = s.sweep = false;
+      s.offset = from;
+      s.len = (uint32_t)len;
+      s.asset = (int)k;
+      s.lead = (uint32_t)(at - from);
+      Submit(i, s.buf.ptr, from, s.len, false);
+      return true;
+    }
+    return false;
+  }
+
   void Issue(int i) {
+    slots[i].asset = -1;
+    if (assets && Next() % 8 && IssueAsset(i)) return;
     // Keep one lane for deterministic coverage. With a single slot,
     // alternate the sweep with the normal random read / rewrite lane.
     if (i == 0 && (slotCount > 1 || !slots[i].sweep) && IssueSweep(i)) return;
@@ -390,6 +357,30 @@ struct IoStreamer::Impl {
     Submit(done.slot, s.buf.ptr, s.offset, s.len, false);
   }
 
+  // Counts and describes a wrong transfer by what the uncached re-read gave.
+  std::wstring CountKind(bool reread, bool cleanAgain, bool stale, bool sameBad,
+                         const PatternError &retryFirst) {
+    if (!reread) {
+      ++stats.rereadFailures;
+      return L"re-read failed";
+    }
+    if (cleanAgain) {
+      ++stats.transientMismatches;
+      return L"re-read clean: transient (transfer or buffer error)";
+    }
+    if (stale) {
+      ++stats.staleMismatches;
+      return L"stale: both reads returned the previous generation";
+    }
+    if (sameBad) {
+      ++stats.persistentMismatches;
+      return L"re-read reproduced the same bad bytes";
+    }
+    ++stats.changedMismatches;
+    return L"re-read returned different bad bytes at offset " + FmtHex64(retryFirst.index) + L" (got " +
+           FmtHex64(retryFirst.actual) + L")";
+  }
+
   // A verified segment (one generation chunk of a read) mismatched: re-read
   // it uncached and classify (transient / stale previous generation /
   // persistent), report once, quarantine data that is wrong on the device.
@@ -409,24 +400,7 @@ struct IoStreamer::Impl {
     const bool stale = sameBad && gen != 0 &&
                        VerifyIoChunk(seg, firstBlock, (size_t)blocks,
                                      IoGenerationSeed(seed, gen - 1), ignored) == 0;
-    std::wstring kind;
-    if (!reread) {
-      ++stats.rereadFailures;
-      kind = L"re-read failed";
-    } else if (cleanAgain) {
-      ++stats.transientMismatches;
-      kind = L"re-read clean: transient (transfer or buffer error)";
-    } else if (stale) {
-      ++stats.staleMismatches;
-      kind = L"stale: both reads returned the previous generation";
-    } else if (sameBad) {
-      ++stats.persistentMismatches;
-      kind = L"re-read reproduced the same bad bytes";
-    } else {
-      ++stats.changedMismatches;
-      kind = L"re-read returned different bad bytes at offset " + FmtHex64(retryFirst.index) +
-             L" (got " + FmtHex64(retryFirst.actual) + L")";
-    }
+    const std::wstring kind = CountKind(reread, cleanAgain, stale, sameBad, retryFirst);
     const bool quarantine = !cleanAgain;
     if (quarantine) {
       gens[chunk] = kGenUnknown;
@@ -440,6 +414,97 @@ struct IoStreamer::Impl {
                             L", generation " + std::to_wstring(gen) + L"; " + kind +
                             (quarantine ? L"; chunk excluded until rewritten)" : L")"));
     AddHardwareErrors(ErrorSource::Io, -1, bad - 1);
+  }
+
+  // The stored bytes of compressed block k arrived wrong (`data`).
+  void ClassifyAsset(const Slot &s, size_t k, const uint8_t *data) {
+    const IoAssetBlock &b = assets->Blocks()[k];
+    PatternError first, retryFirst;
+    const size_t bad = assets->Compare(k, data, first);
+    if (bad == 0) { // every word is right: the first check itself went wrong
+      const int lp = CurrentJob().lp;
+      ReportHardwareError(ErrorSource::Cpu, lp,
+                          L"checksum of intact storage data was wrong once on " + DescribeLp(lp) +
+                              L" (compressed block " + std::to_wstring(k) + L")");
+      return;
+    }
+    ++stats.assetMismatches;
+    const bool reread = io->ReadSync(rereadBuf.ptr, s.offset, s.len);
+    uint8_t *again = rereadBuf.As<uint8_t>() + s.lead;
+    if (fault == IoTestFault::DifferentRetry) {
+      if (reread) again[0] ^= 1;
+      fault = IoTestFault::None;
+    }
+    const bool cleanAgain = reread && assets->Compare(k, again, retryFirst) == 0;
+    const bool sameBad = reread && !cleanAgain && std::memcmp(data, again, b.bytes) == 0;
+    retryFirst.index += bytes;
+    const std::wstring kind = CountKind(reread, cleanAgain, false, sameBad, retryFirst);
+    if (!cleanAgain) {
+      assets->Exclude(k);
+      ++stats.quarantinedChunks;
+    }
+    ReportHardwareError(ErrorSource::Io, -1,
+                        L"data mismatch at file offset " + FmtHex64(bytes + first.index) + L": expected " +
+                            FmtHex64(first.expected) + L" got " + FmtHex64(first.actual) + L" (" +
+                            std::to_wstring(bad) + L" bad words in compressed block " + std::to_wstring(k) +
+                            L", " + FmtBytes(b.bytes) + L" at " + FmtHex64(bytes + b.offset) + L"; " + kind +
+                            (cleanAgain ? L")" : L"; block excluded)"));
+    AddHardwareErrors(ErrorSource::Io, -1, bad - 1);
+  }
+
+  // Checks a compressed block as stored, then unpacks it from the transfer
+  // buffer. Returns the stored bytes checked.
+  uint64_t FinishAsset(Slot &s) {
+    const size_t k = (size_t)s.asset;
+    const IoAssetBlock &b = assets->Blocks()[k];
+    uint8_t *data = s.buf.As<uint8_t>() + s.lead;
+    const IoAssetResult r = assets->Check(k, data);
+    if (r == IoAssetResult::StoredWrong) [[unlikely]] {
+      ClassifyAsset(s, k, data);
+      return b.bytes;
+    }
+    ++stats.assetsUnpacked;
+    DecompressJobResult pass;
+    pass.passes = 1;
+    pass.failures = r != IoAssetResult::Ok;
+    CountDecompPasses(pass);
+    if (r != IoAssetResult::Ok) [[unlikely]] {
+      ++stats.assetUnpackErrors;
+      const int lp = CurrentJob().lp;
+      const wchar_t *what = r == IoAssetResult::BufferChanged ? L"the buffer changed in memory while it was unpacked"
+                            : r == IoAssetResult::DecodeTransient
+                                ? L"transient CPU fault (second attempt correct)"
+                                : L"persistent CPU fault (wrong twice from intact data)";
+      ReportHardwareError(r == IoAssetResult::BufferChanged ? ErrorSource::Ram : ErrorSource::Cpu, lp,
+                          L"storage data unpacked wrong on " + DescribeLp(lp) + L": compressed block " +
+                              std::to_wstring(k) + L" (generator seed " + std::to_wstring(b.seed) +
+                              L") arrived intact, hash " + FmtHex64(assets->LastHash()) + L", expected " +
+                              FmtHex64(b.rawHash) + L"; " + what);
+    }
+    return b.bytes;
+  }
+
+  // Checks every word of a read from the pattern area; returns the bytes checked.
+  uint64_t VerifyPatternRead(Slot &s) {
+    uint64_t verified = 0;
+    for (uint64_t at = s.offset; at < s.offset + s.len;) {
+      const uint64_t chunk = at / IO_GEN_CHUNK;
+      const uint64_t segEnd = std::min<uint64_t>((chunk + 1) * IO_GEN_CHUNK, s.offset + s.len);
+      const uint16_t gen = gens[chunk];
+      if (gen != kGenUnknown) {
+        PatternError first;
+        const size_t bad = VerifyIoChunk(s.buf.As<uint64_t>() + (at - s.offset) / 8, at / IO_BLOCK_SIZE,
+                                         (size_t)((segEnd - at) / IO_BLOCK_SIZE),
+                                         IoGenerationSeed(seed, gen), first);
+        if (bad) [[unlikely]]
+          Classify(s, at, segEnd - at, chunk, gen, bad, first);
+        verified += segEnd - at;
+      } else {
+        stats.skippedBytes += segEnd - at;
+      }
+      at = segEnd;
+    }
+    return verified;
   }
 
   void FinishRead(Slot &s, const IoCompletion &done) {
@@ -461,24 +526,7 @@ struct IoStreamer::Impl {
       p[s.len / 16] ^= 1ull << 5; // after the transfer: the device copy stays intact
       if (fault == IoTestFault::CorruptNextRead) fault = IoTestFault::None;
     }
-    uint64_t verified = 0;
-    for (uint64_t at = s.offset; at < s.offset + s.len;) {
-      const uint64_t chunk = at / IO_GEN_CHUNK;
-      const uint64_t segEnd = std::min<uint64_t>((chunk + 1) * IO_GEN_CHUNK, s.offset + s.len);
-      const uint16_t gen = gens[chunk];
-      if (gen != kGenUnknown) {
-        PatternError first;
-        const size_t bad = VerifyIoChunk(p + (at - s.offset) / 8, at / IO_BLOCK_SIZE,
-                                         (size_t)((segEnd - at) / IO_BLOCK_SIZE),
-                                         IoGenerationSeed(seed, gen), first);
-        if (bad) [[unlikely]]
-          Classify(s, at, segEnd - at, chunk, gen, bad, first);
-        verified += segEnd - at;
-      } else {
-        stats.skippedBytes += segEnd - at;
-      }
-      at = segEnd;
-    }
+    const uint64_t verified = s.asset >= 0 ? FinishAsset(s) : VerifyPatternRead(s);
     CountIoVerified(verified);
     if (firstSweep) stats.firstSweepVerified += verified;
     if (s.readback && verified == s.len) ++stats.writeReadbacks;
@@ -507,6 +555,8 @@ struct IoStreamer::Impl {
       Slot &s = slots[done[k].slot];
       if (s.write) FinishWrite(s, done[k]);
       else FinishRead(s, done[k]);
+      // Refill at once: unpacking the next completion can take half a millisecond.
+      if (!s.busy && phase == Phase::Read) Issue(done[k].slot);
     }
     if (phase != Phase::Read) return; // disabled while processing
     if (busy && n == 0) ++stats.pendingCalls;
@@ -528,7 +578,14 @@ struct IoStreamer::Impl {
                (unsigned long long)stats.rereadFailures, (unsigned long long)stats.quarantinedChunks) +
            L", first sweep checked " + FmtBytes(stats.firstSweepVerified) + L" of " + FmtBytes(bytes) +
            L", rewrites checked " + std::to_wstring(stats.writeReadbacks) +
-           L", write attempts " + FmtBytes(stats.writeBytesIssued);
+           L", write attempts " + FmtBytes(stats.writeBytesIssued) +
+           (stats.assetCount
+                ? L", compressed blocks unpacked " + std::to_wstring(stats.assetsUnpacked) + L" (" +
+                      FmtBytes(stats.assetsUnpacked * kDecompChunkBytes) + L" of data, " +
+                      std::to_wstring(stats.assetCount) + L" blocks; stored wrong " +
+                      std::to_wstring(stats.assetMismatches) + L", unpacked wrong " +
+                      std::to_wstring(stats.assetUnpackErrors) + L")"
+                : std::wstring());
   }
 
   void MaybeLog() {
@@ -582,7 +639,7 @@ IoStreamer::IoStreamer() : impl_(std::make_unique<Impl>()) {}
 IoStreamer::~IoStreamer() { Shutdown(true); }
 
 void IoStreamer::Configure(const std::wstring &path, uint64_t bytes, uint64_t seed, int queueDepth,
-                           uint64_t writeBytesPerHour) {
+                           uint64_t writeBytesPerHour, uint64_t assetBytes) {
   Shutdown(true);
   impl_ = std::make_unique<Impl>(); // fresh state (handles/buffers already released)
   Impl &m = *impl_;
@@ -591,6 +648,7 @@ void IoStreamer::Configure(const std::wstring &path, uint64_t bytes, uint64_t se
   m.seed = seed;
   m.depth = std::clamp(queueDepth, 1, 64);
   m.budgetPerHour = writeBytesPerHour;
+  m.assetBytes = assetBytes / IO_CHUNK_SIZE * IO_CHUNK_SIZE;
   m.io = CreateIoBackend();
   m.phase = Impl::Phase::Create;
 }
@@ -630,7 +688,14 @@ void IoStreamer::Shutdown(bool quiet) {
 
 IoStreamStats IoStreamer::Stats() const { return impl_->stats; }
 
-void IoStreamer::InjectForTest(IoTestFault fault) { impl_->fault = fault; }
+void IoStreamer::InjectForTest(IoTestFault fault) {
+  const IoAssetFault unpack = fault == IoTestFault::UnpackOnce     ? IoAssetFault::DecodeOnce
+                              : fault == IoTestFault::UnpackTwice  ? IoAssetFault::DecodeTwice
+                              : fault == IoTestFault::UnpackBuffer ? IoAssetFault::BufferFlip
+                                                                   : IoAssetFault::None;
+  if (unpack == IoAssetFault::None) impl_->fault = fault;
+  else if (impl_->assets) impl_->assets->InjectForTest(unpack);
+}
 
 void IoStreamer::ResumeWritesForTest() { impl_->writesPaused = false; }
 

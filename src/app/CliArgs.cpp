@@ -50,6 +50,7 @@ std::optional<int> ParseModeValue(const std::wstring &text) {
   if (lowered == L"dynamic") return MODE_DYNAMIC;
   if (lowered == L"steady") return MODE_STEADY;
   if (lowered == L"decompress") return MODE_DECOMPRESS;
+  if (lowered == L"storage") return MODE_STORAGE;
   if (lowered == L"benchmark") return MODE_BENCHMARK;
   if (lowered == L"corecycle" || lowered == L"core-cycle" || lowered == L"cycle")
     return MODE_CORE_CYCLE;
@@ -124,6 +125,8 @@ void PrintCliHelp() {
       << "              ramps, RAM/IO mixes and a single-core boost sweep (default).\n"
       << "  steady      Constant full load: compute + decompression + RAM + I/O testers.\n"
       << "  decompress  Verified decompression on all selected workers (default 15 s).\n"
+      << "  storage     Only the storage test, on all selected workers: reads compressed\n"
+      << "              data from the drive, unpacks and checks it (default 15 s).\n"
       << "  benchmark   Fixed 180 s throughput run with a shareable result hash.\n"
       << "  corecycle   One compute thread per physical core in turn (max single-core\n"
       << "              boost); finds per-core instability such as unstable undervolts.\n"
@@ -212,7 +215,7 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
       auto parsedMode = ParseModeValue(args[++i]);
       if (!parsedMode) {
         AddError(result.errors,
-                 L"Invalid value for --mode. Use dynamic, steady, decompress, benchmark, or corecycle.");
+                 L"Invalid value for --mode. Use dynamic, steady, decompress, storage, benchmark, or corecycle.");
         continue;
       }
       o.mode = *parsedMode;
@@ -458,6 +461,8 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
        o.hashRoundtripRequested || o.perfStatsRequested))
     AddError(result.errors, L"--mode decompress cannot be combined with wizard, replay, "
                             L"compute ISA, or other diagnostic options.");
+  if (o.hasMode && o.mode == MODE_STORAGE && (o.forceWizard || o.reproRequested || o.hasIsa || o.run.noIo))
+    AddError(result.errors, L"--mode storage cannot be combined with wizard, replay, compute ISA, or --no-io.");
 
   const bool hasPrimaryAction = o.forceWizard || o.verifyRequested || o.verifyResultRequested ||
                                 o.reproRequested ||
@@ -498,7 +503,7 @@ uint64_t CliRunDurationSeconds(const CliOptions &options) {
     return options.powerWindowSeconds;
   if (options.mode == MODE_BENCHMARK)
     return options.benchWindowSeconds ? options.benchWindowSeconds : BENCHMARK_DURATION_SEC;
-  if (options.mode == MODE_DECOMPRESS && !options.hasDuration) return 15;
+  if ((options.mode == MODE_DECOMPRESS || options.mode == MODE_STORAGE) && !options.hasDuration) return 15;
   return options.hasDuration ? options.durationSeconds : 0;
 }
 

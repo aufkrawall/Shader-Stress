@@ -281,7 +281,11 @@ Intel P/E cores and ARM64, while every result stays verifiable. Principles:
   older request N`) is 0 when requests are serialized. Never open the test file cached.
 - Storage-only, 16 workers x QD1 (user run, 970 EVO 1 TB): 2.5 GiB/s total = the drive's
   ceiling in the raw test, 42 W package. Verification runs at ~16 GiB/s per core, so reading
-  and checking alone cannot load the CPU.
+  and checking alone cannot load the CPU (4% total CPU time).
+- Storage-only with compressed blocks (2026-12-17, 16 workers, 7 s runs): 30% CPU time at
+  2344 / 2433 / 2464 MiB/s with 1 / 2 / 4 requests per worker (30 / 31 / 29%) -> 2. About
+  16k blocks/s, half of what 16 decode-only threads reach; the drive stays the limit.
+  Package power not measured yet.
 
 ## Placement and load patterns
 

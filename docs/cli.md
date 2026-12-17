@@ -29,7 +29,7 @@ Windows ships one GUI executable plus a tiny `.com` launcher for the CLI path.
 | Command | Arguments | Interactive | Platforms | Notes |
 | --- | --- | --- | --- | --- |
 | `--wizard` | none | yes | Windows `.com` launcher, Linux, macOS | Forces the interactive CLI wizard. |
-| `--mode` | `dynamic`, `steady`, `decompress`, `benchmark`, `corecycle` | no | Windows `.com` launcher, Linux, macOS | Starts a run without prompting. |
+| `--mode` | `dynamic`, `steady`, `decompress`, `storage`, `benchmark`, `corecycle` | no | Windows `.com` launcher, Linux, macOS | Starts a run without prompting. |
 | `--benchmark` | none | no | Windows `.com` launcher, Linux, macOS | Shortcut for benchmark mode. |
 | `--verify` | `<hash>` | no | Windows `.com` launcher, Linux, macOS | Validates and decodes a benchmark hash. |
 | `--verify-result` | `<file>` | no | Windows `.com` launcher, Linux, macOS | Checks a benchmark result file's work proof and recomputes its sampled jobs (combine only with `--threads`, `--quiet`). Exits 4 if the proof fails. |
@@ -55,7 +55,7 @@ Windows ships one GUI executable plus a tiny `.com` launcher for the CLI path.
 | `--decomp-seed` | `<n>` | `--mode decompress` | First corpus seed as an unsigned decimal integer. Use the corpus seed from the error log to replay the same data. |
 | `--no-ram` | none | run commands | Never activates the RAM tester. |
 | `--no-io` | none | run commands | Never activates the storage tester (no temp file is written). |
-| `--no-decompress` | none | run commands | Assigns compute work where decompression workers would run (pure FP load). |
+| `--no-decompress` | none | run commands | Assigns compute work where decompression workers would run (pure FP load). With `--mode storage`: raw pattern reads only, no compressed blocks. |
 | `--ram-mb` | `<MiB>` | run commands | RAM tester size (min 16; default 70% of available RAM, max 16 GiB; capped at 90% of available). |
 | `--io-mb` | `<MiB>` | run commands | Storage tester file size (min 16, default 512). |
 | `--io-depth` | `<n>` | runs with I/O enabled | Maximum queued I/O requests (1–64, default 16). A synchronous backend uses one slot. |

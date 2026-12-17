@@ -138,6 +138,8 @@ def test_hash_roundtrip(b):
 
 
 INVALID_ARGS = [
+    (["--mode", "storage", "--no-io"], 2, "--mode storage", "storage mode needs the storage tester"),
+    (["--mode", "storage", "--isa", "avx2"], 2, "--mode storage", "storage mode runs no compute ISA"),
     (["--mode", "decompress", "--no-decompress"], 2, "--mode decompress",
      "decode-only mode rejects disabling its workload"),
     (["--mode", "steady", "--decomp-seed", "24301"], 2, "--decomp-seed requires",
@@ -649,7 +651,7 @@ def test_repro_all_isas(b):
 def _smoke(b, name, args, timeout=60):
     # Exercise realistic compute in the short mixed-mode runs. ISA-specific
     # regression coverage is provided by single-job and golden checksum tests.
-    isa = [] if "decompress" in args else ["--isa", "scalar-sim"]
+    isa = [] if {"decompress", "storage"} & set(args) else ["--isa", "scalar-sim"]
     ret, out, err = run(b, args + LIGHT + isa, timeout=timeout)
     ok = ret == 0 and re.search(r"Errors: 0 \(CPU 0, RAM 0, I/O 0\)", out) is not None
     check(ok, name, out + err)
@@ -709,6 +711,16 @@ def test_smoke_decompress_only(b):
                  ["--mode", "decompress", "--duration", "1", "--decomp-core", "1"])
     check(re.search(r"\([1-9]\d* fixed corpus checks\)", out) is not None,
           "explicit physical-core selection runs the fixed corpus check", out)
+
+
+def test_smoke_storage_only(b):
+    out = _smoke(b, "storage-only 2 s with two workers", ["--mode", "storage", "--duration", "2"])
+    log = Path(WORK_DIR, "ShaderStress.log").read_text(encoding="utf-8", errors="replace")
+    stops = re.findall(r"compressed blocks unpacked ([1-9]\d*) .*?stored wrong 0, unpacked wrong 0\)", log)
+    check(len(stops) == 2 and "I/O 0 B" not in out and
+          re.search(r"Verified: 0 job pairs, 0 golden checks, [1-9]\d* decompression passes", out) is not None,
+          "storage-only workers unpack and check compressed blocks read from the drive",
+          out[-400:] + "\n".join(l for l in log.splitlines() if "stopped after" in l)[-1200:])
 
 
 def test_smoke_ram_slot(b):
@@ -1005,7 +1017,7 @@ def verify_comparison_builds():
 STRESS_TESTS = [
     test_repro_all_isas,
     test_smoke_steady,
-    test_smoke_decompress_only,
+    test_smoke_decompress_only, test_smoke_storage_only,
     test_smoke_ram_slot,
     test_smoke_io_path_readonly,
     test_smoke_dynamic,

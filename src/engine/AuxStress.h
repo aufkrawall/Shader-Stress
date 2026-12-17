@@ -128,6 +128,7 @@ bool ReleaseRamTesters();
 // I/O streamer (WorkerRole::Stream)
 // ---------------------------------------------------------------------------
 constexpr int IO_QUEUE_DEPTH = 16;               // uncached requests kept in flight
+constexpr int IO_DEPTH_PER_WORKER = 2; // storage-only test: the drive reads while the worker unpacks
 constexpr size_t IO_MAX_REQUEST = 1024 * 1024;   // largest read (slot buffer size)
 constexpr size_t IO_GEN_CHUNK = 64 * 1024;       // rewrite unit carrying a generation tag
 constexpr uint64_t IO_WRITE_BUDGET_PER_HOUR = 2ull << 30; // default rewrite budget
@@ -152,6 +153,10 @@ struct IoStreamStats {
   uint64_t changedMismatches = 0, rereadFailures = 0;
   uint64_t quarantinedChunks = 0;    // excluded from verification until rewritten
   uint64_t skippedBytes = 0;         // read bytes of excluded chunks (not verified)
+  // Compressed blocks (storage-only test, IoAssets.h): blocks in the file,
+  // blocks unpacked from a read, reads whose stored bytes were wrong (also
+  // counted by kind above), intact blocks that were unpacked wrong.
+  uint64_t assetCount = 0, assetsUnpacked = 0, assetMismatches = 0, assetUnpackErrors = 0;
   uint32_t sectorSize = 0;     // alignment in use (queried)
   int queueDepth = 0;          // requests in flight (1 when the back end is synchronous)
   bool ready = false;          // pattern file written, reads running
@@ -161,7 +166,12 @@ struct IoStreamStats {
 // Self-test fault injection: the next completed read is corrupted after the
 // transfer; the next rewrite keeps the old data (lost write) or writes one
 // wrong word. After a write fault no further rewrites start until resumed.
-enum class IoTestFault { None, CorruptNextRead, DifferentRetry, LoseNextWrite, CorruptNextWrite };
+// Unpack*: the next compressed block arrives intact but is unpacked wrong once
+// or twice, or changes in memory first.
+enum class IoTestFault {
+  None, CorruptNextRead, DifferentRetry, LoseNextWrite, CorruptNextWrite,
+  UnpackOnce, UnpackTwice, UnpackBuffer
+};
 
 // Pattern generations: a chunk rewritten with generation g holds
 // PatternWord(..., IoGenerationSeed(seed, g)); generation 0 = created file.
@@ -188,9 +198,10 @@ public:
   IoStreamer &operator=(const IoStreamer &) = delete;
 
   // Sets file path/size/seed and the rewrite budget (0 = read-only); the file
-  // is created incrementally by Service().
+  // is created incrementally by Service(). `assetBytes` > 0 appends an area of
+  // compressed blocks, which then get 7 of 8 requests.
   void Configure(const std::wstring &path, uint64_t bytes, uint64_t seed, int queueDepth,
-                 uint64_t writeBytesPerHour = IO_WRITE_BUDGET_PER_HOUR);
+                 uint64_t writeBytesPerHour = IO_WRITE_BUDGET_PER_HOUR, uint64_t assetBytes = 0);
   bool Configured() const;
   // One bounded step. Create phase: writes one 256 KiB chunk (then flushes,
   // reopens uncached and issues the queue). Read phase: completes and
