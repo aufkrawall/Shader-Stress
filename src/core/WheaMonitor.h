@@ -55,7 +55,8 @@ private:
 // The process-wide monitor, driven by the watchdog thread.
 void StartWheaMonitor();
 void PollWheaMonitor();
-void StopWheaMonitor();
+void DrainWheaMonitor(); // discards idle events while stopped
+void StopWheaMonitor(bool pollFinal = true);
 void ResetWheaCounts(); // run start
 // "2 corrected, 0 uncorrected", or empty when Windows reported nothing.
 std::wstring FormatWheaCounts();

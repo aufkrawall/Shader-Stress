@@ -137,8 +137,9 @@ void Watchdog() {
   StartWheaMonitor();
 
   while (!g_App.quit) {
-    PollWheaMonitor();
     bool currentRunning = g_App.running;
+    if (currentRunning || lastRunning) PollWheaMonitor();
+    else DrainWheaMonitor(); // idle: keep finished-run counts frozen, drop backlog
     uint64_t now = GetTick();
     uint64_t totalShaders = 0;
     for (const auto &w : g_Workers)
@@ -147,6 +148,8 @@ void Watchdog() {
 
     if (g_App.resetTimer.exchange(false)) {
       finishRunPower(); // restarted without a stop (mode or ISA change)
+      g_App.runAvgWatts = -1.0;
+      g_App.runPowerSamples = 0;
       g_App.elapsed = 0;
       runStart = now;
       warmingUp = true;
@@ -257,6 +260,7 @@ void Watchdog() {
                               win.generation != cutGen;
       if (g_App.maxDuration.load() > 0 && runStart > 0 && !cutPending &&
           (now - runStart) / 1000 >= g_App.maxDuration.load()) {
+        PollWheaMonitor(); // capture any event from the last tick before the summary
         g_App.running = false;
         g_App.quit = true;
         g_App.Log(L"Max duration reached. Stopping.");
@@ -278,5 +282,5 @@ void Watchdog() {
 #endif
   }
   finishRunPower(); // duration limit, Ctrl+C or window closed
-  StopWheaMonitor();
+  StopWheaMonitor(lastRunning);
 }

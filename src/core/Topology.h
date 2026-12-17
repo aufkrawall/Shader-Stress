@@ -41,6 +41,9 @@ std::wstring DescribeLp(int lp);
 // Size of the largest L3 cache in bytes (0 = unknown). CPUs with unequal
 // caches (one CCD with stacked cache) report the larger one.
 uint64_t LargestL3Bytes();
+// Parses a Linux sysfs cache size string (e.g. "32768K", "96M", "1G") in bytes,
+// returning 0 on empty, malformed or overflowing text. Pure (unit tested).
+uint64_t ParseCacheSizeBytes(const char *text);
 // One-line topology summary for logs/UI.
 std::wstring TopologySummary();
 // Worker slot index whose CPU is the primary thread of physical core `coreRank`
