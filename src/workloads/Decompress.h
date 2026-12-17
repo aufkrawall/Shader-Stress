@@ -56,6 +56,14 @@ enum class DecompProfile { Text, Records, Floats, Noise };
 DecompProfile DecompProfileFor(uint64_t seed, int chunk);
 // Generates the dataset: dst[0, kDecompDatasetBytes). Integer-only.
 void GenerateDecompDataset(uint8_t *dst, uint64_t seed);
+// Chunk c only; its far repeats copy from the chunks before it.
+void GenerateDecompChunk(uint8_t *dst, uint64_t seed, int c);
+// Corpus seed of a worker's n-th dataset: the fixed corpus first and every
+// kDecompGoldenEvery datasets (its decoded output is compared with an embedded
+// digest), otherwise a seed of its own. `firstSeed` (--decomp-seed) replaces
+// the very first one. Pure (unit tested).
+constexpr uint64_t kDecompGoldenEvery = 16;
+uint64_t DecompDatasetSeed(int worker, uint64_t dataset, std::optional<uint64_t> firstSeed);
 // 4-lane multiply/rotate hash with a 64-bit divide folded in every 64 bytes.
 uint64_t HashBytes(const uint8_t *p, size_t n);
 
@@ -82,23 +90,26 @@ struct DecompressJobResult {
   uint64_t datasetSeed = 0;
   uint64_t goldenChecks = 0;
   uint64_t buildNs = 0, copyNs = 0, decodeNs = 0, verifyNs = 0;
-  // Dataset rebuilt by this job (diagnostics): compressed size, matches that
-  // reach into earlier chunks, profiles present (bit per DecompProfile).
+  // Dataset completely rebuilt by this job from the seed passed to it
+  // (diagnostics): compressed size, matches that reach into earlier chunks,
+  // profiles present (bit per DecompProfile).
   bool rebuilt = false;
   size_t compressedBytes = 0;
   uint64_t farMatches = 0;
   uint32_t profileMask = 0;
 };
 
-// Called after every decompression pass (one chunk, well under 1 ms): lets
-// the I/O stream worker service its in-flight reads between passes.
+// Called after every decompression pass (one chunk, well under 1 ms) and
+// twice per chunk while a dataset is rebuilt: lets the I/O stream worker
+// service its in-flight reads, so the device queue never runs dry.
 using DecompPassHook = void (*)(void *ctx);
 
 // One decompression job on the calling thread: decodes `complexity / 48`
 // chunks in dataset order (one per pass) and verifies each against the
 // original's hash. The dataset is regenerated from `seed` every 4 jobs; the
 // input is copied to a rotating alignment every pass, the output ring moves
-// to a new alignment every cycle through the chunks.
+// to a new alignment every cycle through the chunks. An interrupted rebuild
+// (`aborted`, not `rebuilt`) is repeated by the next job.
 DecompressJobResult RunDecompressJob(uint64_t seed, int complexity,
                                      DecompPassHook hook = nullptr, void *hookCtx = nullptr,
                                      bool profile = false);

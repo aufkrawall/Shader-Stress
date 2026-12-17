@@ -5,9 +5,11 @@
 // sanitizer build), the pinned dataset digest (identical on every compiler),
 // fault attribution and one short verified job. Single-threaded, a few MiB.
 #include "workloads/Decompress.h"
+#include "workloads/Workloads.h"
 #include <bit>
 #include <cstring>
 #include <string>
+#include <thread>
 
 using SelfCheckFn = void (*)(bool ok, const char *name, const std::string &detail);
 
@@ -234,6 +236,43 @@ void TestDataset(SelfCheckFn check) {
             r.datasetSeed == kDecompGoldenSeed,
         "decompress job verifies passes and the full output against the fixed reference",
         "passes " + std::to_string(r.passes) + " failures " + std::to_string(r.failures));
+
+  // The fixed corpus used to run in --mode decompress only, picked by job
+  // number: a job revoked before its rebuild shifted the count and skipped it.
+  bool seeds = DecompDatasetSeed(3, 0, 77) == 77 && DecompDatasetSeed(3, kDecompGoldenEvery, 77) == kDecompGoldenSeed;
+  for (int worker : {0, 1, 15})
+    for (uint64_t n = 0; n < 3 * kDecompGoldenEvery; ++n)
+      seeds &= (DecompDatasetSeed(worker, n, std::nullopt) == kDecompGoldenSeed) == (n % kDecompGoldenEvery == 0);
+  Check(seeds && DecompDatasetSeed(1, 1, std::nullopt) != DecompDatasetSeed(2, 1, std::nullopt) &&
+            DecompDatasetSeed(1, 1, std::nullopt) != DecompDatasetSeed(1, 2, std::nullopt),
+        "decompress: every worker starts with the fixed corpus and repeats it every 16 datasets");
+
+  // Rebuild in steps (fresh thread = fresh dataset): the I/O hook runs while
+  // the corpus is generated and compressed, a stop request ends the rebuild
+  // early, and the next job repeats it completely.
+  struct HookState {
+    int calls = 0, stopAt = 0;
+  };
+  DecompressJobResult whole, cut, retry;
+  HookState wholeHook, cutHook;
+  std::thread([&] {
+    const DecompPassHook hook = [](void *p) {
+      HookState &h = *static_cast<HookState *>(p);
+      if (++h.calls == h.stopAt) CurrentJob().stopped = true;
+    };
+    cutHook.stopAt = 5;
+    cut = RunDecompressJob(kDecompGoldenSeed, kDecompChunks * 48, hook, &cutHook);
+    CurrentJob().stopped = false;
+    retry = RunDecompressJob(kDecompGoldenSeed, kDecompChunks * 48, hook, &wholeHook);
+    whole = RunDecompressJob(1, 48, hook, &wholeHook);
+  }).join();
+  Check(cut.aborted && !cut.rebuilt && cut.passes == 0 && cut.failures == 0 && cutHook.calls <= 6,
+        "decompress: a stop request ends a dataset rebuild within one chunk",
+        std::to_string(cutHook.calls) + " steps");
+  Check(retry.rebuilt && !retry.aborted && retry.failures == 0 && retry.goldenChecks == 1 &&
+            whole.passes == 1 && !whole.rebuilt && wholeHook.calls == 3 * kDecompChunks + 1,
+        "decompress: the next job repeats the rebuild; I/O is serviced twice per chunk meanwhile",
+        std::to_string(wholeHook.calls) + " hook calls");
   Check(HashBytes(reinterpret_cast<const uint8_t *>("abcdefgh"), 8) !=
             HashBytes(reinterpret_cast<const uint8_t *>("abcdefgh"), 7),
         "hash: length-sensitive");

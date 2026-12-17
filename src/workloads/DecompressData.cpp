@@ -170,15 +170,17 @@ DecompProfile DecompProfileFor(uint64_t seed, int chunk) {
   return (DecompProfile)((chunk + (int)(Mix64(seed) % 4)) % 4);
 }
 
-void GenerateDecompDataset(uint8_t *dst, uint64_t seed) {
-  for (int c = 0; c < kDecompChunks; ++c) {
-    Rng r(seed + (uint64_t)c * GOLDEN_RATIO);
-    const size_t from = (size_t)c * kDecompChunkBytes, to = from + kDecompChunkBytes;
-    switch (DecompProfileFor(seed, c)) {
-    case DecompProfile::Text: GenText(dst, from, to, r); break;
-    case DecompProfile::Records: GenRecords(dst, from, to, r); break;
-    case DecompProfile::Floats: GenFloats(dst, from, to, r); break;
-    case DecompProfile::Noise: GenNoise(dst, from, to, r); break;
-    }
+void GenerateDecompChunk(uint8_t *dst, uint64_t seed, int c) {
+  Rng r(seed + (uint64_t)c * GOLDEN_RATIO);
+  const size_t from = (size_t)c * kDecompChunkBytes, to = from + kDecompChunkBytes;
+  switch (DecompProfileFor(seed, c)) {
+  case DecompProfile::Text: GenText(dst, from, to, r); break;
+  case DecompProfile::Records: GenRecords(dst, from, to, r); break;
+  case DecompProfile::Floats: GenFloats(dst, from, to, r); break;
+  case DecompProfile::Noise: GenNoise(dst, from, to, r); break;
   }
+}
+
+void GenerateDecompDataset(uint8_t *dst, uint64_t seed) {
+  for (int c = 0; c < kDecompChunks; ++c) GenerateDecompChunk(dst, seed, c);
 }

@@ -668,6 +668,8 @@ def test_smoke_steady(b):
     check(m is not None and int(m.group(1)) > 0 and re.search(r"[1-9]\d* decompression passes", out) is not None,
           "decompression: chunked LZH datasets with far matches and all profiles, passes verified",
           (m.group(0) if m else "no Decompression line") + " | " + out[-300:])
+    check(re.search(r"decomp passes [1-9]\d* \(fixed corpus checks [1-9]\d*\)", log) is not None,
+          "mixed modes also decode the fixed corpus", "\n".join(l for l in log.splitlines() if "Health" in l)[-600:])
 
 
 def test_smoke_io_path_readonly(b):

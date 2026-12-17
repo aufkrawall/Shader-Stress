@@ -1,5 +1,10 @@
 # Recent Changes Log
 
+## 2026-12-17 — Decompression: fixed corpus in all modes, stepwise rebuild
+
+- `DecompDatasetSeed` + per-worker dataset counter; `Build` is interruptible and services I/O.
+- Corpus seeds after the first differ from earlier builds; replay with the logged corpus seed.
+
 ## 2026-12-17 — Cross-core repeats in single-core phases
 
 - `RelayCheck.h/.cpp`: see verification.md. Golden cadence now uses `Worker::streamJobs`, so

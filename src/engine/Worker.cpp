@@ -190,17 +190,18 @@ void RunComputeJob(int idx, Worker &w, int lp) {
   }
 }
 
-void RunDecompJob(int idx, int lp, uint64_t &seq, int workload = JOB_WORKLOAD_DECOMPRESS,
+// `datasets` counts the corpora this worker has built. The seed follows it and
+// not the number of jobs, so jobs revoked before or during a rebuild (dynamic
+// mode) never skip the fixed corpus.
+void RunDecompJob(int idx, int lp, uint64_t &datasets, int workload = JOB_WORKLOAD_DECOMPRESS,
                   DecompPassHook hook = nullptr, void *hookCtx = nullptr) {
   const bool isolated = g_App.mode == MODE_DECOMPRESS;
-  const uint64_t ordinal = seq++;
-  uint64_t seed = Mix64(((uint64_t)idx << 48) ^ ordinal ^ g_RunOpts.decompSeed.value_or(0xDEC0DE));
-  if (isolated && ordinal % 64 == 0)
-    seed = ordinal == 0 ? g_RunOpts.decompSeed.value_or(kDecompGoldenSeed) : kDecompGoldenSeed;
+  const uint64_t seed = DecompDatasetSeed(idx, datasets, g_RunOpts.decompSeed);
   const int complexity = 12000;
   BeginJob(workload, seed, complexity);
   if (!JobAdmitted()) return;
   DecompressJobResult r = RunDecompressJob(seed, complexity, hook, hookCtx, isolated);
+  if (r.rebuilt) ++datasets;
   CountDecompPasses(r);
   static std::atomic<bool> s_described{false};
   if (r.rebuilt && !s_described.exchange(true, std::memory_order_relaxed)) {
@@ -232,7 +233,7 @@ void ServiceIoStream(void *io) { static_cast<IoStreamer *>(io)->Service(false); 
 // Stream slot: decompression (asset decode) with the I/O streamer serviced
 // after every pass, so up to IO_QUEUE_DEPTH uncached reads stay in flight while
 // this core decodes; the worker never parks waiting for the device.
-void RunStreamJob(int idx, Worker &w, int lp, uint64_t &seq) {
+void RunStreamJob(int idx, Worker &w, int lp, uint64_t &datasets) {
   std::unique_lock<std::mutex> lk(IoStreamMutex());
   // ReleaseAuxResources withdraws the role before taking this lock.
   if (RoleOf(idx, WorkAssignment::Unpack(g_App.assignment.load(std::memory_order_acquire))) !=
@@ -251,7 +252,7 @@ void RunStreamJob(int idx, Worker &w, int lp, uint64_t &seq) {
   }
   const bool ioUsable = !io.Stats().disabled;
   if (!g_RunOpts.noDecomp) {
-    RunDecompJob(idx, lp, seq, JOB_WORKLOAD_STREAM, ioUsable ? ServiceIoStream : nullptr, &io);
+    RunDecompJob(idx, lp, datasets, JOB_WORKLOAD_STREAM, ioUsable ? ServiceIoStream : nullptr, &io);
     return;
   }
   // --no-decompress: no decode filler, so the worker waits on its own reads.
@@ -299,7 +300,7 @@ void WorkerThread(int idx) {
   ctx.preemptible = true;
   w.state.store(WorkerState::Running, std::memory_order_release);
 
-  uint64_t decompSeq = 0;
+  uint64_t decompDatasets = 0;
   while (true) {
     uint32_t gen = 0;
     WorkerRole role = WaitForRole(idx, w, &gen);
@@ -315,7 +316,7 @@ void WorkerThread(int idx) {
         if (assignment.io && !RunStorageOnly(idx, assignment.io))
           WaitForAssignmentChange(w, gen);
       } else {
-        RunStreamJob(idx, w, lp, decompSeq);
+        RunStreamJob(idx, w, lp, decompDatasets);
       }
       break;
     case WorkerRole::Ram: {
@@ -328,7 +329,7 @@ void WorkerThread(int idx) {
       }
       break;
     }
-    default: RunDecompJob(idx, lp, decompSeq); break;
+    default: RunDecompJob(idx, lp, decompDatasets); break;
     }
     w.lastTick = GetTick();
   }

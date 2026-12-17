@@ -33,11 +33,13 @@ struct DecompDataset {
   bool goldenPending = false;
 };
 
-void Build(DecompDataset &ds, uint64_t seed) {
+// Returns false when interrupted (role change, stop): the dataset is then
+// incomplete and stays invalid. A paused assignment parks here between chunks.
+bool Build(DecompDataset &ds, uint64_t seed, DecompPassHook hook = nullptr, void *hookCtx = nullptr) {
   ds.seed = seed;
+  ds.valid = false;
   ds.goldenPending = seed == kDecompGoldenSeed;
   ds.original.resize(kDecompDatasetBytes);
-  GenerateDecompDataset(ds.original.data(), seed);
   ds.table.assign((size_t)1 << LZH_HASH_BITS, 0xFFFFFFFFu);
   ds.chunkAt.assign(kDecompChunks, 0);
   ds.chunkLen.assign(kDecompChunks, 0);
@@ -47,22 +49,29 @@ void Build(DecompDataset &ds, uint64_t seed) {
   ds.compressed.resize(bound * kDecompChunks);
   ds.stats = LzhStats{};
   size_t at = 0;
-  ds.valid = true;
+  bool ok = true;
   for (int c = 0; c < kDecompChunks; ++c) {
+    if (StopRequested()) [[unlikely]]
+      return false;
     const size_t start = (size_t)c * kDecompChunkBytes;
+    GenerateDecompChunk(ds.original.data(), seed, c);
+    if (hook) hook(hookCtx);
     const size_t len = LzhCompressChunk(ds.original.data(), start, kDecompChunkBytes, ds.table.data(),
                                         ds.compressed.data() + at, bound, &ds.stats);
-    ds.valid &= len != 0;
+    ok &= len != 0;
     ds.chunkAt[c] = at;
     ds.chunkLen[c] = len;
     ds.chunkHash[c] = HashBytes(ds.original.data() + start, kDecompChunkBytes);
     ds.compHash[c] = HashBytes(ds.compressed.data() + at, len);
     at += len;
+    if (hook) hook(hookCtx);
   }
   ds.compressed.resize(at);
   ds.ring.assign(kDecompDatasetBytes + kAlign + LZH_OUT_SLACK, 0);
   ds.staging.assign(bound + kAlign, 0);
   ds.next = 0;
+  ds.valid = ok;
+  return true;
 }
 
 // Decodes chunk c from the staging copy into the ring; returns its hash
@@ -136,13 +145,23 @@ const char *DecompFaultName(DecompFault f) {
   return "?";
 }
 
+uint64_t DecompDatasetSeed(int worker, uint64_t dataset, std::optional<uint64_t> firstSeed) {
+  if (dataset == 0 && firstSeed) return *firstSeed;
+  if (dataset % kDecompGoldenEvery == 0) return kDecompGoldenSeed;
+  return Mix64(((uint64_t)worker << 48) ^ dataset ^ firstSeed.value_or(0xDEC0DE));
+}
+
 DecompressJobResult RunDecompressJob(uint64_t seed, int complexity, DecompPassHook hook,
                                      void *hookCtx, bool profile) {
   DecompDataset &ds = ThreadDataset();
   DecompressJobResult res;
   if (!ds.valid || (ds.jobs % kRegenerateJobs) == 0) {
     const auto buildStart = profile ? JobClock::now() : JobClock::time_point{};
-    Build(ds, seed);
+    if (!Build(ds, seed, hook, hookCtx)) {
+      res.aborted = true;
+      res.datasetSeed = seed;
+      return res;
+    }
     if (profile) res.buildNs = StageNanos(buildStart);
     StartCycle(ds);
     res.rebuilt = true;

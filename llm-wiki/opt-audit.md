@@ -235,6 +235,12 @@ Intel P/E cores and ARM64, while every result stays verifiable. Principles:
   5.9-6.9 GiB before. The first, byte-wise refill took ~2 ms per chunk and cut I/O
   to ~1 GiB. Seed 0x5EED: 4 MiB -> ~2.5 MiB, ~11k far matches.
   Power: not measured (no decompression in the power-window job mix; ledger P076).
+  Stage split (2026-12-17, one 5700X core): decode 89%, rebuild 6% (12.8 ms compression +
+  2.2 ms generation per dataset), hash 3%, staging 2%. Decode of a chunk is ~119 us Huffman +
+  ~142 us LZ (records 417 us, floats 257, text/noise ~185). The DIV in `HashBytes` costs
+  1.8 us of ~270 us per pass. A faster decoder must therefore speed up Huffman and LZ.
+  Rebuilds run in per-chunk steps: `StopRequested` (parks on a pause) and the I/O hook twice
+  per chunk. Same 4 s, 2-thread, LLVM v3 run: 823 -> 880 MiB/s, queue found drained 11 -> 0.
 - RAM tester: pinned worker slots (`RamThreadCountFor`: 1, 2 from 8 LPs, 3 from 24, 4 from
   32), 70% of free RAM (16 GiB cap in dynamic mode only, since 2026-11-15), pages locked
   best effort (`VirtualLock` after raising the working-set quota / `mlock`; logged);

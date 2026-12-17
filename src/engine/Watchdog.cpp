@@ -25,7 +25,8 @@ static void LogVerifySummary() {
                    std::to_wstring(v.relayChecks) + L" (mismatched " +
                    std::to_wstring(v.relayMismatches) + L") | golden " +
                    std::to_wstring(v.goldenChecks) + L" | decomp passes " +
-                   std::to_wstring(v.decompPasses) + L" | RAM verified " +
+                   std::to_wstring(v.decompPasses) + L" (fixed corpus checks " +
+                   std::to_wstring(v.decompGoldenChecks) + L") | RAM verified " +
                    FmtBytes(v.ramBytesVerified) + L" (" + std::to_wstring(a.ramPasses) +
                    L" passes) | I/O verified " + FmtBytes(v.ioBytesVerified);
   std::wstring cpus = FormatErrorCpus(8);
