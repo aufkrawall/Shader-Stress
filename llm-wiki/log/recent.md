@@ -19,8 +19,8 @@
 - Validation (5700X, 10 threads, 4 GiB RAM, one 124 s dynamic loop): 0 errors, 8753 pairs,
   52 unpaired, hot drop 72 aborted of ~1150 jobs (cut at the drop, by design).
 - Open: time to detection on a known marginal setting (nothing here is measured against one);
-  package power of the new phases; no real WHEA event seen yet; steady mode still keeps its RAM
-  testers on the last slots.
+  package power of the new phases; no real WHEA event seen yet. Steady mode's testers were
+  spread afterwards (user decision; fixed placement, no rotation, to keep the load constant).
 
 ## 2026-12-17 — Commit author changed to aufkrawall, new commit IDs
 

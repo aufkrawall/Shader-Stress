@@ -413,7 +413,7 @@ void StartModeWork() {
     break;
   case MODE_STEADY: {
     int d = std::min(4, std::max(1, cpu / 2));
-    SetWork(std::max(0, cpu - d), d, true, true);
+    SetWork(std::max(0, cpu - d), d, true, true, 0, RamPlan{false, STEADY_RAM_PLACE});
     break;
   }
   case MODE_DECOMPRESS:

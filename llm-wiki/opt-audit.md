@@ -297,7 +297,8 @@ Intel P/E cores and ARM64, while every result stays verifiable. Principles:
 ## Placement and load patterns
 
 - Worker slots: fastest cores first, SMT primaries before siblings (partial loads spread
-  over physical cores; SMT siblings get decompress/RAM/IO in steady mode). Every role,
+  over physical cores; the last slots get decompress and I/O in steady mode, the RAM testers are spread since
+  2026-12-17; power effect unmeasured). Every role,
   including the RAM tester and I/O stream, is one pinned slot: no oversubscription
   (`PlanWork`, `src/engine/Scheduler.cpp`).
 - Dynamic mode (2026-10-08, `Patterns.cpp`): 15 x 8 s phases ordered heat soak first,

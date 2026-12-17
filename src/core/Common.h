@@ -685,6 +685,9 @@ struct RamPlan {
   bool all = false;
   int place = 0;
 };
+// Steady mode: spread over the CPU (every CCD, P- and E-cores) for the whole
+// run. Never moved: that would interrupt jobs of a constant load.
+constexpr int STEADY_RAM_PLACE = 1;
 void SetWork(int comps, int decomp, bool io, bool ram, int offset = 0, RamPlan plan = {});
 // Dynamic patterns: park every running job in place (true) / resume (false).
 void PauseWork(bool paused);

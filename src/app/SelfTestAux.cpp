@@ -371,6 +371,23 @@ void TestRamWritePhases(SelfCheckFn check) {
   WorkAssignment big = PlanWork(32, RamThreadCountFor(32), 28, 4, true, true, 0, false);
   Check(big.ram == 4 && big.io && big.Active() == 32, "slots: 32 CPUs steady run 4 RAM testers",
         Describe(big));
+  // Regression: steady mode kept all testers on the last slots. Slot order of
+  // 2 CCDs x 8 cores with SMT: cores 0-15, then their siblings; of 8 P-cores
+  // with SMT + 16 E-cores: 8 primaries, 8 siblings, 16 E-cores.
+  int firstCcd = 0, firstCcdBefore = 0, pCores = 0, pCoresBefore = 0;
+  for (int slot = 0; slot < 32; ++slot) {
+    big.ramPlace = 0;
+    const bool before = RoleOf(slot, big) == WorkerRole::Ram;
+    big.ramPlace = STEADY_RAM_PLACE;
+    const bool now = RoleOf(slot, big) == WorkerRole::Ram;
+    firstCcd += now && slot % 16 < 8;
+    firstCcdBefore += before && slot % 16 < 8;
+    pCores += now && slot < 16;
+    pCoresBefore += before && slot < 16;
+  }
+  Check(firstCcd == 2 && pCores == 2 && firstCcdBefore == 0 && pCoresBefore == 0,
+        "slots: steady RAM testers are split between both CCDs, and between P- and E-cores",
+        std::to_string(firstCcd) + " on the first CCD, " + std::to_string(pCores) + " on P-cores");
 }
 
 void TestIoPattern(SelfCheckFn check) {

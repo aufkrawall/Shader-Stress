@@ -304,6 +304,8 @@ def test_invariant_dynamic_patterns(b):
           "WaitForAssignmentChange" in stop and "PulseGate" in stop and
           "g_App.patternIsaClass = -1" in sched and "g_App.pulsePeriod = 0" in sched,
           "dynamic patterns pause/pulse jobs in place; SetWork/mode start clear pulse + ISA override")
+    steady = sched[sched.index("case MODE_STEADY:"):sched.index("case MODE_DECOMPRESS:", sched.index("case MODE_STEADY:"))]
+    check("STEADY_RAM_PLACE" in steady, "steady mode spreads its RAM testers over the CPU")
     # The phase stores its ISA class; jobs resolve it against the live selection.
     check("PatternWorkloadFor(cls, g_App.selectedWorkload" in pat and
           "g_App.patternWorkload" not in pat,
