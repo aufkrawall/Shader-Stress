@@ -35,7 +35,7 @@ Keep always-on rules here (commit gates, tool and platform precedence, stop cond
 
 - One summary line (imperative or noun phrase, <= ~100 characters) naming the user-visible effect; optional blank line plus `-` bullet body for details and the tests that were run.
 - When committing, use a concise title plus a short bullet-point body for non-trivial changes stating what changed and why.
-- No absolute user paths, user names, secrets, or raw log excerpts in messages; keep the pseudonymous `ShaderStress Developer` identity.
+- No absolute user paths, local user names, secrets, or raw log excerpts in messages. Author and committer are `aufkrawall <aufkrawall@users.noreply.github.com>` (user instruction 2026-12-17); do not override them in the repository's git config.
 
 ## Changelog and release notes
 

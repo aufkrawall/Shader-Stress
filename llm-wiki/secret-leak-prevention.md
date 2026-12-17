@@ -101,5 +101,6 @@ Optional second scanner: `trufflehog git file://. --max-depth=1 --no-verificatio
 - Power measurement output (`audit/power-measurements/`, baseline snapshots in
   `audit/power-baselines/`, any `--csv` file outside `audit/`) unless explicitly requested
 
-Commits use the pseudonymous identity `ShaderStress Developer`; keep user names and
-absolute home-directory paths out of sources, docs and commit messages.
+Commits use the public GitHub identity `aufkrawall <aufkrawall@users.noreply.github.com>`
+(never a private e-mail address); keep local user names and absolute home-directory paths
+out of sources, docs and commit messages.
