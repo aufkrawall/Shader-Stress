@@ -21,12 +21,13 @@ bottom of this page.
 - **Every result is verified.** Each compute job runs twice, normally on two different cores, and the results are compared. Mismatches are re-checked to name the faulty CPU (e.g. `CPU 6 (core 3)`) and logged with a `--repro` command. Golden values, decompression output, RAM contents and storage reads are checked too.
 - **FMA-dense power kernels** (AVX-512, AVX2/FMA, SSE2, NEON): unitary FFT-style butterfly networks over a 512 KiB/thread buffer with store-every-result and a parallel integer multiply/divide network. Values stay bounded with full-entropy mantissas, so the FP units switch at full rate and a single wrong bit propagates into the job checksum.
 - **Modes for different failure types**:
-  - *Dynamic*: a ~2-minute loop of 15 patterns that covers each instability trigger once: heat soak, all units plus RAM/IO, a RAM load from every fast core, synchronized package-wide load pulses (20 ms down to 250 µs), idle-to-full load steps, compiler-sim load on all threads, SMT mixes, sudden drops from hot all-core load to one or two boosting cores, single-core bursts from idle, a per-core sweep, random mixes, a staircase ramp and a 50 ms whole-system square wave. With ISA "Auto" each phase picks the fitting load (heavy SIMD, compiler sim or light SSE). Jobs that span a load step are paused in place and still verified; the log has a per-phase summary.
+  - *Dynamic*: a loop of 16 patterns (2 to 3 minutes, depending on the number of cores) that covers each instability trigger once: heat soak, all units plus RAM/IO, a RAM load from every fast core, synchronized package-wide load pulses (20 ms down to 250 µs), idle-to-full load steps, compiler-sim load on all threads, SMT mixes, game-like frames with short tasks and data passed from core to core, sudden drops from hot all-core load to one or two boosting cores, single-core bursts from idle, a sweep over every core at full boost, random mixes, a staircase ramp and a 50 ms whole-system square wave. With ISA "Auto" each phase picks the fitting load (heavy SIMD, compiler sim, mixed float32/integer SIMD or light SSE). Jobs that span a load step are paused in place and still verified; the log has a per-phase summary.
   - *Steady*: constant full load (compute + decompression + RAM + storage testers).
-  - *Core Cycle*: one thread per physical core in turn at maximum single-core boost, for per-core instability (e.g. Curve Optimizer / undervolting). With the ISA on Auto each core runs the compiler sim, decompression and the light and heavy SIMD load, each constantly and in short bursts from idle; a chosen ISA runs alone and constantly; each core also repeats jobs of the previous one, so a core that is consistently wrong is found and named.
+  - *Core Cycle*: one thread per physical core in turn at maximum single-core boost, for per-core instability (e.g. Curve Optimizer / undervolting). With the ISA on Auto each core runs the compiler sim, decompression and the light, mixed and heavy SIMD load, each constantly and in short bursts from idle; a chosen ISA runs alone and constantly; each core also repeats jobs of the previous one, so a core that is consistently wrong is found and named.
   - *Benchmark*: 180 s throughput run with a shareable hash.
 - **Topology-aware placement**: one thread per physical core before SMT siblings, fastest cores first on hybrid CPUs.
 - Windows GUI, cross-platform CLI (Windows, Linux, macOS; x64 and ARM64), crash reports with debug symbols, exit code 5 on detected errors.
+- **Failures without a wrong result are reported too:** crashed and endlessly looping workers are named with core, job and load, and a freeze or sudden restart during a test is reported at the next start.
 
 ## Supported Binaries
 
@@ -72,6 +73,7 @@ ShaderStress.com --mode decompress --threads 16 --duration 15
 ShaderStress.com --mode storage --io-path D:\ --duration 60     (read, unpack and check compressed data from drive D:)
 ShaderStress.com --mode steady --no-ram --no-io --no-decompress     (pure FP load on all threads)
 ShaderStress.com --mode corecycle --isa scalar --dwell 120          (per-core stability)
+ShaderStress.com --mode dynamic --stop-on-error --duration 7200     (how long until the first error?)
 ShaderStress.com --benchmark
 ShaderStress.com --verify SS4-XXXXXXXXXXXXXXXXXXXXXX
 ShaderStress.com --repro 12345 1000 --isa avx2
@@ -88,6 +90,12 @@ ShaderStress.com --repro 12345 1000 --isa avx2
 - `Hardware errors reported by Windows (WHEA)` counts errors the hardware corrected by itself. No result was wrong, but corrected CPU or memory errors mean the setting is at its limit; corrected PCIe errors can also come from a single device or slot.
 - `ShaderStress.log` contains every error with details, a health summary every minute, and the exact job seed so the failing case can be replayed with `--repro`.
 - The CLI exits with code 5 when any error was detected.
+
+- Every error line names the load it happened under, and the results show the time to the first one. `--phase <n>` repeats that Dynamic phase alone.
+
+### How long to test
+
+For a system that crashes in games: Dynamic for one to two hours, then Core Cycle overnight (each core alone needs the most time, above all after undervolting), then a long RAM-only run. A short run without errors does not prove stability. ShaderStress does not load the graphics card: GPU, video memory and the combined power spikes of CPU and GPU need a separate test.
 
 ## CLI Documentation
 

@@ -1,8 +1,9 @@
 // Patterns.cpp - Load patterns: the dynamic mode phase plan and core cycling.
 //
-// Dynamic mode aims at finding unstable hardware quickly: one ~2 minute loop
-// covers every fault class once (heat, all units + IMC, synchronized fast load
-// steps, idle->load steps, light scalar load at max boost per core, SMT mixes),
+// Dynamic mode aims at finding unstable hardware quickly: one loop of 2 to 3
+// minutes covers every fault class once (heat, all units + IMC, synchronized fast
+// load steps, idle->load steps, frame-paced tasks with data passed between cores,
+// every core alone at max boost, SMT mixes),
 // with randomized parameters per loop. Work running across load steps is
 // paused in place or pulse-gated instead of aborted, so it is still verified.
 #include "engine/Scheduler.h"
@@ -161,22 +162,22 @@ WorkloadType ActiveComputeWorkload() {
 }
 
 int DynamicPhaseIsaClass(int phase0, int loop, uint64_t random) {
-  // Heavy SIMD (most current, heat and droop) gets the largest share of
-  // compute time (~61%). Light-load / single-core phases rotate through all
+  // Heavy SIMD (most current, heat and droop) gets the largest share of the
+  // all-core phases (~69%). Light-load / single-core phases rotate through all
   // classes: there a heavy ISA lowers boost clocks and raises voltage, which
-  // hides undervolt / Curve Optimizer faults that the compiler sim (~22%) and
-  // the light ISA (~17%) expose at maximum boost.
-  const int alt = (loop & 1) ? kIsaSim : kIsaHeavy;   // heavy on the first loop
+  // hides undervolt / Curve Optimizer faults that the other classes expose at
+  // maximum boost.
+  static const int kSmtMix[3] = {kIsaHeavy, kIsaSim, kIsaMix}; // heavy on the first loop
   switch (phase0) {
   case kPhaseSim: return kIsaSim;   // all-core realistic compile load
-  case kPhaseSmtMix: return alt;    // SMT mix
+  case kPhaseSmtMix: return kSmtMix[(unsigned)loop % 3];
   case kPhasePulseLight: return kIsaLight; // light-ISA pulses (higher V/F point)
   case kPhaseFrames: return FrameIsaClass(loop); // first window
   case kPhaseHotDrop: case kPhaseBoost: return LightLoadIsaClass(loop); // first window; changes within the phase
-  case kPhaseSweep: return SweepIsaClass((uint64_t)loop, 1); // sweep: sim, heavy, light
-  case kPhaseRandom: {              // random mix: 1/2 heavy, 1/3 sim, 1/6 light
-    const int r = (int)(random % 6);
-    return r < 3 ? kIsaHeavy : (r < 5 ? kIsaSim : kIsaLight);
+  case kPhaseSweep: return kIsaSim; // first window of every visit (SweepPlan)
+  case kPhaseRandom: {              // random mix: 1/2 heavy, 1/4 sim, 1/8 light, 1/8 mixed
+    const int r = (int)(random % 8);
+    return r < 4 ? kIsaHeavy : (r < 6 ? kIsaSim : (r < 7 ? kIsaLight : kIsaMix));
   }
   default: return kIsaHeavy;        // heat, all units, pulses, steps, ramp, square wave
   }
@@ -187,16 +188,22 @@ int FrameIsaClass(int window) {
   return kRotate[(unsigned)window % 3];
 }
 
-int SweepIsaClass(uint64_t step, int cores) {
-  static const int kRotate3[3] = {kIsaSim, kIsaHeavy, kIsaLight};
-  return kRotate3[(step / (uint64_t)std::max(1, cores)) % 3];
+int SweepPhaseMs(int cores) { return std::clamp(cores, 1, 16) * 3000 < 8000 ? 8000 : std::min(cores, 16) * 3000; }
+
+int SweepDwellMs(int cores) { return std::max(1000, SweepPhaseMs(cores) / std::max(1, cores)); }
+
+std::vector<SweepWindow> SweepPlan(uint64_t sweep, int dwellMs) {
+  static const int kOthers[3] = {kIsaLight, kIsaMix, kIsaHeavy};
+  if (dwellMs < 2000) return {{kIsaSim, false, 40}, {kIsaSim, true, 30}, {kOthers[sweep % 3], false, 30}};
+  return {{kIsaSim, false, 30}, {kIsaSim, true, 25}, {kIsaLight, false, 15}, {kIsaMix, false, 15}, {kIsaHeavy, false, 15}};
 }
 
 CoreCycleWindow CoreCycleWindowFor(uint64_t window) {
   static const CoreCycleWindow kPlan[CORE_CYCLE_WINDOWS] = {
       {kIsaSim, false, false},   {kIsaSim, false, true},  {kIsaSim, true, false},
       {kIsaLight, false, false}, {kIsaHeavy, false, false}, {kIsaLight, false, true},
-      {kIsaSim, true, true},     {kIsaHeavy, false, true}};
+      {kIsaSim, true, true},     {kIsaMix, false, false},  {kIsaHeavy, false, true},
+      {kIsaMix, false, true}};
   return kPlan[window % CORE_CYCLE_WINDOWS];
 }
 
@@ -205,7 +212,12 @@ int CoreCycleWindowsPerVisit(int dwellMs) {
   return std::clamp(dwellMs / 1000, 1, plans * CORE_CYCLE_WINDOWS);
 }
 
-int LightLoadIsaClass(int window) { return SweepIsaClass((uint64_t)std::max(0, window), 3); }
+int LightLoadIsaClass(int window) {
+  static const int kRotate[kPatternIsaClasses] = {kIsaSim, kIsaMix, kIsaLight, kIsaHeavy};
+  // Windows 0, 2, 3, 5, 6, ... compute (LightLoadFor): count those.
+  const int w = std::max(0, window);
+  return kRotate[(w / 3 * 2 + (w % 3 ? 1 : 0)) % kPatternIsaClasses];
+}
 
 LightLoad LightLoadFor(int window, int threads) {
   LightLoad l;
@@ -237,19 +249,19 @@ void DynamicLoop() {
   int frameWindows = 0;   // moves the busy threads of the frame phase to other cores
   uint64_t sweepStep = 0; // core visits of the single-core sweep, across loops
   g_App.loops = 0;
-  g_App.Log(Fmt("Dynamic: %d phases x %d s per loop, pattern seed 0x%016llx, %d slots, %d cores, "
+  g_App.Log(Fmt("Dynamic: %d phases x %d s (single-core sweep %d s) per loop, pattern seed 0x%016llx, %d slots, %d cores, "
                 "%d SMT-primary slots, ISA %s",
-                DYNAMIC_PHASES, dur / 1000, (unsigned long long)seed, cpu, cores, primaries,
+                DYNAMIC_PHASES, dur / 1000, SweepPhaseMs(cores) / 1000, (unsigned long long)seed, cpu, cores, primaries,
                 g_App.selectedWorkload.load() == WL_AUTO ? "auto (per phase)" : "fixed by user"));
   auto Sleep = [&](int ms) { return PatternSleep(ms, mode); };
   auto Rand = [&](int lo, int hi) { return lo + (int)(rng() % (uint64_t)(hi - lo + 1)); };
-  auto RandomCoreSlot = [&]() { return SlotForReachableCore(Rand(0, cores - 1)); };
+  CoreDeck dropCores(cores), boostCores(cores); // every core before any repeats
   // RAM testers next to other work move on with every phase that uses them.
   int ramPhases = 0;
   auto NextRamPlan = [&] {
     return RamPlan{false, 1 + ramPhases++ % std::min(cpu, WorkAssignment::RAM_PLACES)};
   };
-  const wchar_t *const kLightLoads = L"compiler sim, heavy, light ISA and decompression in turn";
+  const wchar_t *const kLightLoads = L"compiler sim, mixed SIMD, light, heavy ISA and decompression in turn";
   int isaClass = kIsaHeavy;
   auto SetIsa = [&](int cls) {
     isaClass = cls;
@@ -373,7 +385,7 @@ void DynamicLoop() {
       Start(kIsaHeavy, kLightLoads);
       for (int window = loop; ok && elapsedMs() < dur; ++window) {
         const int endMs = elapsedMs() + 1000;
-        const int slot = RandomCoreSlot();
+        const int slot = SlotForReachableCore(dropCores.Next(rng));
         Context(slot);
         SetIsa(kIsaHeavy);
         SetWork(cpu, 0, false, false);
@@ -390,38 +402,33 @@ void DynamicLoop() {
       for (int window = loop; ok && elapsedMs() < dur; ++window) {
         SetIsa(LightLoadIsaClass(window));
         const LightLoad l = LightLoadFor(window, 1);
-        const int slot = RandomCoreSlot();
+        const int slot = SlotForReachableCore(boostCores.Next(rng));
         Context(slot);
         SetWork(l.comps, l.decomp, false, false, slot);
         OnOff(20, 150, 20, 150, std::min(dur, elapsedMs() + 1000));
       }
       break;
     case kPhaseSweep: { // per-core boost: continues where the previous loop stopped
-      Start(SweepIsaClass(sweepStep, cores));
-      const int dwell = std::max(1000, dur / cores);
-      const int computeMs = dwell * SWEEP_COMPUTE_PCT / 100;
+      Start(kIsaSim, kLightLoads);
+      const int sweepMs = SweepPhaseMs(cores), dwell = SweepDwellMs(cores);
       const int firstRank = (int)(sweepStep % (uint64_t)cores);
       uint64_t visits = 0;
-      while (ok && elapsedMs() < dur) {
-        // The ISA changes only where a sweep over all cores is complete, which
-        // may be in the middle of a phase.
-        SetIsa(SweepIsaClass(sweepStep, cores));
+      while (ok && elapsedMs() < sweepMs) {
         const int slot = SlotForReachableCore((int)(sweepStep % (uint64_t)cores));
         Context(slot);
-        SetWork(1, 0, false, false, slot);
-        ok = Sleep(computeMs);
+        for (const SweepWindow &win : SweepPlan(sweepStep / (uint64_t)cores, dwell)) {
+          SetIsa(win.isaClass);
+          SetWork(win.decomp ? 0 : 1, win.decomp ? 1 : 0, false, false, slot);
+          ok = Sleep(dwell * win.percent / 100);
+          if (!ok) break;
+        }
         if (!ok) break;
-        SetWork(0, 1, false, false, slot); // asset decode at the same boost clock
-        ok = Sleep(dwell - computeMs);
         ++sweepStep;
         ++visits;
       }
-      g_App.Log(Fmt("Dynamic sweep: cores %d-%d of %d (%llu visits of %d ms, %d%% compute); next: sweep %llu, "
-                    "ISA class ",
-                    firstRank + 1, visits ? (int)((sweepStep - 1) % (uint64_t)cores) + 1 : firstRank + 1,
-                    cores, (unsigned long long)visits, dwell, SWEEP_COMPUTE_PCT,
-                    (unsigned long long)(sweepStep / (uint64_t)cores) + 1) +
-                IsaClassName(SweepIsaClass(sweepStep, cores)));
+      g_App.Log(Fmt("Dynamic sweep: cores %d-%d of %d (%llu visits of %d ms); complete sweeps so far: %llu",
+                    firstRank + 1, visits ? (int)((sweepStep - 1) % (uint64_t)cores) + 1 : firstRank + 1, cores,
+                    (unsigned long long)visits, dwell, (unsigned long long)(sweepStep / (uint64_t)cores)));
       break;
     }
     case kPhaseRandom: // random combinations of roles, ISA, thread count and aux units

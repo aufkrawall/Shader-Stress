@@ -51,7 +51,7 @@ Windows ships one GUI executable plus a tiny `.com` launcher for the CLI path.
 | `--quiet` | none | run and repro commands | Suppresses the live dashboard and startup banner. Final results still print. |
 | `--threads` | `<n>` | run commands | Limits worker threads (1-4096). Workers are placed one per physical core first, fastest cores first. |
 | `--phase` | `<n>` | `--mode dynamic` | Repeats only phase N (1-16, numbers as in the log), for example the one that found an error. |
-| `--dwell` | `<seconds>` | `--mode corecycle` | Time per core in core-cycle mode (default 60). With `--isa auto` the time is split between the load types (from 8 s every core gets all of them per visit). |
+| `--dwell` | `<seconds>` | `--mode corecycle` | Time per core in core-cycle mode (default 60). With `--isa auto` the time is split between the load types (from 10 s every core gets all of them per visit). |
 | `--decomp-core` | `<n>` | `--mode decompress` | Runs one decoder on physical core rank N (1-based, in the topology's worker order). |
 | `--decomp-seed` | `<n>` | `--mode decompress` | First corpus seed as an unsigned decimal integer. Use the corpus seed from the error log to replay the same data. |
 | `--stop-on-error` | none | run commands | Ends the run at the first error (exit 5). The results show when and during which load it was found. |

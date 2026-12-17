@@ -69,10 +69,38 @@ int PatternWorkloadFor(int isaClass, int selectedWorkload);
 // PatternIsa class of dynamic phase `phase0` (0-based) in loop `loop`;
 // `random` picks the class in the random-mix phase. Pure (unit tested).
 int DynamicPhaseIsaClass(int phase0, int loop, uint64_t random);
-// PatternIsa class of visit `step` (counted across loops) of the single-core
-// sweep: one class per complete sweep over all `cores`, then the next class,
-// so every core gets every class whatever the core count. Pure (unit tested).
-int SweepIsaClass(uint64_t step, int cores);
+// Single-core sweep: every physical core in turn at maximum boost. The phase
+// grows with the number of cores (3 s each, 8 to 48 s), so each core gets every
+// load type in every loop; beyond 48 cores it continues in the next loop.
+int SweepPhaseMs(int cores);
+int SweepDwellMs(int cores); // per core, at least 1 s
+// What one visit runs, in order; `percent` of the visit each (sum 100). Visits
+// under 2 s hold compiler sim, decompression and one of the other classes,
+// which changes with every complete sweep. Pure (unit tested).
+struct SweepWindow {
+  int isaClass = 0;
+  bool decomp = false;
+  int percent = 0;
+};
+std::vector<SweepWindow> SweepPlan(uint64_t sweep, int dwellMs);
+// Draws cores in random order, each once before any core repeats. Independent
+// random picks left single cores out for many loops.
+class CoreDeck {
+public:
+  explicit CoreDeck(int cores) : order_((size_t)std::max(1, cores)) {
+    for (size_t i = 0; i < order_.size(); ++i) order_[i] = (int)i;
+  }
+  int Next(std::mt19937_64 &rng) {
+    if (at_ == order_.size()) at_ = 0;
+    if (at_ == 0)
+      for (size_t i = order_.size(); i > 1; --i) std::swap(order_[i - 1], order_[rng() % i]);
+    return order_[at_++];
+  }
+
+private:
+  std::vector<int> order_;
+  size_t at_ = 0;
+};
 // Roles of window `window` in the light-load phases: alternates compute,
 // decompression and (two threads) one of each, all at near-maximum boost.
 // Load class of window `window` of the frame phase. Pure (unit tested).
@@ -82,17 +110,14 @@ struct LightLoad {
   int comps = 0, decomp = 0;
 };
 LightLoad LightLoadFor(int window, int threads);
-// PatternIsa class of compute jobs in that window: changes every three windows,
-// so one phase of eight runs all three classes. Pure (unit tested).
+// PatternIsa class of compute jobs in that window: the next class in every
+// window that computes, so one phase of eight runs all four. Pure (unit tested).
 int LightLoadIsaClass(int window);
-// Share of each core's visit in the sweep that runs compute jobs; the rest
-// decompresses on the same core.
-constexpr int SWEEP_COMPUTE_PCT = 67;
 // Core Cycle with the ISA on Auto: what window `window` (counted per core over
 // all its visits) runs. Every load type runs both steadily and as short bursts
 // from idle; compiler sim first, because heavy SIMD lowers the boost clock and
 // can hide undervolt faults. Pure (unit tested).
-constexpr int CORE_CYCLE_WINDOWS = 8; // windows until the plan repeats
+constexpr int CORE_CYCLE_WINDOWS = 10; // windows until the plan repeats
 struct CoreCycleWindow {
   int isaClass = 0;   // PatternIsa of compute jobs
   bool decomp = false; // decompression instead of compute jobs

@@ -301,16 +301,23 @@ Intel P/E cores and ARM64, while every result stays verifiable. Principles:
   2026-12-17; power effect unmeasured). Every role,
   including the RAM tester and I/O stream, is one pinned slot: no oversubscription
   (`PlanWork`, `src/engine/Scheduler.cpp`).
-- Dynamic mode (2026-10-08, `Patterns.cpp`): 15 x 8 s phases ordered heat soak first,
-  then RAM load, pulses/steps, hot drop and boost phases, random mixes last. Synchronized
+- Dynamic mode (`Patterns.cpp`): 16 phases ordered heat soak first, then RAM load, pulses/steps,
+  frames, hot drop and boost phases, random mixes last. Synchronized
   pulses (TSC epoch, pause-spin off-window) reach 250 us periods; on/off steps park jobs
   in place (verified, not aborted). Rejected: 100 ms compute<->decompress swaps (aborted
   the compute job at every swap; replaced by the SMT-mix phase).
-- Single-core phases (2026-12-17): `SweepIsaClass` changes the sweep's ISA after each full
-  sweep over all cores (by loop, it aliased with the 8-cores-per-loop position: 24/48 cores
-  got one class per core, 12 cores two). Each visit runs 67% compute, then decompression on
-  the same core (`SWEEP_COMPUTE_PCT`); light-load and burst windows alternate compute /
-  decompression / one of each (`LightLoadFor`). Pure functions, tested for 1-128 cores.
+- Single-core phases (2026-12-17): before, a core got about 2-3 s of single-core time per 120 s
+  loop and needed three loops for all load types. Now 3 s per core and loop in the sweep (cap 48 s),
+  all load types per visit (`SweepPlan`; below 2 s dwell one of three alternates per sweep), and
+  shuffled decks (`CoreDeck`) instead of independent random cores in hot drop and bursts. Single-core
+  time cannot run in parallel: more of it only comes from a longer loop or from Core Cycle.
+- Game frames (2026-12-17): partial load with idles of milliseconds and wake-ups by other cores;
+  5700X, 10 threads, 8 s: 7,000 and 27,000 handoffs in two runs (random parameters; the lower one
+  beside a build), 0 errors. Package power
+  not measured (low by design).
+- `simd-mix` (2026-12-17): 7473 TSC cycles per complexity unit against 6602 for avx2 (5700X,
+  `--perf-stats`), so jobs take about as long; same checksum from LLVM, Zig and MSVC. Package power
+  not measured; it exists for coverage (other ports and bypass paths), not for power.
 - Core-cycle mode: one thread per physical core (max boost; Curve-Optimizer style faults). On
   Auto it rotates all load types, constant and in bursts; until 2026-12-17 it ran only the widest
   SIMD ISA, which lowers the boost clock.
@@ -322,7 +329,8 @@ Intel P/E cores and ARM64, while every result stays verifiable. Principles:
 - Rejected (2026-12-17, external proposal): same-bank row patterns (needs physical addresses),
   complementary beats for full bus toggling (per-beat scrambling removes it), holding the ISA in the
   random mix to save pairs (both halves are issued back to back; a switch costs about one pair).
-  Open, only with evidence: cross-core RAM handoff, streaming copy phase, larger write bursts.
+  Open, only with evidence: streaming copy phase, larger write bursts. (Cross-core handoff was added
+  with the frame phase.)
 
 ## Build flags
 

@@ -1,5 +1,22 @@
 # Recent Changes Log
 
+## 2026-12-17 — Detection upgrade (branch `detection-improvements`)
+
+- Trigger: user asked whether Dynamic mode would catch systems that crash in UE5 games, then for
+  all recommended improvements. Gaps found: little single-core time, silent crashes and hangs, no
+  game-like load, no data crossing cores, only double-precision SIMD, goldens taken from the CPU
+  under test.
+- Added: run journal, crash explanation + exit 6, stall detector, error context, time to first
+  error, `--stop-on-error`, `--phase`, built-in goldens, `simd-mix`, frame phase with verified
+  handoff, longer sweep, fair core decks, mixed SIMD in Core Cycle. Details: verification.md,
+  opt-audit.md (placement and load patterns), overview.md (modes).
+- Replaced rule: the self-test demanded >= 55% heavy ISA over the first class of every phase; the
+  light-load phases now run all classes, so it checks >= 60% of the all-core phases instead.
+- Corrected: verification.md said `LIGHT_LOAD_MAX_COMPLEXITY` = 15000 (set by the review entry
+  below); the code has 20000. The CLI help said 16 patterns while there were 15.
+- Open: detection speed on a marginal setting (procedure in verification.md), package power of
+  the new loads, a real freeze/reboot to confirm the notice.
+
 ## 2026-12-17 — Code review hardening (branch `fix/review-2026-12-17`)
 
 - I/O batch refill (`IoStress.cpp`): `ReadStep` now defers writes until the last completion of a

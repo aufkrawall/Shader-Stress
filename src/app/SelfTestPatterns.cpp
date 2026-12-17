@@ -227,69 +227,93 @@ void TestPhasePlan(SelfCheckFn check) {
         std::to_string(simOverhead * 100) + "%");
   Check(SmtPrimarySlots() >= 0, "patterns: SMT primary slot count");
 
-  // Phase ISA plan: heavy SIMD has the largest share of compute phases; every
-  // class reaches the light-load / single-core phases within 3 loops.
+  // Phase ISA plan: heavy SIMD has the largest share of the all-core phases.
   int share[kPatternIsaClasses] = {}, total = 0;
-  bool lightPhasesRotate = true;
   for (int loop = 0; loop < 6; ++loop)
-    for (int ph = 0; ph < DYNAMIC_PHASES; ++ph) {
-      if (ph == kPhaseDecomp || ph == kPhaseRam) continue; // no compute workers
-      ++share[DynamicPhaseIsaClass(ph, loop, (uint64_t)(loop * 7 + ph))];
-      ++total;
-    }
+    for (int ph : {kPhaseHeat, kPhaseAllUnits, kPhasePulseHeavy, kPhaseLoadSteps, kPhaseSim, kPhaseSmtMix,
+                   kPhasePulseLight, kPhaseRandom, kPhaseRamp, kPhaseSquare})
+      for (uint64_t random = 0; random < 8; ++random) {
+        ++share[DynamicPhaseIsaClass(ph, loop, random)];
+        ++total;
+      }
+  Check(share[kIsaHeavy] * 100 >= total * 60 && share[kIsaHeavy] > 2 * share[kIsaSim] &&
+            share[kIsaSim] > share[kIsaLight] && share[kIsaLight] > share[kIsaMix] && share[kIsaMix] > 0,
+        "patterns: heavy ISA has the largest share of the all-core phases, then compiler sim, light, mixed",
+        std::to_string(share[0]) + "/" + std::to_string(share[1]) + "/" + std::to_string(share[2]) + "/" +
+            std::to_string(share[3]));
+
   // Regression: hot drop and single-core bursts never ran the light ISA. Their
   // eight 1 s windows start at the loop number and must cover every class.
-  for (int loop = 0; loop < 18; ++loop) {
-    int seen = 0;
+  bool lightPhasesRotate = true, framesRotate = true;
+  for (int loop = 0; loop < 24; ++loop) {
+    int seen = 0, frames = 0;
     for (int window = loop; window < loop + DYNAMIC_PHASE_MS / 1000; ++window)
       if (LightLoadFor(window, 1).comps) seen |= 1 << LightLoadIsaClass(window);
-    lightPhasesRotate &= seen == 7;
+    for (int window = loop; window < loop + DYNAMIC_PHASE_MS / 2000; ++window) frames |= 1 << FrameIsaClass(window);
+    lightPhasesRotate &= seen == 0xF;
+    framesRotate &= frames == (1 << kIsaSim | 1 << kIsaLight | 1 << kIsaMix);
   }
-  Check(share[kIsaHeavy] * 100 >= total * 55 && share[kIsaHeavy] > share[kIsaSim] &&
-            share[kIsaSim] > share[kIsaLight] && share[kIsaLight] > 0,
-        "patterns: heavy ISA has the largest share, then compiler sim, then light",
-        std::to_string(share[0]) + "/" + std::to_string(share[1]) + "/" + std::to_string(share[2]));
-  Check(lightPhasesRotate && DynamicPhaseIsaClass(kPhaseHotDrop, 0, 0) == kIsaSim &&
-            DynamicPhaseIsaClass(kPhaseHeat, 0, 0) == kIsaHeavy,
+  Check(lightPhasesRotate && DynamicPhaseIsaClass(kPhaseHotDrop, 0, 0) == kIsaSim,
         "patterns: light-load phases run every ISA class within one phase (compiler sim first)");
+  Check(framesRotate, "patterns: every frame phase runs mixed SIMD, compiler sim and light ISA");
 
-  // Regression: the sweep picked its ISA by loop while its core position moved
-  // on by 8 cores per loop. Both repeat together at 12, 24 or 48 cores, so a
-  // 24-core CPU ran one ISA class per core forever (12 cores: two of three).
-  bool everyClass = true, oneSweepOneClass = true;
+  // Single-core sweep. Regressions: the ISA once aliased with the core position
+  // (one class per core forever on 12, 24 or 48 cores); one second per core and
+  // loop, split over three loops, left a core a few checked jobs per load type.
+  bool everyClass = true, timing = true;
   std::string badCores;
   for (int cores = 1; cores <= 128; ++cores) {
-    std::vector<int> seen((size_t)cores, 0);
-    for (uint64_t step = 0; step < 3 * (uint64_t)cores; ++step) {
-      seen[(size_t)(step % (uint64_t)cores)] |= 1 << SweepIsaClass(step, cores);
-      oneSweepOneClass &= SweepIsaClass(step, cores) ==
-                          SweepIsaClass(step - step % (uint64_t)cores, cores);
-    }
-    for (int s : seen)
-      if (s != 7) {
-        everyClass = false;
-        badCores = std::to_string(cores) + " cores";
+    const int dwell = SweepDwellMs(cores), phase = SweepPhaseMs(cores);
+    timing &= phase >= 8000 && phase <= 48000 && dwell >= 1000 && (cores > 16 || dwell >= 3000) &&
+              (cores > 48 || dwell * cores <= phase);
+    int seen = 0, sweeps = 0; // bit 4: decompression
+    for (; sweeps < 3 && seen != 0x1F; ++sweeps) {
+      int percent = 0;
+      for (const SweepWindow &w : SweepPlan((uint64_t)sweeps, dwell)) {
+        seen |= 1 << (w.decomp ? kPatternIsaClasses : w.isaClass);
+        percent += w.percent;
+        timing &= dwell * w.percent / 100 >= 300;
       }
+      timing &= percent == 100;
+    }
+    if (seen != 0x1F || (cores <= 24 && sweeps != 1)) {
+      everyClass = false;
+      badCores = std::to_string(cores) + " cores: " + std::to_string(sweeps) + " sweeps";
+    }
   }
-  Check(everyClass && oneSweepOneClass && SweepIsaClass(0, 8) == kIsaSim,
-        "patterns: three full sweeps run every ISA class on every core (1-128 cores)", badCores);
+  Check(everyClass && !SweepPlan(0, 1000)[0].decomp && SweepPlan(0, 1000)[0].isaClass == kIsaSim,
+        "patterns: every core gets every load type per sweep (up to 24 cores) or within three", badCores);
+  Check(timing, "patterns: sweep time per core, phase length and window split");
+
+  // Cores of the hot-drop and burst windows: each one before any repeats.
+  bool fair = true;
+  std::mt19937_64 rng(7);
+  for (int cores : {1, 2, 6, 8, 24}) {
+    CoreDeck deck(cores);
+    for (int round = 0; round < 5; ++round) {
+      std::vector<int> count((size_t)cores, 0);
+      for (int i = 0; i < cores; ++i) ++count[(size_t)deck.Next(rng)];
+      for (int c : count) fair &= c == 1;
+    }
+  }
+  Check(fair, "patterns: hot-drop and burst windows reach every core before one repeats");
 
   // Core Cycle on Auto: it used to run only the widest SIMD ISA at constant
   // load. One plan covers every load type, each constant and in bursts, for
   // every visit length within a few visits.
   bool everyLoad = true, simFirst = !CoreCycleWindowFor(0).decomp && CoreCycleWindowFor(0).isaClass == kIsaSim;
   std::string badDwell;
-  for (int dwellMs : {1000, 2000, 5000, 8000, 10000, 60000, 64000, 65000, 600000}) {
+  for (int dwellMs : {1000, 2000, 5000, 8000, 10000, 60000, 80000, 81000, 600000}) {
     const int windows = CoreCycleWindowsPerVisit(dwellMs);
-    int seen = 0; // bit per (load type, bursts)
+    int seen = 0; // bit per (load type, bursts); decompression is the last type
     for (int visit = 0; visit < CORE_CYCLE_WINDOWS; ++visit)
       for (int i = 0; i < windows; ++i) {
         const CoreCycleWindow w = CoreCycleWindowFor((uint64_t)visit * (uint64_t)windows + (uint64_t)i);
-        seen |= 1 << ((w.decomp ? 3 : w.isaClass) * 2 + w.bursts);
+        seen |= 1 << ((w.decomp ? kPatternIsaClasses : w.isaClass) * 2 + w.bursts);
       }
     const int windowMs = dwellMs / windows;
-    if (seen != 0xFF || windowMs < 1000 || windowMs > 8000 ||
-        (dwellMs >= 8000 && windows % CORE_CYCLE_WINDOWS != 0)) {
+    if (seen != 0x3FF || windowMs < 1000 || windowMs > 8000 ||
+        (dwellMs >= 10000 && windows % CORE_CYCLE_WINDOWS != 0)) {
       everyLoad = false;
       badDwell = std::to_string(dwellMs) + " ms: " + std::to_string(windows) + " windows";
     }
