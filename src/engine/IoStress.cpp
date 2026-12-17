@@ -320,13 +320,13 @@ struct IoStreamer::Impl {
     return false;
   }
 
-  void Issue(int i) {
+  void Issue(int i, bool allowWrite = true) {
     slots[i].asset = -1;
     if (assets && Next() % 8 && IssueAsset(i)) return;
     // Keep one lane for deterministic coverage. With a single slot,
     // alternate the sweep with the normal random read / rewrite lane.
     if (i == 0 && (slotCount > 1 || !slots[i].sweep) && IssueSweep(i)) return;
-    if (WriteAllowed() && TryIssueWrite(i)) return;
+    if (allowWrite && WriteAllowed() && TryIssueWrite(i)) return;
     IssueRead(i);
   }
 
@@ -521,9 +521,13 @@ struct IoStreamer::Impl {
       return;
     }
     consecutiveFailures = 0;
-    uint64_t *p = s.buf.As<uint64_t>();
     if (fault == IoTestFault::CorruptNextRead || fault == IoTestFault::DifferentRetry) {
-      p[s.len / 16] ^= 1ull << 5; // after the transfer: the device copy stays intact
+      if (s.asset >= 0) {
+        const IoAssetBlock &b = assets->Blocks()[(size_t)s.asset];
+        s.buf.As<uint8_t>()[s.lead + b.bytes / 2] ^= 1u << 5;
+      } else {
+        s.buf.As<uint64_t>()[s.len / 16] ^= 1ull << 5; // after the transfer: the device copy stays intact
+      }
       if (fault == IoTestFault::CorruptNextRead) fault = IoTestFault::None;
     }
     const uint64_t verified = s.asset >= 0 ? FinishAsset(s) : VerifyPatternRead(s);
@@ -555,8 +559,10 @@ struct IoStreamer::Impl {
       Slot &s = slots[done[k].slot];
       if (s.write) FinishWrite(s, done[k]);
       else FinishRead(s, done[k]);
-      // Refill at once: unpacking the next completion can take half a millisecond.
-      if (!s.busy && phase == Phase::Read) Issue(done[k].slot);
+      // Refill reads at once (unpacking the next completion can take ~0.5 ms),
+      // but hold writes until the last completion of the batch is verified so
+      // a new write cannot race with a mismatch re-read of an earlier one.
+      if (!s.busy && phase == Phase::Read) Issue(done[k].slot, k + 1 == n);
     }
     if (phase != Phase::Read) return; // disabled while processing
     if (busy && n == 0) ++stats.pendingCalls;
@@ -640,6 +646,12 @@ IoStreamer::~IoStreamer() { Shutdown(true); }
 
 void IoStreamer::Configure(const std::wstring &path, uint64_t bytes, uint64_t seed, int queueDepth,
                            uint64_t writeBytesPerHour, uint64_t assetBytes) {
+  ConfigureForTest(CreateIoBackend(), path, bytes, seed, queueDepth, writeBytesPerHour, assetBytes);
+}
+
+void IoStreamer::ConfigureForTest(std::unique_ptr<IoBackend> backend, const std::wstring &path,
+                                  uint64_t bytes, uint64_t seed, int queueDepth,
+                                  uint64_t writeBytesPerHour, uint64_t assetBytes) {
   Shutdown(true);
   impl_ = std::make_unique<Impl>(); // fresh state (handles/buffers already released)
   Impl &m = *impl_;
@@ -649,7 +661,7 @@ void IoStreamer::Configure(const std::wstring &path, uint64_t bytes, uint64_t se
   m.depth = std::clamp(queueDepth, 1, 64);
   m.budgetPerHour = writeBytesPerHour;
   m.assetBytes = assetBytes / IO_CHUNK_SIZE * IO_CHUNK_SIZE;
-  m.io = CreateIoBackend();
+  m.io = std::move(backend);
   m.phase = Impl::Phase::Create;
 }
 

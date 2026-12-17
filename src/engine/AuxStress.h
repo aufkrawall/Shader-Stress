@@ -192,6 +192,8 @@ uint64_t IoGenerationSeed(uint64_t seed, uint16_t gen);
 // Read size for a random value: 4 KiB - 1 MiB, 64 KiB most common.
 uint32_t IoReadSizeFor(uint64_t r);
 
+class IoBackend;
+
 // Pattern file + asynchronous verified I/O, driven by Service() calls from
 // the worker that holds the stream role (between decompression passes). The
 // worker never waits for the device unless it asks to (block = true). Reads
@@ -215,6 +217,11 @@ public:
   // compressed blocks, which then get 7 of 8 requests.
   void Configure(const std::wstring &path, uint64_t bytes, uint64_t seed, int queueDepth,
                  uint64_t writeBytesPerHour = IO_WRITE_BUDGET_PER_HOUR, uint64_t assetBytes = 0);
+  // Same, with a caller-supplied backend (deterministic unit tests).
+  void ConfigureForTest(std::unique_ptr<IoBackend> backend, const std::wstring &path,
+                        uint64_t bytes, uint64_t seed, int queueDepth,
+                        uint64_t writeBytesPerHour = IO_WRITE_BUDGET_PER_HOUR,
+                        uint64_t assetBytes = 0);
   bool Configured() const;
   // One bounded step. Create phase: writes one 256 KiB chunk (then flushes,
   // reopens uncached and issues the queue). Read phase: completes and

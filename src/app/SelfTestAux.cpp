@@ -4,6 +4,7 @@
 #include "core/Topology.h"
 #include "engine/AuxStress.h"
 #include "engine/IoAssets.h"
+#include "engine/IoBackend.h"
 #include "engine/Scheduler.h"
 #include "engine/Verification.h"
 #include "workloads/Workloads.h"
@@ -662,6 +663,67 @@ void TestIoAssetStreaming(SelfCheckFn check) {
   CurrentJob() = savedCtx;
 }
 
+// Regression: ReadStep refilled each slot inside the completion loop after
+// marking the whole batch idle, so an early refill could start a write to a
+// chunk whose earlier read in the same batch still needed an uncached retry.
+void TestIoBatchRefill(SelfCheckFn check) {
+  struct MemBackend : IoBackend {
+    std::vector<uint8_t> disk;
+    std::vector<IoCompletion> ready;
+    bool corruptSweep = true;
+    bool CreatePatternFile(const std::wstring &) override { disk.clear(); return true; }
+    bool AppendChunk(const void *p, size_t len) override {
+      const auto *b = static_cast<const uint8_t *>(p);
+      disk.insert(disk.end(), b, b + len);
+      return true;
+    }
+    bool FinishCreate() override { return true; }
+    bool OpenUncached(const std::wstring &, int, bool, std::wstring &m) override { m = L"mem"; return true; }
+    bool Asynchronous() const override { return true; }
+    void Submit(int slot, void *buf, uint64_t off, uint32_t len, bool write) override {
+      if (write) std::memcpy(disk.data() + off, buf, len);
+      else {
+        std::memcpy(buf, disk.data() + off, len);
+        if (corruptSweep && slot == 0 && len == disk.size()) {
+          for (size_t at = 0; at < len; at += IO_GEN_CHUNK) static_cast<uint8_t *>(buf)[at] ^= 1;
+          corruptSweep = false;
+        }
+      }
+      ready.push_back(IoCompletion{slot, true, 0, len});
+    }
+    int Reap(IoCompletion *out, int max, bool) override {
+      // Deliver slot 1 (clean read) before slot 0 (corrupted full-file sweep).
+      std::sort(ready.begin(), ready.end(), [](const auto &a, const auto &b) { return a.slot > b.slot; });
+      const int n = std::min<int>(max, (int)ready.size());
+      for (int i = 0; i < n; ++i) out[i] = ready[(size_t)i];
+      ready.erase(ready.begin(), ready.begin() + n);
+      return n;
+    }
+    int InFlight() const override { return (int)ready.size(); }
+    bool ReadSync(void *buf, uint64_t off, uint32_t len) override {
+      std::memcpy(buf, disk.data() + off, len);
+      return true;
+    }
+    void CancelAll() override { ready.clear(); }
+    void Close() override { ready.clear(); }
+    uint32_t SectorSize() const override { return 4096; }
+    std::wstring Describe(const std::wstring &) const override { return L"mem"; }
+    void Delete(const std::wstring &) override {}
+  };
+  IoStreamer io;
+  io.ConfigureForTest(std::make_unique<MemBackend>(), L"mem", IO_CHUNK_SIZE, 0xB47C4ull, 2,
+                      IO_WRITE_UNLIMITED, 0);
+  io.Service(true); // create 256 KiB (4 chunks) and issue slots 0 (sweep) + 1 (read)
+  io.Service(true); // reap both together: slot 1 refills before slot 0 verifies
+  const IoStreamStats st = io.Stats();
+  io.Shutdown(true);
+  check(st.transientMismatches == 4 && st.changedMismatches == 0 && st.persistentMismatches == 0 &&
+            st.quarantinedChunks == 0,
+        "io: mid-batch refill never starts a write before the batch's reads are verified",
+        "transient " + std::to_string(st.transientMismatches) + ", changed " +
+            std::to_string(st.changedMismatches) + ", quarantined " + std::to_string(st.quarantinedChunks));
+}
+
 // Regression (review of d33cce2): mismatches stayed pending until a pass
 // finished, and stopping/releasing the tester reset them unreported. One real
 // 16 MiB tester on this thread (two fill steps, one verify step), no timing.
@@ -771,4 +833,5 @@ void RunAuxSelfTests(SelfCheckFn check) {
   TestIoStreamerWrites(check);
   TestIoAssets(check);
   TestIoAssetStreaming(check);
+  TestIoBatchRefill(check);
 }
