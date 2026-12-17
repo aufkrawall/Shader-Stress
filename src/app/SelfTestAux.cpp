@@ -83,7 +83,7 @@ void TestSlotPlanner(SelfCheckFn check) {
             const int need = c + d + (io ? 1 : 0) + (ram ? ramWanted : 0);
             ok = p.Active() <= slots && p.offset + p.Active() <= slots &&
                  (c + d == 0 || p.comps + p.decomp >= 1) &&
-                 (need > slots || (p.io == io && p.ram == (ram ? ramWanted : 0) &&
+                 (need > slots || ((p.io != 0) == io && p.ram == (ram ? ramWanted : 0) &&
                                    p.comps == c && p.decomp == d));
             if (!ok)
               bad = "slots " + std::to_string(slots) + " req " + std::to_string(c) + "/" +
