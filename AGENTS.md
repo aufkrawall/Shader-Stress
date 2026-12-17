@@ -5,6 +5,7 @@ Keep always-on rules here (commit gates, tool and platform precedence, stop cond
 ## Critical workflow
 
 - Windows-first project: prefer PowerShell 7.6, Windows-native paths, and installed project tools; never silently substitute another ecosystem, tool version, or globally installed tool. If declarations conflict or a required tool is unavailable, stop and report instead of working around it!
+- If a build, test, or CLI run fails because of harness sandboxing, environment restrictions, or auto-approval denials, adapt the execution (project-local paths, workspace temp directories, approved non-interactive flags) so it runs within those constraints. Never skip tests, weaken checks, or bypass validation because of a sandbox restriction; resolve the execution blocker first. The known Zig cache case is recorded in `llm-wiki/debug-tools.md`.
 - After code changes, always run `python build.py` to rebuild all targets!
 - Verify the change itself, not just command exit status: prefer a check that would fail without the change; otherwise inspect the artifact directly (it exists and its content, format, or size changed as expected); otherwise read the actual output to confirm the relevant tests or build ran. If none is practical, state what was and was not verified!
 - Keep large logs, generated output, traces, dumps, and minified files out of working context unless needed; inspect targeted ranges or summaries and retain full output only as evidence.
@@ -23,6 +24,12 @@ Keep always-on rules here (commit gates, tool and platform precedence, stop cond
 - Mistrust code, code annotations and llm-wiki! Each of them might be stale or outdated! Come to your own conclusion and act based on that!
 - When fixing a bug or implementing a feature, generally always add new regression test units, or adjust existing ones!
 - When fixing a bug or implementing a feature, generally always increase or improve debug logging to make bug diagnosis easier!
+
+## Shell and platform
+
+- Identify the execution environment once per session before running shell commands (native Windows with `pwsh`, legacy PowerShell 5.1, Git Bash/MSYS2/Cygwin, WSL2, Linux, macOS); prefer what the harness declares, otherwise check cheaply (`$PSVersionTable.PSVersion`/`.PSEdition`, `uname -s`, `$MSYSTEM`, `$WSL_DISTRO_NAME`), and use that shell's syntax, quoting, and path format consistently.
+- On Windows prefer `pwsh` 7+ and never drop to `powershell.exe` 5.1 when `pwsh` exists. If only 5.1 is available, write 5.1-compatible commands (no `&&`/`||` chains, no ternary or null-coalescing operators, explicit `-Encoding` on file writes) instead of installing tools. Keep repository scripts compatible with the PowerShell version the project declares.
+- Never pass large or multi-line content through a shell command line: harnesses, especially on native Windows and MSYS2/Git Bash, may silently truncate long commands (sometimes at only a few KB) or strip backslashes. Write files and multi-line scripts with the file-write/edit tools, then run them with a short command; prefer the edit tool over `sed -i` or inline regex replacement for backslash- or quote-heavy text, and verify the written content.
 
 ## Commit messages
 
@@ -56,6 +63,7 @@ Keep always-on rules here (commit gates, tool and platform precedence, stop cond
 - Do not introduce nor accept racy, timing-sensitive, or fragile behavior!
 - Preserve intended features, compatibility guarantees, performance characteristics (power draw and heat are the product), and public contracts unless the requested change intentionally alters them.
 - Keep behavioral diffs focused; do not mix unrelated formatting, generated churn, cleanup, or opportunistic refactors when they can be separated.
+- When designing new code, prefer deep modules: a small interface hiding substantial behavior, tested through that interface. Avoid pass-through layers and abstractions with only one implementation unless a second adapter (e.g. a test fake) actually exists. Apply this to new or explicitly requested refactoring work, not as a reason for unrequested restructuring, and not to the intentional per-ISA kernel backends behind the single non-inlined dispatcher.
 - Keep source files roughly 600-800 lines maximum; split up files when needed!
 - Keep the repository layout: sources under `src/<area>/` (core, workloads, engine, app, launcher), headers included as `"<area>/<file>.h"` (`-Isrc`), scripts in `scripts/`, docs in `docs/`, resources in `resources/`, toolchains in git-ignored `toolchains/`; nothing new in the repo root unless it is a top-level project file.
 - Treat dumps, logs, media, captures, credentials, private keys, tokens, symbols, and user data as sensitive!
@@ -98,6 +106,7 @@ Regression coverage and diagnosability are first-class deliverables, not optiona
 ## Test apps and computer use
 
 - Prefer scripted, API-, CLI-, or harness-driven verification, including scripted input and screenshots, over interactive computer use; computer use remains allowed when GUI interaction itself is what must be verified.
+- Keep agent runs and designed tests as headless and non-disruptive as possible without reducing test fidelity: prefer headless/offscreen modes, virtual displays, or windowless harnesses so no visible window appears and nothing steals desktop focus from the user. Use visible, headed windows only when real windowing, rendering, focus, DPI, or OS-level GUI interaction itself must be verified, and keep any unavoidable disruption brief.
 - Keep runs short and bounded: start with a brief duration, extend only when evidence requires it, give every started process an explicit stop condition, and never leave test apps running longer than needed.
 - Own the full lifecycle: shut down everything started, including child processes, when done or on failure, then confirm nothing lingers in the background.
 - Start interdependent apps in dependency order and let each signal readiness (open port, created file, health check, visible process state) before starting the next; use only a brief stagger when no such signal exists.

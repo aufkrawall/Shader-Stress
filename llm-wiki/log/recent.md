@@ -1,5 +1,23 @@
 # Recent Changes Log
 
+## 2026-12-17 — Agent instructions re-synced with upstream templates
+
+- `AGENTS.md` now carries upstream `llm-prompt-templates` `dacc2f3`, `164ca91`,
+  `5e03553`, `f302fab`: sandbox/auto-approval handling (adapt the execution,
+  never skip tests), `## Shell and platform` (shell identification, no
+  PowerShell 5.1 fallback, no large content on a command line), deep-module
+  design guidance exempting the per-ISA kernel backends, and headless /
+  non-disruptive test runs.
+- Verified everything else is in sync: `tools/discover-debug-tools.ps1` and both
+  security installers are byte-identical to upstream; the three PowerShell test
+  scripts differ only in their default path parameter; the `llm-wiki/` pages
+  carry only project additions; `tool-paths.example.env` is ahead (scanner
+  overrides).
+- Deliberately not vendored (upstream installs them only on explicit request):
+  `audit-template-v3-polyglot.md` + `audit-language-profiles-addendum.md` and
+  `security-audit-template.md` + `security-audit-sast-addendum.md`. An audit
+  therefore still needs the prompt from upstream.
+
 ## 2026-11-21 — Decompression copies and RAM inversion
 
 - LZ uses 16-byte copies for eligible long matches and a repeated-byte fill
