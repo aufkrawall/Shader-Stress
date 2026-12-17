@@ -35,6 +35,26 @@ void RunWheaSelfTests(SelfCheckFn check) {
             pcie.kind == WheaKind::Pcie && pcie.detail == L"Bus 0x0, VendorID 0x1022, CorrectableErrorStatus 0x1000" &&
             memory.kind == WheaKind::Memory && !memory.corrected && memory.detail == L"Bank 3",
         "whea: CPU, PCIe and memory events are told apart, only listed fields are kept", ToNarrow(cpu.detail));
+  // Regression: uncorrectable PCIe events without CorrectableErrorStatus, memory
+  // events without PhysicalAddress, and CPU events without MCABank fell through
+  // to WheaKind::Other with empty detail.
+  WheaEvent pcieUncorr, memNoAddr, cpuNoBank;
+  const bool variants =
+      ParseWheaEvent(EventXml(17, 2, L"<Data Name='Bus'>0x1</Data><Data Name='VendorID'>0x10de</Data>"
+                                     L"<Data Name='UncorrectableErrorStatus'>0x4000</Data>"),
+                     pcieUncorr) &&
+      ParseWheaEvent(EventXml(47, 3, L"<Data Name='Node'>0</Data><Data Name='Module'>2</Data>"
+                                     L"<Data Name='Bank'>5</Data>"),
+                     memNoAddr) &&
+      ParseWheaEvent(EventXml(18, 2, L"<Data Name='ApicId'>0x2</Data><Data Name='ErrorType'>1</Data>"), cpuNoBank);
+  Check(variants && pcieUncorr.kind == WheaKind::Pcie && !pcieUncorr.corrected &&
+            pcieUncorr.detail == L"Bus 0x1, VendorID 0x10de, UncorrectableErrorStatus 0x4000" &&
+            memNoAddr.kind == WheaKind::Memory && memNoAddr.corrected &&
+            memNoAddr.detail == L"Node 0, Module 2, Bank 5" &&
+            cpuNoBank.kind == WheaKind::Cpu && !cpuNoBank.corrected &&
+            cpuNoBank.detail == L"ApicId 0x2, ErrorType 1",
+        "whea: uncorrectable PCIe, address-less memory and MCABank-less CPU events are classified",
+        ToNarrow(pcieUncorr.detail + L" | " + memNoAddr.detail + L" | " + cpuNoBank.detail));
   Check(!ParseWheaEvent(EventXml(1, 4, L""), info) && !ParseWheaEvent(L"", info) &&
             !ParseWheaEvent(L"<Event><EventID>19", info) && !ParseWheaEvent(L"<EventID/><Level>3</Level>", info),
         "whea: informational and malformed events are ignored");

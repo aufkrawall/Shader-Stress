@@ -348,6 +348,11 @@ void TestRamWritePhases(SelfCheckFn check) {
             RamEarlyVerifyGapBytes((96ull << 20) + 1) == 97ull << 20 &&
             RamEarlyVerifyGapBytes(~0ull) == 1024ull << 20,
         "ram: early verify stays at least the largest L3 behind the fill");
+  Check(ParseCacheSizeBytes("32768K\n") == (32ull << 20) && ParseCacheSizeBytes("96M") == (96ull << 20) &&
+            ParseCacheSizeBytes("1G") == (1ull << 30) && ParseCacheSizeBytes("4096") == 4096 &&
+            ParseCacheSizeBytes("") == 0 && ParseCacheSizeBytes("0K") == 0 &&
+            ParseCacheSizeBytes("32X") == 0 && ParseCacheSizeBytes("99999999999999999999K") == 0,
+        "topology: sysfs cache size parser handles K/M/G suffixes and rejects malformed input");
 
   std::fill(buf.begin(), buf.end(), ~(uint64_t)0);
   n = 0;

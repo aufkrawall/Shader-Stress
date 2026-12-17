@@ -71,13 +71,16 @@ bool ParseWheaEvent(const std::wstring &xml, WheaEvent &out) {
       out.detail += std::wstring(name) + L" " + v;
     }
   };
-  if (!DataField(xml, L"MCABank").empty()) {
+  if (!DataField(xml, L"MCABank").empty() || !DataField(xml, L"ApicId").empty()) {
     out.kind = WheaKind::Cpu;
     take(kCpu);
-  } else if (!DataField(xml, L"PhysicalAddress").empty()) {
+  } else if (!DataField(xml, L"PhysicalAddress").empty() || !DataField(xml, L"Module").empty() ||
+             !DataField(xml, L"Card").empty()) {
     out.kind = WheaKind::Memory;
     take(kMemory);
-  } else if (!DataField(xml, L"CorrectableErrorStatus").empty()) {
+  } else if (!DataField(xml, L"CorrectableErrorStatus").empty() ||
+             !DataField(xml, L"UncorrectableErrorStatus").empty() ||
+             !DataField(xml, L"VendorID").empty()) {
     out.kind = WheaKind::Pcie;
     take(kPcie);
   }
@@ -211,8 +214,14 @@ void PollWheaMonitor() {
   }
 }
 
-void StopWheaMonitor() {
-  PollWheaMonitor(); // whatever arrived since the last look
+void DrainWheaMonitor() {
+  if (!s_reader) return;
+  for (int batch = 0; batch < 16; ++batch)
+    if (s_reader->Poll().size() < 64) break;
+}
+
+void StopWheaMonitor(bool pollFinal) {
+  if (pollFinal) PollWheaMonitor(); // whatever arrived since the last look
   s_reader.reset();
 }
 

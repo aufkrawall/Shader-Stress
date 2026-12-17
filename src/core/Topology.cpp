@@ -216,6 +216,24 @@ static std::vector<LogicalCpu> DetectCpus(bool &pinning) {
 }
 #endif
 
+uint64_t ParseCacheSizeBytes(const char *text) {
+  if (!text) return 0;
+  while (*text == ' ' || *text == '\t') ++text;
+  if (*text < '0' || *text > '9') return 0;
+  uint64_t val = 0;
+  for (; *text >= '0' && *text <= '9'; ++text) {
+    if (val > (UINT64_MAX - 9) / 10) return 0;
+    val = val * 10 + (uint64_t)(*text - '0');
+  }
+  uint64_t shift = 0;
+  if (*text == 'K' || *text == 'k') { shift = 10; ++text; }
+  else if (*text == 'M' || *text == 'm') { shift = 20; ++text; }
+  else if (*text == 'G' || *text == 'g') { shift = 30; ++text; }
+  while (*text == ' ' || *text == '\t' || *text == '\r' || *text == '\n') ++text;
+  if (*text != '\0' || val == 0 || (shift && val > (UINT64_MAX >> shift))) return 0;
+  return val << shift;
+}
+
 static uint64_t DetectLargestL3() {
   uint64_t best = 0;
 #if defined(PLATFORM_WINDOWS)
@@ -228,15 +246,24 @@ static uint64_t DetectLargestL3() {
     return 0;
   for (const char *p = buf.data(); p < buf.data() + len;) {
     const auto *cur = reinterpret_cast<const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *>(p);
+    if (cur->Size == 0) break;
     if (cur->Relationship == RelationCache && cur->Cache.Level == 3)
       best = std::max<uint64_t>(best, cur->Cache.CacheSize);
     p += cur->Size;
   }
 #elif defined(PLATFORM_LINUX)
   for (const LogicalCpu &c : GetTopology().cpus) {
-    long kib = 0; // "32768K"
-    const std::string path = "/sys/devices/system/cpu/cpu" + std::to_string(c.lp) + "/cache/index3/size";
-    if (ReadIntFile(path.c_str(), kib) && kib > 0) best = std::max<uint64_t>(best, (uint64_t)kib << 10);
+    const std::string base = "/sys/devices/system/cpu/cpu" + std::to_string(c.lp) + "/cache/index";
+    for (int idx = 0; idx < 8; ++idx) {
+      long level = 0;
+      if (!ReadIntFile((base + std::to_string(idx) + "/level").c_str(), level)) break;
+      if (level != 3) continue;
+      FILE *f = fopen((base + std::to_string(idx) + "/size").c_str(), "r");
+      if (!f) continue;
+      char line[64] = {};
+      if (fgets(line, sizeof(line), f)) best = std::max<uint64_t>(best, ParseCacheSizeBytes(line));
+      fclose(f);
+    }
   }
 #elif defined(PLATFORM_MACOS)
   uint64_t v = 0;
