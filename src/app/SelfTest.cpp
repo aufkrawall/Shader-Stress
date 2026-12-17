@@ -542,8 +542,10 @@ void TestFormatting() {
 
 // SelfTestV5.cpp: realistic V5 compiler model (goldens, passes, corpus).
 void RunV5SelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
-// SelfTestAux.cpp: slot planner, RAM chains, I/O pattern + streamer.
+// SelfTestAux.cpp: slot planner and RAM tester units.
 void RunAuxSelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
+// SelfTestIo.cpp: storage I/O pattern, streaming, assets and refill units.
+void RunIoSelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
 // SelfTestPatterns.cpp: dynamic pattern pause/pulse, phase ISA plan.
 void RunPatternSelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
 // SelfTestProof.cpp: SHA-256 and the benchmark work proof.
@@ -571,6 +573,7 @@ int RunSelfTests() {
   TestTopologyOrder();
   TestPatterns();
   RunAuxSelfTests(CheckFn);
+  RunIoSelfTests(CheckFn);
   RunPatternSelfTests(CheckFn);
   RunProofSelfTests(CheckFn);
   RunBenchSelfTests(CheckFn);

@@ -99,6 +99,7 @@ SRC_COMMON = [
     "src/engine/IoFile.cpp",
     "src/engine/IoBackendWin.cpp", "src/engine/IoBackendPosix.cpp",
     "src/app/CliArgs.cpp", "src/app/CliRun.cpp", "src/app/CliResult.cpp", "src/app/SelfTest.cpp", "src/app/SelfTestAux.cpp",
+    "src/app/SelfTestIo.cpp",
     "src/app/SelfTestPatterns.cpp", "src/app/SelfTestWhea.cpp", "src/app/SelfTestProof.cpp", "src/app/SelfTestBench.cpp", "src/app/SelfTestV5.cpp",
     "src/app/SelfTestDecomp.cpp",
     "src/app/ShaderStress.cpp",
