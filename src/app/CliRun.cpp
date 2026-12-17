@@ -266,8 +266,8 @@ static std::vector<std::string> BuildDashboardLines() {
   L.push_back("ShaderStress " + ToNarrow(APP_VERSION) + " | " + ToNarrow(GetRuntimeOsName()) +
               " (" + ToNarrow(GetArchName()) + ") | " + ToNarrow(g_Cpu.brand));
   const int patternIsa = PatternWorkloadNow();
-  const std::wstring isa = (mode == MODE_DYNAMIC && patternIsa >= 0)
-                               ? L"auto per phase, now " + GetResolvedISAName(patternIsa)
+  const std::wstring isa = ((mode == MODE_DYNAMIC || mode == MODE_CORE_CYCLE) && patternIsa >= 0)
+                               ? L"auto, now " + GetResolvedISAName(patternIsa)
                                : GetResolvedISAName(g_App.selectedWorkload.load());
   L.push_back("Mode: " + ToNarrow(GetModeName(mode)) + " | ISA: " + ToNarrow(isa) + " | Threads: " +
               std::to_string(g_Workers.size()) + " (" + ToNarrow(TopologySummary()) + ")");

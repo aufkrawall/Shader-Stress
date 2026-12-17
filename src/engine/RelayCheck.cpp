@@ -9,7 +9,9 @@ void RelayTable::Reset() {
 
 void RelayTable::PutBack(const RelayEntry &e) {
   std::lock_guard<std::mutex> lk(mtx_);
-  if (entries_.size() >= kCapacity) entries_.pop_front();
+  auto sameType = [&](const RelayEntry &x) { return x.type == e.type; };
+  if ((size_t)std::count_if(entries_.begin(), entries_.end(), sameType) >= kCapacity)
+    entries_.erase(std::find_if(entries_.begin(), entries_.end(), sameType));
   entries_.push_back(e);
 }
 

@@ -32,7 +32,10 @@ enum class RelayVerdict {
 
 class RelayTable {
 public:
-  static constexpr size_t kCapacity = 1024; // oldest dropped beyond that
+  // Jobs kept per workload type, the oldest of the type dropped beyond that.
+  // Counted per type so that one load type of a core's visit (core cycling
+  // runs several) does not push out the jobs of another.
+  static constexpr size_t kCapacity = 512;
   // Dynamic-mode spike jobs (up to 500k) are not kept: repeating one would
   // take a large part of the next core's time slot.
   static constexpr int kMaxComplexity = LIGHT_LOAD_MAX_COMPLEXITY;

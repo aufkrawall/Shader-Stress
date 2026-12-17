@@ -50,7 +50,7 @@ Windows ships one GUI executable plus a tiny `.com` launcher for the CLI path.
 | `--no-avx2` | none | run and repro commands | Prevents AVX2 selection and fallback resolution. |
 | `--quiet` | none | run and repro commands | Suppresses the live dashboard and startup banner. Final results still print. |
 | `--threads` | `<n>` | run commands | Limits worker threads (1-4096). Workers are placed one per physical core first, fastest cores first. |
-| `--dwell` | `<seconds>` | `--mode corecycle` | Time per core in core-cycle mode (default 60). |
+| `--dwell` | `<seconds>` | `--mode corecycle` | Time per core in core-cycle mode (default 60). With `--isa auto` the time is split between the load types (from 8 s every core gets all of them per visit). |
 | `--decomp-core` | `<n>` | `--mode decompress` | Runs one decoder on physical core rank N (1-based, in the topology's worker order). |
 | `--decomp-seed` | `<n>` | `--mode decompress` | First corpus seed as an unsigned decimal integer. Use the corpus seed from the error log to replay the same data. |
 | `--no-ram` | none | run commands | Never activates the RAM tester. |

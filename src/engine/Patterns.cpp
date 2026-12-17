@@ -64,12 +64,28 @@ const wchar_t *IsaClassName(int cls) {
   }
 }
 
-// One line per phase so an error can be attributed to a load shape.
-void LogPhaseSummary(int phase, const PhaseSnap &a, double sec, uint64_t startTick) {
+// On/off with true idle in the off window (C-state exits, full load steps)
+// until `keepOn` returns false. Running jobs park in place and resume: nothing
+// is discarded. Returns false when the mode loop must exit.
+template <class KeepOn, class Rand>
+bool RunBursts(int mode, int onLo, int onHi, int offLo, int offHi, Rand rand, KeepOn keepOn) {
+  bool ok = true;
+  while (ok && keepOn()) {
+    ok = PatternSleep(rand(onLo, onHi), mode);
+    if (!ok) break;
+    PauseWork(true);
+    ok = PatternSleep(rand(offLo, offHi), mode);
+    PauseWork(false);
+  }
+  return ok;
+}
+
+// One line per phase / core visit so an error can be attributed to a load shape.
+void LogLoadSummary(const std::wstring &what, const PhaseSnap &a, double sec, uint64_t startTick) {
   const PhaseSnap b = Snap();
-  g_App.Log(Fmt("Dynamic phase %d summary (%.1f s): jobs +%llu, aborted +%llu, pairs +%llu "
+  g_App.Log(what + Fmt(" summary (%.1f s): jobs +%llu, aborted +%llu, pairs +%llu "
                 "(mismatched +%llu), cross-core repeats +%llu, golden +%llu, decomp passes +%llu, parks +%llu, errors +%llu",
-                phase, sec, (unsigned long long)(b.jobs - a.jobs),
+                sec, (unsigned long long)(b.jobs - a.jobs),
                 (unsigned long long)(b.aborted - a.aborted), (unsigned long long)(b.pairs - a.pairs),
                 (unsigned long long)(b.mismatched - a.mismatched),
                 (unsigned long long)(b.relayed - a.relayed),
@@ -158,6 +174,19 @@ int SweepIsaClass(uint64_t step, int cores) {
   return kRotate3[(step / (uint64_t)std::max(1, cores)) % 3];
 }
 
+CoreCycleWindow CoreCycleWindowFor(uint64_t window) {
+  static const CoreCycleWindow kPlan[CORE_CYCLE_WINDOWS] = {
+      {kIsaSim, false, false},   {kIsaSim, false, true},  {kIsaSim, true, false},
+      {kIsaLight, false, false}, {kIsaHeavy, false, false}, {kIsaLight, false, true},
+      {kIsaSim, true, true},     {kIsaHeavy, false, true}};
+  return kPlan[window % CORE_CYCLE_WINDOWS];
+}
+
+int CoreCycleWindowsPerVisit(int dwellMs) {
+  const int plans = std::max(1, (dwellMs + CORE_CYCLE_WINDOWS * 8000 - 1) / (CORE_CYCLE_WINDOWS * 8000));
+  return std::clamp(dwellMs / 1000, 1, plans * CORE_CYCLE_WINDOWS);
+}
+
 LightLoad LightLoadFor(int window, int threads) {
   LightLoad l;
   switch (window % 3) {
@@ -226,16 +255,8 @@ void DynamicLoop() {
                   L" [" + PhaseIsaName() + L"]");
       logged = true;
     };
-    // On/off with true idle in the off window (C-state exits, full load
-    // steps). Running jobs park in place and resume: nothing is discarded.
     auto OnOff = [&](int onLo, int onHi, int offLo, int offHi, int untilMs) {
-      while (ok && elapsedMs() < untilMs) {
-        ok = Sleep(Rand(onLo, onHi));
-        if (!ok) break;
-        PauseWork(true);
-        ok = Sleep(Rand(offLo, offHi));
-        PauseWork(false);
-      }
+      ok = RunBursts(mode, onLo, onHi, offLo, offHi, Rand, [&] { return elapsedMs() < untilMs; });
     };
 
     switch (pIdx) {
@@ -352,7 +373,7 @@ void DynamicLoop() {
       break;
     }
     PauseWork(false); // a stop during an off window must not leave jobs parked
-    LogPhaseSummary(pIdx + 1, snap, elapsedMs() / 1000.0, phaseTick);
+    LogLoadSummary(L"Dynamic phase " + std::to_wstring(pIdx + 1), snap, elapsedMs() / 1000.0, phaseTick);
     if (ok && pIdx == DYNAMIC_PHASES - 1)
       g_App.loops++;
   }
@@ -365,10 +386,18 @@ void CoreCycleLoop() {
   const int mode = MODE_CORE_CYCLE;
   const int cores = std::max(1, CoreCycleCoreCount());
   const int dwellSec = std::max(1, g_RunOpts.coreCycleDwellSec);
+  const int windows = CoreCycleWindowsPerVisit(dwellSec * 1000);
+  const uint64_t seed = Mix64(GetTick() ^ 0x434F52454359ull);
+  std::mt19937_64 rng(seed);
+  auto Rand = [&](int lo, int hi) { return lo + (int)(rng() % (uint64_t)(hi - lo + 1)); };
   g_App.loops = 0;
   g_App.Log(L"Core cycle: " + std::to_wstring(cores) + L" cores, " +
-            std::to_wstring(dwellSec) + L" s per core, ISA " +
-            GetResolvedISAName(g_App.selectedWorkload.load()));
+            std::to_wstring(dwellSec) + L" s per core, " +
+            (g_App.selectedWorkload.load() == WL_AUTO
+                 ? L"ISA auto: " + std::to_wstring(windows) + L" windows per visit of compiler sim, " +
+                       L"decompression, light and heavy ISA, each constant and as bursts from idle " +
+                       L"(burst seed " + FmtHex64(seed) + L")"
+                 : L"ISA " + GetResolvedISAName(g_App.selectedWorkload.load()) + L" (fixed by user, constant)"));
   for (int rank = 0; g_App.running && g_App.mode == mode; rank = (rank + 1) % cores) {
     int slot = SlotForReachableCore(rank);
     const CpuTopology &t = GetTopology();
@@ -380,8 +409,30 @@ void CoreCycleLoop() {
     g_App.currentPhase = rank + 1;
     g_App.Log(L"Core cycle: core " + std::to_wstring(rank + 1) + L"/" +
               std::to_wstring(cores) + L" -> " + DescribeLp(lp));
-    SetWork(1, 0, false, false, slot);
-    if (!PatternSleep(dwellSec * 1000, mode)) break;
+    const PhaseSnap snap = Snap();
+    const uint64_t visitTick = GetTick();
+    const auto visitStart = std::chrono::steady_clock::now();
+    auto elapsedMs = [&] {
+      return (int)std::chrono::duration_cast<std::chrono::milliseconds>(
+                 std::chrono::steady_clock::now() - visitStart)
+          .count();
+    };
+    bool ok = true;
+    for (int i = 0; ok && i < windows; ++i) {
+      // By core visit, not by a running count: every core gets the same plan.
+      const CoreCycleWindow win = CoreCycleWindowFor((uint64_t)g_App.loops.load() * (uint64_t)windows + (uint64_t)i);
+      const int untilMs = (int)((int64_t)dwellSec * 1000 * (i + 1) / windows);
+      g_App.patternIsaClass = win.isaClass; // only applies while the selection is Auto
+      const bool plan = g_App.selectedWorkload.load() == WL_AUTO;
+      SetWork(plan && win.decomp ? 0 : 1, plan && win.decomp ? 1 : 0, false, false, slot);
+      if (plan && win.bursts)
+        ok = RunBursts(mode, 20, 150, 20, 150, Rand, [&] { return elapsedMs() < untilMs; });
+      else
+        ok = PatternSleep(std::max(0, untilMs - elapsedMs()), mode);
+    }
+    PauseWork(false); // a stop during an off window must not leave jobs parked
+    LogLoadSummary(L"Core cycle core " + std::to_wstring(rank + 1), snap, elapsedMs() / 1000.0, visitTick);
+    if (!ok) break;
     if (rank == cores - 1) {
       g_App.loops++;
       std::wstring errs = FormatErrorCpus(32);
@@ -389,5 +440,6 @@ void CoreCycleLoop() {
                 L" complete, CPU errors: " + (errs.empty() ? L"none" : errs));
     }
   }
+  g_App.patternIsaClass = -1;
   g_App.cycleCore = -1;
 }

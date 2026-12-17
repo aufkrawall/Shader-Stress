@@ -42,6 +42,20 @@ LightLoad LightLoadFor(int window, int threads);
 // Share of each core's visit in the sweep that runs compute jobs; the rest
 // decompresses on the same core.
 constexpr int SWEEP_COMPUTE_PCT = 67;
+// Core Cycle with the ISA on Auto: what window `window` (counted per core over
+// all its visits) runs. Every load type runs both steadily and as short bursts
+// from idle; compiler sim first, because heavy SIMD lowers the boost clock and
+// can hide undervolt faults. Pure (unit tested).
+constexpr int CORE_CYCLE_WINDOWS = 8; // windows until the plan repeats
+struct CoreCycleWindow {
+  int isaClass = 0;   // PatternIsa of compute jobs
+  bool decomp = false; // decompression instead of compute jobs
+  bool bursts = false; // 20-150 ms on / off instead of constant load
+};
+CoreCycleWindow CoreCycleWindowFor(uint64_t window);
+// Windows per visit of `dwellMs`: whole plans of windows up to 8 s each, but no
+// window under 1 s (short visits continue the plan on the core's next visit).
+int CoreCycleWindowsPerVisit(int dwellMs);
 // Dynamic phase workload for the current selection, -1 = the selection applies.
 int PatternWorkloadNow();
 // Workload of compute jobs right now (dynamic override or the selection).

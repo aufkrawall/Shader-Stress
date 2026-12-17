@@ -280,8 +280,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     std::wstring activeISA = modeOptions ? GetResolvedISAName(sel) : L"—";
     if (g_App.mode == MODE_COMPILE) activeISA = GetResolvedISAName(WL_SCALAR_SIM);
     const int patternIsa = PatternWorkloadNow();
-    if (g_App.mode == MODE_DYNAMIC && patternIsa >= 0)
-      activeISA = L"Auto per phase, now " + GetResolvedISAName(patternIsa);
+    if ((g_App.mode == MODE_DYNAMIC || g_App.mode == MODE_CORE_CYCLE) && patternIsa >= 0)
+      activeISA = L"Auto, now " + GetResolvedISAName(patternIsa);
 
     std::wstring part1 =
         L"Shader Stress " + APP_VERSION + L"\nOS: Windows (" + GetArchName() +

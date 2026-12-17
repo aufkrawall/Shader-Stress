@@ -23,7 +23,7 @@ bottom of this page.
 - **Modes for different failure types**:
   - *Dynamic*: a ~2-minute loop of 14 patterns that covers each instability trigger once: heat soak, all units plus RAM/IO, synchronized package-wide load pulses (20 ms down to 250 µs), idle-to-full load steps, compiler-sim load on all threads, SMT mixes, light load and single-core bursts at maximum boost, a per-core sweep, random mixes, a staircase ramp and a 50 ms whole-system square wave. With ISA "Auto" each phase picks the fitting load (heavy SIMD, compiler sim or light SSE). Jobs that span a load step are paused in place and still verified; the log has a per-phase summary.
   - *Steady*: constant full load (compute + decompression + RAM + storage testers).
-  - *Core Cycle*: one thread per physical core in turn at maximum single-core boost, for per-core instability (e.g. Curve Optimizer / undervolting); each core also repeats jobs of the previous one, so a core that is consistently wrong is found and named.
+  - *Core Cycle*: one thread per physical core in turn at maximum single-core boost, for per-core instability (e.g. Curve Optimizer / undervolting). With the ISA on Auto each core runs the compiler sim, decompression and the light and heavy SIMD load, each constantly and in short bursts from idle; a chosen ISA runs alone and constantly; each core also repeats jobs of the previous one, so a core that is consistently wrong is found and named.
   - *Benchmark*: 180 s throughput run with a shareable hash.
 - **Topology-aware placement**: one thread per physical core before SMT siblings, fastest cores first on hybrid CPUs.
 - Windows GUI, cross-platform CLI (Windows, Linux, macOS; x64 and ARM64), crash reports with debug symbols, exit code 5 on detected errors.

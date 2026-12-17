@@ -271,6 +271,29 @@ void TestPhasePlan(SelfCheckFn check) {
   Check(everyClass && oneSweepOneClass && SweepIsaClass(0, 8) == kIsaSim,
         "patterns: three full sweeps run every ISA class on every core (1-128 cores)", badCores);
 
+  // Core Cycle on Auto: it used to run only the widest SIMD ISA at constant
+  // load. One plan covers every load type, each constant and in bursts, for
+  // every visit length within a few visits.
+  bool everyLoad = true, simFirst = !CoreCycleWindowFor(0).decomp && CoreCycleWindowFor(0).isaClass == kIsaSim;
+  std::string badDwell;
+  for (int dwellMs : {1000, 2000, 5000, 8000, 10000, 60000, 64000, 65000, 600000}) {
+    const int windows = CoreCycleWindowsPerVisit(dwellMs);
+    int seen = 0; // bit per (load type, bursts)
+    for (int visit = 0; visit < CORE_CYCLE_WINDOWS; ++visit)
+      for (int i = 0; i < windows; ++i) {
+        const CoreCycleWindow w = CoreCycleWindowFor((uint64_t)visit * (uint64_t)windows + (uint64_t)i);
+        seen |= 1 << ((w.decomp ? 3 : w.isaClass) * 2 + w.bursts);
+      }
+    const int windowMs = dwellMs / windows;
+    if (seen != 0xFF || windowMs < 1000 || windowMs > 8000 ||
+        (dwellMs >= 8000 && windows % CORE_CYCLE_WINDOWS != 0)) {
+      everyLoad = false;
+      badDwell = std::to_string(dwellMs) + " ms: " + std::to_string(windows) + " windows";
+    }
+  }
+  Check(everyLoad && simFirst,
+        "patterns: core cycle on Auto runs every load type, constant and in bursts, on every core", badDwell);
+
   // Light-load phases also decode at 1-2 threads (near-maximum boost).
   bool plan = true;
   int compsOf[3] = {}, decompOf[3] = {};
@@ -373,10 +396,12 @@ void TestRelayChecks(SelfCheckFn check) {
   Check(t.Size() == 2 && !t.Take(kType, 0, e) && !t.Take(WL_AVX2, 1, e) && !t.Take(kType, -1, e) &&
             t.Take(kType, 1, e) && e.seed == 1 && !t.Take(kType, 1, e) && t.Take(kType, 2, e) && e.seed == 4,
         "relay: only jobs of the same workload from other cores are repeated");
+  t.Store(WL_AVX2, 7, 1, 1, 0, 0, 0, 0); // another load type of the same visit
   for (uint64_t s = 0; s <= RelayTable::kCapacity; ++s) t.Store(kType, 100 + s, 1, 1, 0, 0, 0, 0);
-  bool oldestGone = t.Size() == RelayTable::kCapacity;
+  bool oldestGone = t.Size() == RelayTable::kCapacity + 1;
   while (t.Take(kType, 1, e)) oldestGone &= e.seed != 100;
-  Check(oldestGone && t.Size() == 0, "relay: table is bounded, the oldest job is dropped");
+  Check(oldestGone && t.Size() == 1 && t.Take(WL_AVX2, 1, e) && e.seed == 7,
+        "relay: bounded per workload, the oldest job of that workload is dropped");
 
   const uint64_t cpuErrors = GetVerifyStats().cpuErrors;
   AddHardwareErrors(ErrorSource::Cpu, -1, 1);

@@ -299,7 +299,7 @@ def test_invariant_dynamic_patterns(b):
     pat = _read("src/engine/Patterns.cpp")
     sched = _read("src/engine/Scheduler.cpp")
     stop = _read("src/workloads/SynthKernels.cpp")
-    check("PauseWork(true)" in pat and "SetPulse(" in pat and "LogPhaseSummary" in pat and
+    check("PauseWork(true)" in pat and "SetPulse(" in pat and "LogLoadSummary" in pat and
           "WaitForAssignmentChange" in stop and "PulseGate" in stop and
           "g_App.patternIsaClass = -1" in sched and "g_App.pulsePeriod = 0" in sched,
           "dynamic patterns pause/pulse jobs in place; SetWork/mode start clear pulse + ISA override")
@@ -768,7 +768,7 @@ def test_repro_all_isas(b):
 def _smoke(b, name, args, timeout=60):
     # Exercise realistic compute in the short mixed-mode runs. ISA-specific
     # regression coverage is provided by single-job and golden checksum tests.
-    isa = [] if {"decompress", "storage"} & set(args) else ["--isa", "scalar-sim"]
+    isa = [] if {"decompress", "storage", "--isa"} & set(args) else ["--isa", "scalar-sim"]
     ret, out, err = run(b, args + LIGHT + isa, timeout=timeout)
     ok = ret == 0 and re.search(r"Errors: 0 \(CPU 0, RAM 0, I/O 0\)", out) is not None
     check(ok, name, out + err)
@@ -853,10 +853,19 @@ def test_smoke_dynamic(b):
 
 
 def test_smoke_corecycle(b):
-    out = _smoke(b, "corecycle 3 s (1 s dwell)", ["--mode", "corecycle", "--dwell", "1",
-                                                  "--duration", "3"])
-    check(re.search(r"[1-9]\d* golden checks", out) is not None,
-          "corecycle runs frequent golden checks", out)
+    out = _smoke(b, "corecycle 3 s (1 s dwell, fixed ISA)",
+                 ["--mode", "corecycle", "--dwell", "1", "--duration", "3", "--isa", "scalar"])
+    log = Path(WORK_DIR, "ShaderStress.log").read_text(encoding="utf-8", errors="replace")
+    check(re.search(r"[1-9]\d* golden checks", out) is not None and " 0 decompression passes" in out and
+          "(fixed by user, constant)" in log,
+          "corecycle runs frequent golden checks; an explicit ISA stays the only load", out)
+    out = _smoke(b, "corecycle 4 s (2 s dwell, auto ISA)",
+                 ["--mode", "corecycle", "--dwell", "2", "--duration", "4", "--isa", "auto"])
+    log = Path(WORK_DIR, "ShaderStress.log").read_text(encoding="utf-8", errors="replace")
+    visits = re.findall(r"Core cycle core \d+ summary .*?jobs \+([1-9]\d*), .*?parks \+([1-9]\d*)", log)
+    check("ISA auto: 2 windows per visit" in log and len(visits) >= 1,
+          "corecycle on Auto adds bursts from idle to the constant load",
+          "\n".join(l for l in log.splitlines() if "ore cycle" in l)[-1500:])
     check(re.search(r"Cross-core checks: [1-9]\d* single-core jobs repeated on another core \(0 differed\)",
                     out) is not None,
           "corecycle repeats each core's jobs on the next core", out)
