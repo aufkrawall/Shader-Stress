@@ -216,6 +216,41 @@ static std::vector<LogicalCpu> DetectCpus(bool &pinning) {
 }
 #endif
 
+static uint64_t DetectLargestL3() {
+  uint64_t best = 0;
+#if defined(PLATFORM_WINDOWS)
+  DWORD len = 0;
+  GetLogicalProcessorInformationEx(RelationCache, nullptr, &len);
+  if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || len == 0) return 0;
+  std::vector<char> buf(len);
+  if (!GetLogicalProcessorInformationEx(
+          RelationCache, reinterpret_cast<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *>(buf.data()), &len))
+    return 0;
+  for (const char *p = buf.data(); p < buf.data() + len;) {
+    const auto *cur = reinterpret_cast<const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *>(p);
+    if (cur->Relationship == RelationCache && cur->Cache.Level == 3)
+      best = std::max<uint64_t>(best, cur->Cache.CacheSize);
+    p += cur->Size;
+  }
+#elif defined(PLATFORM_LINUX)
+  for (const LogicalCpu &c : GetTopology().cpus) {
+    long kib = 0; // "32768K"
+    const std::string path = "/sys/devices/system/cpu/cpu" + std::to_string(c.lp) + "/cache/index3/size";
+    if (ReadIntFile(path.c_str(), kib) && kib > 0) best = std::max<uint64_t>(best, (uint64_t)kib << 10);
+  }
+#elif defined(PLATFORM_MACOS)
+  uint64_t v = 0;
+  size_t sz = sizeof(v);
+  if (sysctlbyname("hw.l3cachesize", &v, &sz, nullptr, 0) == 0) best = v;
+#endif
+  return best;
+}
+
+uint64_t LargestL3Bytes() {
+  static const uint64_t bytes = DetectLargestL3();
+  return bytes;
+}
+
 static CpuTopology BuildTopology() {
   CpuTopology t;
   bool pinning = true;

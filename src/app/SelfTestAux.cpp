@@ -1,6 +1,7 @@
 // SelfTestAux.cpp - --self-test units for the worker-slot planner and the RAM /
 // I/O testers (pattern helpers, interleaved random-read chains, a tiny I/O
 // streamer round trip). Single-threaded, a few MiB, well under a second.
+#include "core/Topology.h"
 #include "engine/AuxStress.h"
 #include "engine/Scheduler.h"
 #include "engine/Verification.h"
@@ -184,6 +185,20 @@ void TestTransientRead(SelfCheckFn check) {
   n = 0;
   Check(VerifyPattern(clean.data(), clean.size(), base, seed, ~0ull, rec, 4, &n) == 0 && n == 0,
         "ram: clean blocks verify without a re-read error");
+  // Unaligned start, partial last block: faults in the first and last word
+  // (the cache eviction before the re-read must cover both ends).
+  std::vector<uint64_t> part(2 * RAM_VERIFY_BLOCK_WORDS);
+  uint64_t *const odd = part.data() + 3;
+  const size_t oddLen = RAM_VERIFY_BLOCK_WORDS + 5;
+  FillPattern(odd, oddLen, base, seed, 0);
+  odd[0] ^= 1;
+  odd[oddLen - 1] ^= 1ull << 63;
+  n = 0;
+  bad = VerifyPattern(odd, oddLen, base, seed, 0, rec, 4, &n);
+  Check(bad == 2 && n == 2 && !rec[0].transient && rec[0].index == base && !rec[1].transient &&
+            rec[1].index == base + oddLen - 1,
+        "ram: stored faults at both ends of an unaligned partial block located",
+        std::to_string(bad) + " error(s)");
 }
 
 // Write-side stress (improvement plan C2): fill variants, random-order
@@ -224,7 +239,7 @@ void TestRamWritePhases(SelfCheckFn check) {
   // flagged), resumable across slices, and a fault before the inversion is
   // located at its word.
   FillPattern(buf.data(), buf.size(), base, seed, 0);
-  buf[777 * RAM_LINE_WORDS + 3] ^= 1ull << 33;
+  buf[777 * RAM_LINE_WORDS + 3] ^= 1ull << 33; // stored: wrong again on the re-read
   const uint64_t step = RamCoprimeStep(1000);
   uint64_t pos = 0;
   n = 0;
@@ -236,6 +251,28 @@ void TestRamWritePhases(SelfCheckFn check) {
             VerifyPattern(buf.data(), buf.size(), base, seed, ~(uint64_t)0, nullptr, 0, &m) == 0,
         "ram: random-order inversion visits every line once (resumable) and locates a fault",
         std::to_string(bad) + " error(s), pos " + std::to_string(pos));
+
+  // A walk shorter than the prefetch distance and one line of eight faults.
+  FillPattern(buf.data(), 3 * RAM_LINE_WORDS, base, seed, 0);
+  for (size_t j = 0; j < RAM_LINE_WORDS; ++j) buf[RAM_LINE_WORDS + j] ^= 1ull << j;
+  PatternError line[RAM_LINE_WORDS];
+  size_t lineCount = 0;
+  pos = 0;
+  bad = InvertLinesRandomOrder(buf.data(), 3, base, seed, 0, RamCoprimeStep(3), &pos, 3, line,
+                               RAM_LINE_WORDS, &lineCount);
+  bool everyWord = bad == RAM_LINE_WORDS && lineCount == RAM_LINE_WORDS;
+  for (size_t j = 0; everyWord && j < RAM_LINE_WORDS; ++j)
+    everyWord = line[j].index == base + RAM_LINE_WORDS + j && !line[j].transient &&
+                (line[j].expected ^ line[j].actual) == (1ull << j);
+  m = 0;
+  Check(everyWord && VerifyPattern(buf.data(), 3 * RAM_LINE_WORDS, base, seed, ~(uint64_t)0, nullptr, 0, &m) == 0,
+        "ram: inversion classifies every word of a bad line before overwriting it",
+        std::to_string(bad) + " error(s)");
+  Check(RamEarlyVerifyGapBytes(0) == 32ull << 20 && RamEarlyVerifyGapBytes(16ull << 20) == 32ull << 20 &&
+            RamEarlyVerifyGapBytes(96ull << 20) == 96ull << 20 &&
+            RamEarlyVerifyGapBytes((96ull << 20) + 1) == 97ull << 20 &&
+            RamEarlyVerifyGapBytes(~0ull) == 1024ull << 20,
+        "ram: early verify stays at least the largest L3 behind the fill");
 
   std::fill(buf.begin(), buf.end(), ~(uint64_t)0);
   n = 0;
@@ -456,11 +493,13 @@ void TestRamInterruptedPass(SelfCheckFn check) {
   ReleaseRamTesters();
   AuxStatusReset();
 
-  // With six chunks, five writes leave the 32 MiB verification gap.
-  // The next step must check chunk zero while the last chunk is still unwritten.
-  g_RunOpts.ramBytes = 48ull << 20;
+  // Enough 8 MiB chunks to exceed the verification gap of this CPU's L3 with
+  // one chunk left: the next step must check chunk zero while that last chunk
+  // is still unwritten.
+  const uint64_t gapChunks = (RamEarlyVerifyGapBytes(LargestL3Bytes()) + (8ull << 20) - 1) >> 23;
+  g_RunOpts.ramBytes = (gapChunks + 2) << 23;
   const uint64_t beforeEarly = errorsNow();
-  const bool started = RunRamTesterSlice(0, 0, 1, 5);
+  const bool started = RunRamTesterSlice(0, 0, 1, gapChunks + 1);
   const bool injectedEarly = RamTesterCorruptForTest(0, 777, 1);
   RunRamTesterSlice(0, 0, 1, 1);
   Check(started && injectedEarly && errorsNow() == beforeEarly + 1 && GetAuxStatus().ramPasses == 0,

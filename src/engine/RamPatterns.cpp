@@ -26,6 +26,49 @@ inline void StreamFence() {
   _mm_sfence();
 #endif
 }
+// Writes the lines of p[0..n) back and drops them from every cache level, so
+// the next load reads the memory itself (x64; no portable user-mode equivalent
+// is used elsewhere). Cold path: only after a mismatch.
+void EvictFromCaches(const uint64_t *p, size_t n) {
+#if SS_RAM_STREAM_STORES
+  const char *const end = reinterpret_cast<const char *>(p + n);
+  for (const char *c = reinterpret_cast<const char *>(p); c < end; c += 64) _mm_clflush(c);
+  if (n) _mm_clflush(end - 1); // p need not be line-aligned
+  _mm_mfence();
+#else
+  (void)p;
+  (void)n;
+#endif
+}
+
+struct ErrorSink {
+  PatternError *records;
+  size_t maxRecords;
+  size_t *recorded;
+  size_t bad = 0;
+  void Add(const PatternError &e) {
+    if (records && recorded && *recorded < maxRecords) records[(*recorded)++] = e;
+    ++bad;
+  }
+};
+
+// Re-reads p[0..n) after a first read that differed from the pattern by
+// `firstDiff` (0 = matched). Every word wrong now is one error; bits seen only
+// by the first read are a separate transient error at the same word.
+NOINLINE void ClassifyMismatch(const uint64_t *p, size_t n, uint64_t base, uint64_t seed,
+                               uint64_t invert, const uint64_t *firstDiff, ErrorSink &sink) {
+  // Compiler barrier: the words must be loaded again instead of reusing the
+  // values of the first read.
+  std::atomic_signal_fence(std::memory_order_seq_cst);
+  EvictFromCaches(p, n);
+  for (size_t i = 0; i < n; ++i) {
+    const uint64_t exp = PatternWord(base + i, seed) ^ invert;
+    const uint64_t got = p[i];
+    if (got != exp) sink.Add(PatternError{base + i, exp, got, false});
+    if (const uint64_t once = firstDiff[i] & ~(got ^ exp))
+      sink.Add(PatternError{base + i, exp, exp ^ firstDiff[i], true, once});
+  }
+}
 } // namespace
 
 bool RamHasStreamingStores() { return SS_RAM_STREAM_STORES != 0; }
@@ -52,57 +95,22 @@ size_t VerifyPattern(const uint64_t *p, size_t n, uint64_t base, uint64_t seed,
                      uint64_t invert, PatternError *records, size_t maxRecords,
                      size_t *recorded, const uint64_t *rescan) {
   if (!rescan) rescan = p;
-  auto record = [&](const PatternError &e) {
-    if (records && recorded && *recorded < maxRecords) records[(*recorded)++] = e;
-  };
-  size_t bad = 0;
-  // Keep the initial observation by word, without spilling a clean block
-  // to scratch. The hot loop can compare a whole cache line at a time.
-  uint16_t firstIndex[RAM_VERIFY_BLOCK_WORDS];
-  uint64_t firstDiff[RAM_VERIFY_BLOCK_WORDS];
+  ErrorSink sink{records, maxRecords, recorded};
+  // First-read differences of one block. Written unconditionally: a plain
+  // load/compare/store loop vectorizes (AVX2: ~26 GiB/s per core on a 5700X;
+  // a per-line branch with an index list ran at ~11 GiB/s).
+  alignas(64) uint64_t diff[RAM_VERIFY_BLOCK_WORDS];
   for (size_t b = 0; b < n; b += RAM_VERIFY_BLOCK_WORDS) {
-    const size_t end = std::min(n, b + RAM_VERIFY_BLOCK_WORDS);
-    size_t firstCount = 0;
-    for (size_t i = b; i < end;) {
-      const size_t words = std::min<size_t>(RAM_LINE_WORDS, end - i);
-      uint64_t differences[RAM_LINE_WORDS];
-      uint64_t any = 0;
-      for (size_t j = 0; j < words; ++j) {
-        differences[j] = p[i + j] ^ (PatternWord(base + i + j, seed) ^ invert);
-        any |= differences[j];
-      }
-      if (any) [[unlikely]] {
-        for (size_t j = 0; j < words; ++j) {
-          if (!differences[j]) continue;
-          firstIndex[firstCount] = (uint16_t)(i + j - b);
-          firstDiff[firstCount++] = differences[j];
-        }
-      }
-      i += words;
+    const size_t len = std::min(n - b, RAM_VERIFY_BLOCK_WORDS);
+    uint64_t any = 0;
+    for (size_t i = 0; i < len; ++i) {
+      diff[i] = p[b + i] ^ (PatternWord(base + b + i, seed) ^ invert);
+      any |= diff[i];
     }
-    if (firstCount == 0) [[likely]]
-      continue;
-    // Compiler barrier: the re-read below must load the words again instead
-    // of reusing values from the accumulation loop.
-    std::atomic_signal_fence(std::memory_order_seq_cst);
-    size_t first = 0;
-    for (size_t i = b; i < end; ++i) {
-      const uint64_t exp = PatternWord(base + i, seed) ^ invert;
-      const uint64_t got = rescan[i];
-      if (got != exp) {
-        record(PatternError{base + i, exp, got, false});
-        ++bad;
-      }
-      if (first < firstCount && firstIndex[first] == i - b) {
-        const uint64_t observed = firstDiff[first++];
-        if (const uint64_t once = observed & ~(got ^ exp)) {
-          record(PatternError{base + i, exp, exp ^ observed, true, once});
-          ++bad;
-        }
-      }
-    }
+    if (any) [[unlikely]]
+      ClassifyMismatch(rescan + b, len, base + b, seed, invert, diff, sink);
   }
-  return bad;
+  return sink.bad;
 }
 
 size_t RandomVerify(const uint64_t *p, size_t n, uint64_t base, uint64_t seed,
@@ -158,13 +166,13 @@ size_t InvertLinesRandomOrder(uint64_t *p, uint64_t lines, uint64_t base, uint64
                               uint64_t invert, uint64_t step, uint64_t *pos, uint64_t count,
                               PatternError *records, size_t maxRecords, size_t *recorded) {
   if (lines == 0) return 0;
-  size_t bad = 0;
+  ErrorSink sink{records, maxRecords, recorded};
   uint64_t at = *pos % lines;
   auto next = [lines, step](uint64_t index) {
     index += step;
     return index >= lines ? index - lines : index;
   };
-  constexpr uint64_t lookahead = 4;
+  constexpr uint64_t lookahead = RAM_INVERT_LOOKAHEAD;
   uint64_t future = at;
   for (uint64_t i = 0; i < std::min(count, lookahead); ++i) future = next(future);
   for (uint64_t k = 0; k < count; ++k) {
@@ -180,20 +188,21 @@ size_t InvertLinesRandomOrder(uint64_t *p, uint64_t lines, uint64_t base, uint64
     }
     uint64_t *w = p + at * RAM_LINE_WORDS;
     const uint64_t first = base + at * RAM_LINE_WORDS;
+    uint64_t diff[RAM_LINE_WORDS], any = 0;
     for (size_t j = 0; j < RAM_LINE_WORDS; ++j) {
-      const uint64_t exp = PatternWord(first + j, seed) ^ invert;
-      const uint64_t got = w[j];
-      if (got != exp) [[unlikely]] {
-        if (records && recorded && *recorded < maxRecords)
-          records[(*recorded)++] = PatternError{first + j, exp, got};
-        ++bad;
-      }
-      w[j] = ~exp; // complement of what must be stored (not of what was read)
+      diff[j] = w[j] ^ (PatternWord(first + j, seed) ^ invert);
+      any |= diff[j];
     }
+    // Classified before the line is overwritten: afterwards the stored value
+    // is gone and a transient read could not be told from a stored fault.
+    if (any) [[unlikely]]
+      ClassifyMismatch(w, RAM_LINE_WORDS, first, seed, invert, diff, sink);
+    for (size_t j = 0; j < RAM_LINE_WORDS; ++j) // complement of what must be stored, not of what was read
+      w[j] = ~(PatternWord(first + j, seed) ^ invert);
     at = next(at);
   }
   *pos = at;
-  return bad;
+  return sink.bad;
 }
 
 size_t BurstWriteVerify(uint64_t *p, size_t n, uint64_t base, uint64_t seed, uint64_t invert,
@@ -207,6 +216,12 @@ size_t BurstWriteVerify(uint64_t *p, size_t n, uint64_t base, uint64_t seed, uin
     bad += VerifyPattern(p + b, len, base + b, seed, invert, records, maxRecords, recorded);
   }
   return bad;
+}
+
+uint64_t RamEarlyVerifyGapBytes(uint64_t l3Bytes) {
+  constexpr uint64_t kMiB = 1ull << 20;
+  // Implausible sizes (a misreported cache) must not disable the early check.
+  return (std::clamp<uint64_t>(l3Bytes, 32 * kMiB, 1024 * kMiB) + kMiB - 1) & ~(kMiB - 1);
 }
 
 int RamPassPhases(uint64_t pass, RamPhase out[kRamPhases]) {

@@ -246,6 +246,12 @@ Intel P/E cores and ARM64, while every result stays verifiable. Principles:
   no background load, 2026-10-08): 1 chain 12 M/s, 8 chains 77 M/s, 12 chains 113 M/s,
   16-32 chains 133 M/s (saturated) -> 16. In-app 512 MiB: write ~20 GiB/s, verify ~25 GiB/s,
   random ~70 M reads/s.
+  2026-12-17 (one core, idle 5700X, 512 MiB-1 GiB): the 2026-11-20 evidence rewrite of
+  `VerifyPattern` (per-line branch + index list) had cut v3 builds from 26 to 11-12 GiB/s;
+  an unconditional 512-word difference array vectorizes again (26 GiB/s, Zig and LLVM; x86-64
+  baseline ~15.5). Keep that loop free of per-word or per-line branches. Inversion prefetch
+  distance (LLVM v3): 4 lines 4.7, 16 lines 6.0, 24-48 lines 7.2 GiB/s -> 24 (Zig v3: 4.9).
+  Power effect not measured.
 - I/O streamer (2026-10-08): the stream slot runs decompression jobs and calls
   `IoStreamer::Service` after every pass (~0.2 ms). Windows: 8 overlapped uncached 256 KiB
   reads in flight, completion checked via `HasOverlappedIoCompleted` (memory read, no

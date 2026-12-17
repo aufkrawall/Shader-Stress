@@ -38,6 +38,9 @@ int PinThreadToWorkerSlot(int workerIdx);
 int CoreOfLp(int lp);
 // Human-readable description, e.g. "CPU 6 (core 3, SMT 0)".
 std::wstring DescribeLp(int lp);
+// Size of the largest L3 cache in bytes (0 = unknown). CPUs with unequal
+// caches (one CCD with stacked cache) report the larger one.
+uint64_t LargestL3Bytes();
 // One-line topology summary for logs/UI.
 std::wstring TopologySummary();
 // Worker slot index whose CPU is the primary thread of physical core `coreRank`

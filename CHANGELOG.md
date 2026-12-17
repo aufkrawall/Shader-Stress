@@ -6,6 +6,9 @@ Target version: 3.6.0 (`VERSION`).
 
 ### Fixed
 
+- **RAM verification ran at less than half speed** in the AVX2 (v3) builds since the retry-evidence change: the check loop stopped using vector instructions. It is back to about 26 GiB/s per core from 11-12 (Ryzen 7 5700X, one thread, Zig and LLVM builds) with the same evidence per bad word.
+- **RAM error retries could be answered by a CPU cache.** After a mismatch the affected memory is now evicted from all cache levels before the second read (x64), so "transient" versus "stored" describes the memory itself. The random-order inversion phase classifies a bad line the same way before overwriting it.
+- **RAM: early verification could read from the cache on CPUs with a large L3** (for example stacked-cache models): the check followed the fill by a fixed 32 MiB. The distance now is at least the size of the largest L3.
 - **RAM and storage retry evidence** retains the exact word from the first RAM read and distinguishes changed data from identical corruption on an I/O retry. Failed transfers report the native error code and byte count.
 - **RAM tester: an error seen by only one read was ignored.** The verify step re-read a chunk after a mismatch to locate the bad word; when the re-read came back clean, the error was dropped. Verification now rechecks the affected 4 KiB block and retains the exact word offset, first value, and bits absent on retry.
 - **Benchmark score depended on when the end of the 180 s window was noticed.** The window was cut at the first 250 ms check after 180 whole seconds, and jobs finishing in between still counted. The window now ends at an exact deadline: a job counts only if it finished before it, the result file's job range is fixed by the jobs that started before it, and each minute's rate counts the jobs that finished in that minute (rounded instead of truncated). Online scores and minute rates can differ slightly from earlier builds. Changing the ISA during a running benchmark in the GUI now restarts the benchmark instead of mixing two workloads in one result.
@@ -122,6 +125,7 @@ Target version: 3.6.0 (`VERSION`).
 
 ### Improved
 
+- **Faster random-order RAM inversion:** more lines are fetched ahead, so the write-heavy phase moves more data: 7.2 instead of 4.7 GiB/s per core with the LLVM v3 build (5700X, one thread, idle system). Power effect not measured.
 - **Decompression and RAM hot loops** use wider copies for eligible LZ matches and fetch upcoming cache lines during random-order RAM inversion. The checks still verify the same decoded bytes and RAM patterns.
 - **RAM coverage starts during the initial fill** on large ascending passes, and the incomplete-pass report includes unique bytes checked against the initial pattern.
 - **Storage coverage** includes a deterministic sweep beside mixed random reads. Completed rewrites queue an immediate readback, and all write attempts count against the rewrite budget.

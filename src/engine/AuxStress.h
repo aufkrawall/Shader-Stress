@@ -36,8 +36,8 @@ RamFill RamFillFor(uint64_t pass);
 bool RamHasStreamingStores();
 void FillPatternMode(uint64_t *p, size_t n, uint64_t base, uint64_t seed, uint64_t invert,
                      RamFill mode);
-// Verify granularity: differences are accumulated branch-free per 4 KiB block;
-// a block with a difference is re-read word by word.
+// Verify granularity: differences are collected branch-free per 4 KiB block;
+// a block with a difference is dropped from the caches (x64) and re-read.
 constexpr size_t RAM_VERIFY_BLOCK_WORDS = 4096 / sizeof(uint64_t);
 // Verifies p[0..n); returns the error count and records up to maxRecords.
 // A mismatching word of the re-read is one error. At each word, bits seen
@@ -64,6 +64,9 @@ uint64_t RamRandomStepsFor(uint64_t words);
 // With gcd(step, lines) == 1 (RamCoprimeStep), `lines` steps visit every line
 // exactly once; *pos carries the walk across interrupted slices.
 constexpr size_t RAM_LINE_WORDS = 8;
+// Lines prefetched ahead of the inversion walk. 5700X, one core, 1 GiB, LLVM
+// v3: 4 lines 4.7 GiB/s, 16 lines 6.0, 24 lines 7.2, 32 and 48 lines 7.2.
+constexpr uint64_t RAM_INVERT_LOOKAHEAD = 24;
 uint64_t RamCoprimeStep(uint64_t lines);
 size_t InvertLinesRandomOrder(uint64_t *p, uint64_t lines, uint64_t base, uint64_t seed,
                               uint64_t invert, uint64_t step, uint64_t *pos, uint64_t count,
@@ -74,6 +77,10 @@ size_t InvertLinesRandomOrder(uint64_t *p, uint64_t lines, uint64_t base, uint64
 // phase is skipped where RamHasStreamingStores() is false.
 size_t BurstWriteVerify(uint64_t *p, size_t n, uint64_t base, uint64_t seed, uint64_t invert,
                         PatternError *records, size_t maxRecords, size_t *recorded);
+
+// Distance (bytes) an ascending fill must be ahead before its first regions are
+// verified: at least the largest L3, so the check reads DRAM and not a cache.
+uint64_t RamEarlyVerifyGapBytes(uint64_t l3Bytes);
 
 // Phases of a RAM pass, in order: fill, then verify and random reads (odd
 // passes read randomly first, so data dwells while its neighbours are

@@ -3,6 +3,7 @@
 // inversion with complement verify and a write-then-immediate-read burst
 // (pattern kernels: RamPatterns.cpp). Every word written is read back and
 // checked. Runs in slices on the pinned worker that holds a WorkerRole::Ram slot.
+#include "core/Topology.h"
 #include "engine/AuxStress.h"
 #include "engine/Verification.h"
 #include "workloads/Workloads.h"
@@ -40,7 +41,6 @@ uint64_t AvailablePhysicalBytes() {
 }
 
 constexpr size_t kChunkWords = (8u << 20) / sizeof(uint64_t); // 8 MiB per step
-constexpr size_t kEarlyVerifyGap = (32u << 20) / sizeof(uint64_t);
 constexpr uint64_t kRandomBlock = 65536;                       // random reads per step
 constexpr uint64_t kInvertLines = kChunkWords / RAM_LINE_WORDS; // lines per inversion step
 constexpr size_t kMaxRecords = 8;
@@ -105,6 +105,7 @@ struct RamTester {
   bool unavailable = false;  // allocation failed: not retried until released
   bool locked = false;       // LockTesterMemory succeeded
   size_t words = 0;
+  size_t earlyGap = 0;       // words an ascending fill leads the early verify by
   uint64_t lines = 0, invertStep = 1;
   uint64_t baseIndex = 0;
   uint64_t threadSeed = 0;
@@ -176,6 +177,7 @@ bool Allocate(RamTester &t, int idx, int count) {
   std::wstring lockHow;
   t.locked = LockTesterMemory(t.mem.ptr, (size_t)share, lockHow);
   t.words = (size_t)(share / sizeof(uint64_t));
+  t.earlyGap = (size_t)(RamEarlyVerifyGapBytes(LargestL3Bytes()) / sizeof(uint64_t));
   t.lines = t.words / RAM_LINE_WORDS;
   t.invertStep = RamCoprimeStep(t.lines);
   t.baseIndex = (uint64_t)idx * (1ull << 40); // distinct address space per tester
@@ -187,7 +189,9 @@ bool Allocate(RamTester &t, int idx, int count) {
   g_App.Log(L"RAM tester " + std::to_wstring(idx) + L"/" + std::to_wstring(count) +
             L": allocated " + FmtBytes(share) + L", " + lockHow + L" (pinned worker slot, " +
             std::to_wstring(RAM_RANDOM_CHAINS) + L" random-read chains, inversion stride " +
-            std::to_wstring(t.invertStep) + L" of " + std::to_wstring(t.lines) + L" lines, " +
+            std::to_wstring(t.invertStep) + L" of " + std::to_wstring(t.lines) + L" lines, early verify " +
+            FmtBytes(t.earlyGap * sizeof(uint64_t)) + L" behind the fill (largest L3 " +
+            FmtBytes(LargestL3Bytes()) + L"), " +
             (RamHasStreamingStores()
                  ? std::wstring(L"odd passes: descending streaming fill + burst phase")
                  : std::wstring(L"no streaming stores on this architecture: normal-store "
@@ -390,7 +394,7 @@ bool RunRamTesterSlice(int workerIdx, int testerIdx, int testerCount, uint64_t m
     // On ascending passes, interleave verification of old regions with the
     // initial fill. Keep a gap before revisiting an already written region.
     const bool early = t.Phase() == RamPhase::Fill && RamFillFor(t.pass) == RamFill::Ascending &&
-                       t.progress - t.primaryVerified > kEarlyVerifyGap;
+                       t.progress - t.primaryVerified > t.earlyGap;
     const RamPhase ph = early ? RamPhase::Verify : t.Phase();
     bool phaseDone = false;
     if (early) {

@@ -1,5 +1,13 @@
 # Recent Changes Log
 
+## 2026-12-17 — RAM verify speed, cache-evicting retry, L3-sized verify gap
+
+- Regression found while reviewing an external audit: `ededc55` halved `VerifyPattern`
+  (26 -> 11-12 GiB/s per core, v3 builds). Fixed with a branch-free difference array;
+  `ClassifyMismatch` now serves verify, complement, burst and inversion.
+- No automated test guards the speed (timing assumptions are not allowed in tests); check
+  the `verify ... GiB/s` field of the RAM tester pass line after touching the loop.
+
 ## 2026-12-17 — Agent instructions re-synced with upstream templates
 
 - `AGENTS.md` now carries upstream `llm-prompt-templates` `dacc2f3`, `164ca91`,
