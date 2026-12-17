@@ -180,7 +180,7 @@ def test_summary(check, tmp):
     check(verdict(-3.0, 1.0, 0, 5, 5) == "worse (less power)" and
           verdict(5.0, None, None, None, 1).startswith("inconclusive (needs"),
           "verdict: power loss is worse; one repeat is not enough")
-    # Regression (review of 374065e): the 1 W floor let a clear power loss
+    # Regression (review of 96d052e): the 1 W floor let a clear power loss
     # (CI excludes zero) fall through to the clock tie-break, and two pairs
     # already gave conclusive verdicts. Five pairs, power CI first.
     check(verdict(-0.8, 0.05, -60, 5, 5) == "worse (less power)" and
@@ -213,7 +213,7 @@ def test_summary(check, tmp):
 
 
 def test_session_baseline(check, tmp):
-    # Regression (review of 7f3c26f): the summary baseline was the first
+    # Regression (review of 085055d): the summary baseline was the first
     # *shuffled* result; with the default seed a two-binary session compared
     # against the second --exe. Mocked runs: no workload, no UAC.
     watts = {"b1": 120.0, "b2": 125.0}

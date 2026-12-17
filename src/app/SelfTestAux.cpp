@@ -569,7 +569,7 @@ void TestIoAssetStreaming(SelfCheckFn check) {
   CurrentJob() = savedCtx;
 }
 
-// Regression (review of 7075df0): mismatches stayed pending until a pass
+// Regression (review of d33cce2): mismatches stayed pending until a pass
 // finished, and stopping/releasing the tester reset them unreported. One real
 // 16 MiB tester on this thread (two fill steps, one verify step), no timing.
 void TestRamInterruptedPass(SelfCheckFn check) {

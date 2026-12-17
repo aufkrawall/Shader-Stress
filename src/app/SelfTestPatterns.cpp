@@ -42,7 +42,7 @@ void AdmitCurrent(int worker) {
   AdmitWork(RoleOf(worker, WorkAssignment::Unpack(g_App.assignment.load())), gen);
 }
 
-// Regression (review of 8374c0d/6219e17): a pause published between the
+// Regression (review of ce0339b/a24c5ad): a pause published between the
 // worker's admission and BeginJob was ignored (BeginJob re-snapshotted the
 // paused generation), so the job ran through the whole pause. BeginJob must
 // park until resume. Sequenced by the park counter and a done flag (spin
@@ -193,7 +193,7 @@ void TestPhasePlan(SelfCheckFn check) {
   g_App.selectedWorkload = WL_AUTO;
   g_App.patternIsaClass = kIsaSim;
   const bool overridden = ActiveComputeWorkload() == WL_SCALAR_SIM;
-  // Regression (review of 6219e17): the phase override was cached as a
+  // Regression (review of a24c5ad): the phase override was cached as a
   // workload at phase start, so a manual ISA choice only applied at the next
   // phase (~8 s later). The class now resolves against the live selection.
   g_App.selectedWorkload = WL_SCALAR;

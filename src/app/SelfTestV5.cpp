@@ -115,7 +115,7 @@ void TestRealisticV5(SelfCheckFn check) {
   const uint32_t sp = RunRealisticCompilerSimV5SpillTest();
   Check(sp == 0, "realistic V5 spilling: scratch / lane spill code, slot reuse, simulated register contents, encodings",
         "failed checks " + std::to_string(sp));
-  // Regression (review of 7917db4): unrolling left exit-block phis on the
+  // Regression (review of ccf915b): unrolling left exit-block phis on the
   // first iteration's copy; structural IR validation cannot see that.
   const uint32_t lt = RunRealisticCompilerSimV5LoopTest();
   Check(lt == 0, "realistic V5 loop unroll: exit phis and users read the last iteration's values",

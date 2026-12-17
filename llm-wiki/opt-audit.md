@@ -279,7 +279,7 @@ Intel P/E cores and ARM64, while every result stays verifiable. Principles:
   0 mismatches (mean read is ~160 KiB, so MB/s is lower than the 256 KiB-only streamer:
   more requests, less bandwidth). Platform back ends live in `IoBackend*.cpp`; Linux
   (`io_submit`) and macOS (POSIX AIO) are compile-tested only. Power effect unmeasured.
-- **Serialized reads on Windows (2026-11-21 to 2026-12-17, `4069f99`):** the file was written
+- **Serialized reads on Windows (2026-11-21 to 2026-12-17, `8b8a3df`):** the file was written
   through a cached handle that stays open for delete-on-close. While such a handle exists,
   uncached overlapped reads of the file run one at a time (submission stays asynchronous, so
   nothing looks wrong): raw test on a 970 EVO, 64 KiB reads 417 MiB/s at QD1 and at QD32,

@@ -1,5 +1,14 @@
 # Recent Changes Log
 
+## 2026-12-17 — Commit author changed to aufkrawall, new commit IDs
+
+- The 160 commits of the local 3.6.0 line were rewritten (author and committer only; files,
+  dates, messages unchanged). Commits up to 3.5.4 and all tags kept their IDs.
+- IDs in docs and comments were updated. Local power snapshots (`SNAPSHOT.json` GitHead) and
+  old commit messages still name the old IDs: look them up in the git-ignored
+  `audit/commit-id-map-2026-12-17.txt` (old, new). The old history is in
+  `audit/history-before-author-rewrite-2026-12-17.bundle`.
+
 ## 2026-12-17 — No build path in Windows programs
 
 - LLVM: `-Wl,--Xlink=-pdbaltpath:ShaderStress.pdb`; MSVC: `/pdbaltpath:`. Zig never stored a
@@ -65,7 +74,7 @@
 
 ## 2026-12-17 — RAM verify speed, cache-evicting retry, L3-sized verify gap
 
-- Regression found while reviewing an external audit: `ededc55` halved `VerifyPattern`
+- Regression found while reviewing an external audit: `d2b4f45` halved `VerifyPattern`
   (26 -> 11-12 GiB/s per core, v3 builds). Fixed with a branch-free difference array;
   `ClassifyMismatch` now serves verify, complement, burst and inversion.
 - No automated test guards the speed (timing assumptions are not allowed in tests); check
@@ -147,7 +156,7 @@
 
 ## 2026-11-15 — Improvement plan batch 3: RAM write stress, LZH decompression
 
-- C2/C3 (commit 8d67971): RAM write-side phases (random-order invert,
+- C2/C3 (commit b3d616a): RAM write-side phases (random-order invert,
   complement verify, x64 NT burst), odd passes descending streaming fill and
   random-first, tester slots 2/3/4, no 16 GiB cap in steady, VirtualLock.
 - D1-D4: `Huffman.cpp` (canonical, 11-bit, 4 streams), LZH chunk codec with
@@ -243,24 +252,24 @@
   in code and fixed, each with a self-test that fails before the fix (checked
   with a build that reverted the fixes: 7 FAIL; pair-table / ISA-override
   tests fail by construction of the old code).
-- RAM (`7075df0`): errors were reported only in `FinishPass`;
+- RAM (`d33cce2`): errors were reported only in `FinishPass`;
   `ReleaseRamTesters` reset them. Now `ReportNew` after each step;
   `RunRamTesterSlice(..., maxSteps)` + `RamTesterCorruptForTest` drive a real
   16 MiB tester in `--self-test`.
-- Pairs (`8374c0d`): `pairId % 1024` slots -> ordered map of pending results
+- Pairs (`ce0339b`): `pairId % 1024` slots -> ordered map of pending results
   (`kMaxPending` 65536, oldest evicted + counted), `JobSpec::run` for
   stragglers, `PairTable::Cancel` on aborted jobs, outcome `Unpaired`;
   `Health:` shows `pending` / `evicted`.
-- Admission (`8374c0d`/`6219e17`): `WaitForRole(..., &gen)` + `AdmitWork`;
+- Admission (`ce0339b`/`a24c5ad`): `WaitForRole(..., &gen)` + `AdmitWork`;
   `BeginJob` -> `JobAdmitted` revalidates (park/stop) instead of
   re-snapshotting. `RunComputeJob` checks before taking a job from the stream.
   Pause test sequences on `PatternParkCount` with a yield loop (no sleeps).
-- ISA (`6219e17`): `g_App.patternWorkload` -> `patternIsaClass`, resolved per
+- ISA (`a24c5ad`): `g_App.patternWorkload` -> `patternIsaClass`, resolved per
   job by `PatternWorkloadNow` against the live selection.
-- V5 unroll (`7917db4`): exit phis skipped; V5 golden unchanged (golden input
+- V5 unroll (`ccf915b`): exit phis skipped; V5 golden unchanged (golden input
   does not hit the case). `RunRealisticCompilerSimV5LoopTest` hand-builds the
   loop and evaluates the unrolled values (101 before, 106 after).
-- Power tool (`7f3c26f`/`374065e`): `declared_baseline` before shuffling,
+- Power tool (`085055d`/`96d052e`): `declared_baseline` before shuffling,
   `Baseline` in rows + `session.json`; `verdict(..., pairs)` needs 5 pairs,
   no 1 W floor (user rule: no fixed watt tolerance). Tests use 5 pairs; new
   mocked `run_session` test.
@@ -642,7 +651,7 @@ before `MakeRoom` for a phi group.
   Numeric health/self-tests pass; realistic checksum unchanged, synthetic
   checksums intentionally differ only in the isolated tuning snapshot.
   No production source/default/golden changes or added tests/logging needed.
-- Same clean ae4b755 Zig v3 baseline: **111.6 / 134.6 / 148.0 W**
+- Same clean 87d5d48 Zig v3 baseline: **111.6 / 134.6 / 148.0 W**
   realistic/scalar/AVX2 (five runs each). Only AVX2 reaches its requested
   band in these windows; no global-optimum claim. Corrected P026's historical
   "below all three" interpretation: its 147.1 W AVX2 mean was already in band.
@@ -864,7 +873,7 @@ before `MakeRoom` for a phi group.
 
 ## 2026-10-03 — Handoff: power session paused, state ready to resume (P001-P007 done)
 
-- Working tree is clean at 3993947; `run_tests.py` 121/121 and `--stress --sanitize`
+- Working tree is clean at 5775881; `run_tests.py` 121/121 and `--stress --sanitize`
   161/161 green. Measured so far (all short-mode A/B on the 5700X, all in the ledger):
   P001 toolchain choice (MSVC = power baseline, LLVM = release baseline),
   P002 SLP codegen (noise — fix kept for throughput), P003 buffer/rounds (512 KiB x 2
@@ -874,10 +883,10 @@ before `MakeRoom` for a phi group.
   validation, P004 FADD pipes, P005 integer network, P008 PGO, P009 scalar integer
   scheduling, P003b/P010 retries) and [power-optimization.md](../power-optimization.md)
   (runbook), rebuild with `python build.py`, re-snapshot the baseline (old P002-llvm
-  etc. snapshots record ebc7357-era binaries — reuse only if `SNAPSHOT.json` GitHead
+  etc. snapshots record 2936987-era binaries — reuse only if `SNAPSHOT.json` GitHead
   equals HEAD and is clean), and continue one-change A/B per the runbook. Unused local
   snapshots `P002-msvc-base` (dirty, never measured) and `P004-base` (fresh LLVM build
-  at 3993947, clean, never measured) sit in `audit/power-baselines/` (git-ignored):
+  at 5775881, clean, never measured) sit in `audit/power-baselines/` (git-ignored):
   keep `P004-base` as the next kernel baseline, delete `P002-msvc-base`.
 - Last verified: 2026-10-03. Next agent: take P000 or P004, set the ledger row to
   `running` before measuring, and record background load per the runbook.

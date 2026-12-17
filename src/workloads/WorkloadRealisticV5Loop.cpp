@@ -241,7 +241,7 @@ bool RunLoopPasses(Fn &f, Arena &ar) {
 }
 } // namespace simv5
 
-// Full unrolling on a hand-built counted loop (review of 7917db4): values that
+// Full unrolling on a hand-built counted loop (review of ccf915b): values that
 // leave the loop must take the last iteration's copies, for ordinary users and
 // for phis of the exit block alike. Returns failed-check bits.
 //   b0: br c, b3, b2       b3 (preheader): br b1

@@ -212,7 +212,7 @@ void TestPreemption() {
   Check(d.aborted && d.blocks == 0, "kernel honours preemption",
         "aborted=" + std::to_string(d.aborted) + " blocks=" + std::to_string(d.blocks));
 
-  // Regression (review of 8374c0d/6219e17): the role was withdrawn between
+  // Regression (review of ce0339b/a24c5ad): the role was withdrawn between
   // WaitForRole and BeginJob; BeginJob re-snapshotted the new state, so the
   // job ran under the stale admission until the next assignment change.
   g_App.assignment = a.Pack();
@@ -260,7 +260,7 @@ void TestPairing() {
             t.Pending() == 0,
         "pair: different workload never compared");
 
-  // Regression (review of 8374c0d): the old 1024-slot table let a later pair
+  // Regression (review of ce0339b): the old 1024-slot table let a later pair
   // with the same slot overwrite a pending result whose partner was merely
   // delayed; two differing executions then produced no mismatch at all.
   t.Submit(1, s, 0x11, 0, 3, nullptr);

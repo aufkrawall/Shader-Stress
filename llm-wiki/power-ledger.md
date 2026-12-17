@@ -5,7 +5,7 @@ adopted (+3.0 W scalar); the accessed-bytes power model was corrected
 (P055); the pinned V3 realistic sim stays at ~110 W, the realistic V5 test
 build reaches 118.0 W (P065); its realism rewrite (milestone 1, P066)
 measures 114.3 W; with all four realism milestones (P067–P069) V5 is at
-110.0 W (P069). V5 is the default scalar-sim since commit 2af75b4 (V3 only
+110.0 W (P069). V5 is the default scalar-sim since commit 3a92927 (V3 only
 in `x64-zig-v3-simv3`); Zig/LLVM/MSVC tie on V5 at 108–109 W (P070, Zig
 recommended); whether to trade power for realism is open (user decides).
 
@@ -69,7 +69,7 @@ windows. Old `short`/steady-mode watts do not establish current A/B rankings.
 
 | Workload | `--isa` | Target | Best measured | Eff MHz | Build / commit | Experiment |
 |---|---|---|---|---|---|---|
-| Realistic compiler sim | `scalar-sim` | >= ~115 W | 106.8 W (3 runs; tied with baseline) | 4449 | P011-one-round, LLVM v3 on daa176f | P011 |
+| Realistic compiler sim | `scalar-sim` | >= ~115 W | 106.8 W (3 runs; tied with baseline) | 4449 | P011-one-round, LLVM v3 on 1462fe4 | P011 |
 | Scalar synthetic (SSE2) | `scalar` | >= ~135 W | 131.3 W (3 runs) | 4338 | same binary | P011 |
 | AVX2 synthetic | `avx2` | >= ~140-145 W | 139.4 W (10 runs; seven at 146.9-148.6 W) | 4316 | same binary | P011 |
 
@@ -119,7 +119,7 @@ current tested binaries in bounded benchmark windows; that is provisional,
 not a global optimum. The older rankings are short-mode only; use the protocol
 audit above for their current validity. None proves the most power-hungry GUI benchmark compiler.
 LLVM v3 stays the release baseline. P009's historical mechanism note (2026-10-03, from
-`kernel_codegen.py` + `--perf-stats` on the unchanged ebc7357 builds, no load):
+`kernel_codegen.py` + `--perf-stats` on the unchanged 2936987 builds, no load):
 all three toolchains emit 48 explicit FMAs with no wide spills in
 `SynthKernelAVX2`; the scalar kernels differ — LLVM 651 insns at 9285
 cycles/block vs MSVC 587 insns at 10739 cycles/block (slower, more power —
@@ -271,7 +271,7 @@ repeats per experiment found no new improvement: Zig no-LTO was inconclusive,
 no-jump-tables was worse, and 768 KiB at one round was inconclusive with lower
 means on both synthetic modes. No architecture-specific tuning was used.
 
-The **same P036-zigbase binary** (clean ae4b755) measured **111.6 W realistic,
+The **same P036-zigbase binary** (clean 87d5d48) measured **111.6 W realistic,
 134.6 W scalar synthetic, 148.0 W AVX2** (five valid runs each, all 16 compute
 workers). AVX2's mean and all five run means (146.76–148.73 W) are inside the
 requested band in these bounded windows; realistic/scalar are still short.
@@ -319,7 +319,8 @@ CPU/steady-only rankings as proof of a global optimum.
 
 ## Entries
 
-Newest first. Copy the template.
+Newest first. Copy the template. Commit IDs were updated on 2026-12-17 after the author
+rewrite; local snapshots keep the old ones (`audit/commit-id-map-2026-12-17.txt`).
 
 ### P081 — Fixed 16-byte literal and match copies (power not measured)
 
@@ -461,7 +462,7 @@ Newest first. Copy the template.
 ### P070 — V5 default: compiler comparison Zig vs LLVM vs MSVC (tie, 108–109 W)
 
 - Date: 2026-10-07. Type: toolchain comparison (user request: recommend a
-  compiler for V5). Commit 2af75b4 (V5 default `scalar-sim`); identical
+  compiler for V5). Commit 3a92927 (V5 default `scalar-sim`); identical
   source, `python build.py` default flags per toolchain (LTO, -O3, unroll;
   MSVC /O2 native comparison build). Golden 0xebb78b423639807d on all three.
 - Command: `python scripts/power_measure.py --mode benchmark --isas scalar-sim --label P070-v5-compilers --baseline P070-v5-zig --exe audit/power-baselines/P070-v5-zig/ShaderStress.com,audit/power-baselines/P070-v5-llvm/ShaderStress.com,audit/power-baselines/P070-v5-msvc/ShaderStress.com`.
@@ -805,7 +806,7 @@ Newest first. Copy the template.
 - Single-core accessed-byte rate: far4 +30%, far8 +55%, far16 +100%
   (consecutive blocks swap the same group, so the extra traffic is L1 hits;
   N >= 8 is a per-pass identity — checksum equals the no-far build).
-- Baseline: P055-base = current Zig v3 at 8d1f398 (HEAD binary; snapshot
+- Baseline: P055-base = current Zig v3 at 151f946 (HEAD binary; snapshot
   flagged dirty only by off-by-default experiment macros). Conditions: Ryzen 7
   5700X, 16 compute workers, benchmark job mix, 8 s + 15 s, five shuffled
   paired repeats, no preheat/decompression/RAM/I/O, background 1.7–9%
@@ -840,7 +841,7 @@ Newest first. Copy the template.
   `__llvm_profile_instrument_memop`, `__llvm_profile_instrument_target` and
   `__llvm_profile_runtime`. No runtime/toolchain modification attempted.
   Rechecked LLVM PGO instead, with current Zig as an independent control.
-- Baseline: P053-llvm-base, LLVM v3 at 1cf98c34 after P045 plus the buffer index
+- Baseline: P053-llvm-base, LLVM v3 at 091ac3ea after P045 plus the buffer index
   correctness fix; dirty snapshot with task-owned code/tests/wiki only.
   P054-base is the corresponding current Zig control snapshot (label only,
   no P054 experiment was started). Candidate: P053-pgo, same sources plus
@@ -921,7 +922,7 @@ Newest first. Copy the template.
   benchmark effect as unverified ("do not trust the old verdicts" review).
 - Gates: all goldens unchanged; realistic sim emits 1020 vs 1071 instructions
   (TBAA visibly changes codegen).
-- Baseline: P044-base (clean e3749f3 Zig v3). Bounded 8+15 s benchmark windows
+- Baseline: P044-base (clean f8b0051 Zig v3). Bounded 8+15 s benchmark windows
   (`--power-window 23`), 16 compute workers, **ten** paired repeats.
 - Results (paired Student-t 95% CI):
 
@@ -997,7 +998,7 @@ Newest first. Copy the template.
   divider's numerator through them and folding both states into the checksum.
   Intent: widen the divide's recurrence window from 3 to 4 interleaved blocks so
   the loop retires the divider latency at ~10.3 instead of ~14.3 cycles/block.
-- Baseline: P044-base (clean e3749f3 Zig v3). Bounded 8+15 s benchmark windows
+- Baseline: P044-base (clean f8b0051 Zig v3). Bounded 8+15 s benchmark windows
   (`--power-window 23`), 16 compute workers, five paired repeats.
 - Results (paired Student-t 95% CI):
 
@@ -1032,7 +1033,7 @@ Newest first. Copy the template.
   +16 W established power tracking the traffic rate (bytes/s); this change
   raises bytes/block at near-constant block cost (perf-stats +36% cycles for
   +50% bytes = +10% traffic rate).
-- Baseline: P044-base (clean e3749f3 Zig v3). Bounded 8+15 s benchmark windows
+- Baseline: P044-base (clean f8b0051 Zig v3). Bounded 8+15 s benchmark windows
   (`--power-window 23`), 16 compute workers, five paired repeats.
 - Results (paired Student-t 95% CI):
 
@@ -1064,7 +1065,7 @@ Newest first. Copy the template.
   kk*(x-y))` on the real/imag pairs of two vectors per block (8 extra FP ops,
   orthogonal/norm-preserving like the butterflies), feeding the checksum through
   the transformed data. Intent: fill idle FP pipes per the P004 precedent.
-- Baseline: P044-base (clean e3749f3 Zig v3). Same session/protocol as P045/P046.
+- Baseline: P044-base (clean f8b0051 Zig v3). Same session/protocol as P045/P046.
 - Results (paired Student-t 95% CI):
 
   | Candidate | ISA | Runs | W (SD) | dW vs base (CI95) | Eff MHz | Jobs/s | Verdict |
@@ -1166,7 +1167,7 @@ Newest first. Copy the template.
   comparison do not establish the current benchmark optimum; measure the
   untested intermediate size. Intentional synthetic results change; realistic
   source/golden must remain identical, numeric health and self-tests must pass.
-- Candidate: P038-buf768, ae4b755 with dirty experiment docs only; baseline
+- Candidate: P038-buf768, 87d5d48 with dirty experiment docs only; baseline
   snapshot clean at the same commit. Five pairs per ISA, 460 s planned load,
   all 16 compute workers, 8+15 s benchmark windows, no auxiliary work/preheat.
 - Results (paired Student-t 95% CI; preserve every valid run):
@@ -1203,7 +1204,7 @@ Newest first. Copy the template.
 
 - Date: 2026-10-04. Type: flag.
 - One change: `SHADERSTRESS_EXTRA_DEFINES=-fno-jump-tables`, Zig v3.
-- Baseline: P036-zigbase, clean ae4b755; candidate P037-nojump at the same
+- Baseline: P036-zigbase, clean 87d5d48; candidate P037-nojump at the same
   source commit, dirty experiment docs only. Built separately from P036.
 - Realistic code changes from 4754 bytes / 1071 instructions to 4852 / 1093.
   All three existing goldens and self-tests pass; synthetic codegen counts
@@ -1219,7 +1220,7 @@ Newest first. Copy the template.
 
 - Date: 2026-10-04. Type: flag.
 - One change: `SHADERSTRESS_EXTRA_DEFINES=-fno-lto`, Zig v3.
-- Baseline: P036-zigbase, clean ae4b755; candidate P036-nolto, same sources
+- Baseline: P036-zigbase, clean 87d5d48; candidate P036-nolto, same sources
   with dirty experiment docs only. Historical no-LTO
   screening on LLVM does not establish this compiler's benchmark ranking.
 - Realistic code changes from 4754 bytes / 1071 instructions to 2972 / 655;
@@ -1247,7 +1248,7 @@ Newest first. Copy the template.
 - Date: 2026-10-04. Type: flag. One change:
   `-Wl,--plugin-opt=-align-all-nofallthru-blocks=6`. General backend setting,
   no architecture-specific tuning/build. P034's Zig linker did not support it.
-- Baseline: P035-llvmbase, current LLVM v3 at 4e0e27e; dirty docs only,
+- Baseline: P035-llvmbase, current LLVM v3 at af821eb; dirty docs only,
   source/build unchanged from preflight. Candidate: P035-align64, isolated
   LLVM tuning build. Linker flag is unused during native object compilation
   (diagnostic retained); only LTO/main objects receive the requested alignment.
@@ -1276,7 +1277,7 @@ Newest first. Copy the template.
   of non-fallthrough blocks via `-Wl,--plugin-opt=-align-all-nofallthru-blocks=6`.
   General LLVM backend setting; no CPU-family tuning. Explicit kernels remain
   native objects. Related P020; verify actual LTO codegen, not just successful build.
-- Baseline: P029-zigbase, clean 4e0e27e. No candidate produced.
+- Baseline: P029-zigbase, clean af821eb. No candidate produced.
 - Build gate failed: Zig 0.15.2 rejects `--plugin-opt` as an unsupported
   linker argument. No candidate, workload or watt result; defaults untouched.
   Evidence: `audit/P034-align-build.log`. Retry on LLVM MinGW as P035,
@@ -1286,7 +1287,7 @@ Newest first. Copy the template.
 - Date: 2026-10-04. Type: flag. One change: remove `-funroll-loops`,
   existing `zig-v3-nounroll` comparison config; all other flags unchanged.
   General setting, no CPU-family tuning or new architecture-specific build.
-- Baseline: P029-zigbase, clean snapshot at 4e0e27e.
+- Baseline: P029-zigbase, clean snapshot at af821eb.
 - Hypothesis: shorter/unrolled-loop balance can change realistic power;
   P007's LLVM/old-kernel/steady-mode tie does not prove a current Zig tie.
 - Candidate: P033-nounroll. Gate stopped: realistic code is identical to
@@ -1301,7 +1302,7 @@ Newest first. Copy the template.
 - Date: 2026-10-04. Type: flag. One change: `-fno-slp-vectorize`
   globally; loop vectorization, unrolling, strict FP and explicit kernels
   preserved. The native kernels already disable SLP. No CPU-specific tuning.
-- Baseline: P029-zigbase (clean 4e0e27e). Candidate: P032-noslp, ad hoc
+- Baseline: P029-zigbase (clean af821eb). Candidate: P032-noslp, ad hoc
   isolated Zig build via `SHADERSTRESS_EXTRA_DEFINES=-fno-slp-vectorize`.
 - Hypothesis: main-program integer packing can change execution balance;
   do not infer its power effect from the historical kernel spill problem.
@@ -1320,7 +1321,7 @@ Newest first. Copy the template.
 - Date: 2026-10-04. Type: flag. One change: `-fno-vectorize` globally;
   explicit intrinsic kernels, SLP policy, strict FP and unrolling preserved.
   General compiler setting, no CPU-specific tuning or new architecture build.
-- Baseline: P029-zigbase (clean 4e0e27e). Candidate: P031-novec, ad hoc
+- Baseline: P029-zigbase (clean af821eb). Candidate: P031-novec, ad hoc
   isolated Zig build via `SHADERSTRESS_EXTRA_DEFINES=-fno-vectorize`.
 - Hypothesis: replacing the realistic sim's auto-vectorized integer loops
   with scalar instructions may improve execution balance/switching activity.
@@ -1349,7 +1350,7 @@ Newest first. Copy the template.
 ### P030 — Zen 3 tuning on the current Zig benchmark baseline (cancelled by user constraint)
 - Date: 2026-10-04. Type: flag. One change: `-mtune=znver3` on
   current Zig v3, without changing architecture or strict FP semantics.
-- Baseline: P029-zigbase, clean snapshot at 4e0e27e.
+- Baseline: P029-zigbase, clean snapshot at af821eb.
 - Hypothesis: current Clang 20 instruction scheduling may increase switching
   activity; P006's LLVM/steady-mode result does not establish this ranking.
 - Planned measurement: realistic first, five interleaved repeats against
@@ -1371,7 +1372,7 @@ Newest first. Copy the template.
 ### P029 — O2 instead of O3 on the current Zig benchmark baseline (codegen gate stopped)
 - Date: 2026-10-04. Type: flag. Backlog P022, one change: `-O2`
   instead of `-O3`; loop unrolling, strict FP and kernel isolation unchanged.
-- Baseline: P029-zigbase, clean snapshot at 4e0e27e; SHA-256 in local
+- Baseline: P029-zigbase, clean snapshot at af821eb; SHA-256 in local
   `SNAPSHOT.json`. Candidate: P029-o2, built using
   `SHADERSTRESS_EXTRA_DEFINES=-O2`, isolated Zig v3 tuning output.
 - Hypothesis: compiler optimization level is not a power ranking; different
@@ -1396,7 +1397,7 @@ Newest first. Copy the template.
 - Change (exactly one): add `-mllvm -force-vector-interleave=1` to the
   main-program/LTO flags only (native synthetic kernel objects keep
   `scripts/build_kernels.py` flags); pinned realistic source unchanged.
-- Baseline: P027-zigref (reused Zig v3 snapshot; sources restored to b658eb0
+- Baseline: P027-zigref (reused Zig v3 snapshot; sources restored to 8fdc266
   + P026/P027 ledger only).
 - Candidate: P028-interleave1 (Zig v3 snapshot, SHA-256
   `d50d7df3960018f1bdee2eb76fbc33aacff8c06c7796ac65a9e3b5be32508b2b`).
@@ -1443,7 +1444,7 @@ Newest first. Copy the template.
   FP operations unchanged. Pinned realistic source unchanged.
 - Baseline: P027-zigref = P026-zig binary re-pinned (SHA-256
   `57131f55ea0df9140d6c62bf81c693aa209de4880bbd2b35d5eacc882d830b9f`,
-  GitHead b658eb0; dirty flag refers only to this ledger edit, sources clean).
+  GitHead 8fdc266; dirty flag refers only to this ledger edit, sources clean).
 - Candidate: P027-sse-mix (Zig v3 snapshot, SHA-256
   `dfaf9697620c39013a9102ac910df92424ba281c89abf8915135298051b1f5a6`).
 - Screening: 14/14 targets rebuilt warning-free; full
@@ -1475,8 +1476,8 @@ Newest first. Copy the template.
 
 ### P026 — Current compiler ranking in bounded benchmark windows (completed)
 - Date: 2026-10-04. Type: compiler. Exactly one variable per arm: same commit
-  b658eb0 sources, LLVM MinGW vs Zig vs MSVC v3 outputs.
-- Baseline: P026-base (GitHead b658eb0, clean) — current LLVM v3 release build.
+  8fdc266 sources, LLVM MinGW vs Zig vs MSVC v3 outputs.
+- Baseline: P026-base (GitHead 8fdc266, clean) — current LLVM v3 release build.
 - Candidates: P026-zig, P026-msvc (same commit, pinned snapshots).
 - Conditions: benchmark job mix, all 16 compute workers, zero
   decompression/RAM/I/O, 8 s warm-up + 15 s measurement.
@@ -1555,7 +1556,7 @@ Newest first. Copy the template.
   proxy or another 180 s power run. CLI `--power-window` retains benchmark
   mode/ISA, caps at 23 s, forces auxiliary work off and suppresses score/hash.
   Original GUI benchmark remains 180 s. Workload kernels/pinned source/goldens
-  unchanged; binary is current LLVM v3 with only CLI/tooling changes on 579b47a.
+  unchanged; binary is current LLVM v3 with only CLI/tooling changes on bc62305.
 - Build: `python build.py` 14/14 targets and 13 archives, warning-free. Full
   `python tests/run_tests.py --stress --sanitize` 181/181, including sanitizers,
   cross-toolchain goldens and unchanged pinned realistic source.
@@ -1585,7 +1586,7 @@ Newest first. Copy the template.
 
 - One same LLVM v3 binary (SHA-256
   `fada24a2fede529963063a61f0157e8dba8895f496d4a87553727d9494686a9a`).
-  Candidate/source dirty on 579b47a for this method validation. New CLI code
+  Candidate/source dirty on bc62305 for this method validation. New CLI code
   changes overall machine code; do not claim whole `.text` equals the old P011
   binary. Workload source/goldens and kernel codegen invariants remain intact.
   These one-run values are preliminary; realistic/scalar remain below targets,
@@ -1632,7 +1633,7 @@ Newest first. Copy the template.
   for `SK_W > 2` in `src/workloads/SynthKernel.inc`; 128-bit SSE2/NEON
   retain g7 feedback. In current sources this changes wide x86 kernels only.
   DIV quotient stays live in g7/checksum, all FP operations unchanged.
-- Baseline: P023-base, clean LLVM v3 at 1e7b9ba, accepted P011 machine code.
+- Baseline: P023-base, clean LLVM v3 at 5b4640d, accepted P011 machine code.
 - Hypothesis: retain P018's AVX2 clock tie-break benefit while avoiding its
   scalar loss. No package-power gain or temperature mechanism assumed.
 - Expected goldens: scalar `0x4c16d08e29ebed5f`, realistic
@@ -1749,7 +1750,7 @@ Newest first. Copy the template.
 - Date: 2026-10-04. Type: kernel. Exactly one change: g3 XORs g4 instead
   of g7 in `src/workloads/SynthKernel.inc`. g7 still accumulates each DIV
   quotient and contributes to the final checksum; FP operations unchanged.
-- Baseline: P018-base, clean LLVM v3 at d4b0b8d, accepted P011 machine code.
+- Baseline: P018-base, clean LLVM v3 at 0d281aa, accepted P011 machine code.
 - Hypothesis: halving FP register work since P005 may expose the divider
   recurrence; retry on this substantially changed baseline, not as a claim
   that the inconclusive old experiment was wrong.
@@ -1768,7 +1769,7 @@ Newest first. Copy the template.
   deliberate golden recording 136/136, full `--stress --sanitize` 163/163.
   New scalar/AVX2 values `0x40828ec895b23909` / `0x734f7eb1831d28cb`,
   realistic unchanged `0x58b1a15ca01f7216` and pinned source check passed.
-  Candidate P018-div-independent is dirty on d4b0b8d, executable SHA prefix
+  Candidate P018-div-independent is dirty on 0d281aa, executable SHA prefix
   `80c08ca391923b5e`; baseline remains the clean snapshot above.
 - All audited toolchains: one DIV, eight wide FMAs, zero wide spills,
   SSE2 xmm-only. Perf health remains scalar/AVX2 max|x| 2.318/2.495,
@@ -1819,7 +1820,7 @@ Newest first. Copy the template.
 ### P017 — Zig on the one-round kernel (inconclusive, not retained)
 - Date: 2026-10-04. Type: compiler. Exactly one change: Zig instead of LLVM
   MinGW, same accepted 512 KiB / one-round source and existing build flags.
-- Baseline: P016-base; candidate: P017-zig. Both snapshots clean at 226c69a.
+- Baseline: P016-base; candidate: P017-zig. Both snapshots clean at db41363.
 - Hypothesis: P001's old-kernel ranking need not hold after P011; establish
   the current three-mode ranking rather than assuming LLVM is optimal.
 - Plan: verify all existing goldens, numeric health and codegen; five paired
@@ -1854,7 +1855,7 @@ Newest first. Copy the template.
 - Date: 2026-10-04. Type: compiler flag. Exactly one change:
   `SHADERSTRESS_EXTRA_DEFINES=-falign-loops=64` for `python build.py win-v3`.
   Existing tuning output directory isolates this candidate from release builds.
-- Baseline: P016-base, clean LLVM v3 at 226c69a, accepted P011 machine code.
+- Baseline: P016-base, clean LLVM v3 at db41363, accepted P011 machine code.
 - Hypothesis: code placement may change front-end utilization, including the
   pinned realistic simulation; do not infer a power benefit from alignment.
 - Plan: confirm actual code placement changes and all unchanged goldens;
@@ -1904,7 +1905,7 @@ Newest first. Copy the template.
 - Date: 2026-10-04. Type: knob. Change (exactly one): `SYNTH_BUF_KIB`
   512 -> 1024 in `src/workloads/Workloads.h`; one round and all block budgets
   unchanged. Experimental default and golden values were reverted after screening.
-- Baseline: P015-base, clean LLVM v3 at dcc26b0, accepted P011 machine code.
+- Baseline: P015-base, clean LLVM v3 at be0cc68, accepted P011 machine code.
 - Hypothesis: P003 smaller buffers lost power, and P011 less register work
   increased it; test the unmeasured larger-buffer direction for more L3 traffic.
 - Plan: rebuild all targets, deliberately record new synthetic golden values,
@@ -1951,7 +1952,7 @@ Newest first. Copy the template.
 ### P012 — native MSVC versus LLVM on the one-round kernel (rejected)
 - Date: 2026-10-04. Type: compiler.
 - Change (exactly one): native MSVC toolchain versus LLVM MinGW, same source
-  at 071538f. Baseline P008-base, candidate P012-msvc, both clean snapshots.
+  at 255e7c6. Baseline P008-base, candidate P012-msvc, both clean snapshots.
 - Screening: 14/14 release builds and 161/161 full tests including cross-toolchain
   goldens; one-round wide loops retain eight FMAs, one DIV and no wide spills.
 - Plan: combine P012 with P008's short session, each arm compared only to the
@@ -1973,7 +1974,7 @@ Newest first. Copy the template.
 - Change (exactly one): enable LLVM profile-use compilation for the main program
   including the realistic sim; no workload source edits. Non-LTO synthetic objects
   retain their usual strict-FP flags and exclude profile generation/use.
-- Baseline: P008-base, clean LLVM v3 snapshot at 071538f, on top of P011/P004/P007c.
+- Baseline: P008-base, clean LLVM v3 snapshot at 255e7c6, on top of P011/P004/P007c.
 - Profiling plan: existing `--pgo-gen win-v3`; twelve sequential, single-thread
   `--repro` jobs (seeds 7/42/123456789, realistic complexities 5000/15000/100000/500000),
   plus scalar/AVX2 repro at seed 42, complexity 1000. Each repro executes twice;
@@ -1995,7 +1996,7 @@ Newest first. Copy the template.
   `audit/P008b-training.log`, `audit/P008b-profiles/`. Generation/use builds have
   no warnings. Full verification after scope fix: 14/14 release targets,
   `python tests/run_tests.py --stress --sanitize` 163/163. Candidate P008-pgo-main
-  is a dirty snapshot at 071538f (build-scope fix, tests and documentation only).
+  is a dirty snapshot at 255e7c6 (build-scope fix, tests and documentation only).
 - Shared short command for P008/P012: `python scripts/power_measure.py --label P008-P012-screen --exe audit/power-baselines/P008-base/ShaderStress.com,audit/power-baselines/P008-pgo-main/ShaderStress.com,audit/power-baselines/P012-msvc/ShaderStress.com --baseline P008-base`.
 - Supplementary P014 diagnosis: local read-only process CPU-time sampling at
   approximately one second, normalized to 16 logical CPUs, during this session.
@@ -2050,7 +2051,7 @@ Newest first. Copy the template.
 ### P011 — one butterfly round with the unchanged 512 KiB buffer (accepted)
 - Date: 2026-10-03. Type: knob.
 - Change (exactly one): `SYNTH_ROUNDS` 2 -> 1 in `Workloads.h`.
-- Baseline: P005-base (GitHead daa176f, clean LLVM v3), on top of P004/P007c;
+- Baseline: P005-base (GitHead 1462fe4, clean LLVM v3), on top of P004/P007c;
   P005 was not retained. Hypothesis: more memory/integer activity per FP operation.
 - Plan: rebuild all targets, deliberate synthetic golden update, toolchain
   reproducibility/codegen checks, five paired short repeats, benchmark confirmation.
@@ -2123,7 +2124,7 @@ Newest first. Copy the template.
 - Change (exactly one): `SynthKernel.inc` uses `g4` instead of `g7` as the XOR
   input of `g3`. The quotient still accumulates into `g7` and contributes to
   verification, but no longer gates the next block's multiply network.
-- Baseline: P005-base (GitHead daa176f, clean LLVM v3); P005-msvc-base is a
+- Baseline: P005-base (GitHead 1462fe4, clean LLVM v3); P005-msvc-base is a
   same-commit native compiler comparison. Measured on top of P004/P007c.
 - Conditions: user authorizes light browser load; retain the 10% background guard.
 - Candidate: P005-div-independent, dirty snapshot (one kernel edit and ledger).
@@ -2160,7 +2161,7 @@ Newest first. Copy the template.
   (80 FP ops total, 48 on FP0/FP1, 32 on FP2/FP3; 0 spills).
   Also includes measurement infrastructure fix in `src/core/PowerMeasure.cpp` (monotonically
   strictly increasing sample ticks to prevent Windows 15.6 ms timer tick collisions).
-- Baseline: P004-base (GitHead 510dabb, clean LLVM v3 build) — measured on top of P007c.
+- Baseline: P004-base (GitHead 637a4ac, clean LLVM v3 build) — measured on top of P007c.
 - Candidate(s): P004-fadd.
 - Conditions: short mode (8 s warmup + 15 s window, 5 interleaved repeats, 30 s preheat
   on P004-base avx2), all 3 ISAs, all 16 threads, background load 7.8-9.9% per run
@@ -2358,9 +2359,9 @@ Newest first. Copy the template.
 - Change (exactly one): kernel objects with LLVM SLP vectorizer re-enabled
   (`bin/x64-llvm-v3-slp`, `slp="-slp" in out_dir` in `build.py`) vs clean
   `x64-llvm-v3` (P002-llvm). Same commit, no source change.
-- Baseline: P002-llvm (GitHead ebc7357 + uncommitted tooling fix — `power_measure.py`
+- Baseline: P002-llvm (GitHead 2936987 + uncommitted tooling fix — `power_measure.py`
   evidence dirs/`--baseline`, `power_tool_tests.py` regression test only; workload
-  binaries identical to ebc7357) — measured on top of P001.
+  binaries identical to 2936987) — measured on top of P001.
 - Candidate(s): P002-slp (`--baseline P002-llvm` named explicitly).
 - Conditions: short mode (8 s warmup + 15 s window, 5 interleaved repeats, 30 s preheat
   on P002-llvm avx2), scalar+avx2 only, all 16 threads, background load 1.6-4.7% per
@@ -2387,10 +2388,10 @@ Newest first. Copy the template.
 
 ### P001 — toolchain baseline: MSVC draws most, LLVM/Zig tied on synthetics (accepted as baseline choice)
 - Date: 2026-10-03. Type: compiler.
-- Change (exactly one): none — three same-commit (ebc7357) toolchain builds compared:
+- Change (exactly one): none — three same-commit (2936987) toolchain builds compared:
   `x64-llvm-v3` (P001-base), `x64-zig-v3` (P001-zig), `x64-msvc-v3` (P001-msvc).
   All self-test 68/68; golden checksums unchanged by construction (no code change).
-- Baseline: P001-base (GitHead ebc7357, clean) — first measurement, no prior accepted ID.
+- Baseline: P001-base (GitHead 2936987, clean) — first measurement, no prior accepted ID.
 - Candidate(s): P001-zig, P001-msvc (deltas re-expressed vs P001-base; the tool printed them
   vs P001-msvc because `--exe` order put MSVC first — fixed afterwards so `--baseline`
   names any `--exe` candidate and sessions fail on an unknown name).
