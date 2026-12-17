@@ -1,10 +1,15 @@
 // Watchdog.cpp - Rate accounting, benchmark minutes/hash, duration limit and
 // periodic health/verification logging.
+#include "core/RunJournal.h"
+#include "core/Topology.h"
 #include "core/WheaMonitor.h"
 #include "engine/AuxStress.h"
 #include "engine/BenchProof.h"
 #include "engine/RateMeter.h"
+#include "engine/Scheduler.h"
+#include "engine/StallDetector.h"
 #include "engine/Verification.h"
+#include "workloads/Workloads.h"
 using namespace std::chrono_literals;
 
 static void LogVerifySummary() {
@@ -35,6 +40,27 @@ static void LogVerifySummary() {
   const std::wstring whea = FormatWheaCounts();
   if (!whea.empty()) s += L" | hardware errors reported by Windows: " + whea;
   g_App.Log(s);
+}
+
+// Reports workers whose job stopped polling (StallDetector.h).
+static void CheckStalledWorkers(StallDetector &stalls) {
+  const WorkAssignment a = WorkAssignment::Unpack(g_App.assignment.load());
+  for (size_t i = 0; i < g_Workers.size(); ++i) {
+    const Worker &w = *g_Workers[i];
+    const WorkerRole role = RoleOf((int)i, a);
+    // RAM and I/O workers may wait for the system (page locking, the drive).
+    const bool expected = !a.paused && (role == WorkerRole::Compute || role == WorkerRole::Decompress);
+    const StallEvent e = stalls.Observe(i, expected, w.beats.load(std::memory_order_relaxed));
+    if (e == StallEvent::None) continue;
+    const std::wstring who = L"worker " + std::to_wstring(i) + L" on " + DescribeLp(w.lp.load());
+    if (e == StallEvent::Stalled)
+      ReportHardwareError(ErrorSource::Cpu, w.lp.load(),
+                          who + L" made no progress for " + std::to_wstring(StallChecks() / 4) + L" s in " +
+                              DescribeWorkerJob(w) +
+                              L": a job that never ends points to corrupted data or a faulty core");
+    else
+      g_App.Log(L"Stalled " + who + L" continued");
+  }
 }
 
 // Cuts the work proof and writes the result file for the scored window.
@@ -102,6 +128,7 @@ static void FinishBenchmark(const BenchPowerStats &power, uint64_t generation) {
   if (g_App.autoStopBenchmark) {
     SetWork(0, 0, false, false);
     g_App.running = false;
+    JournalEnd(); // the worker pool stays, parked
     g_App.Log(L"Auto-stopped benchmark to reduce CPU load.");
   }
 #ifdef PLATFORM_WINDOWS
@@ -135,6 +162,7 @@ void Watchdog() {
   uint64_t windowGen = 0, cutGen = 0;
   uint32_t minutesLogged = 0;
   StartWheaMonitor();
+  StallDetector stalls(StallChecks());
 
   while (!g_App.quit) {
     bool currentRunning = g_App.running;
@@ -176,6 +204,7 @@ void Watchdog() {
     lastRunning = currentRunning;
 
     if (currentRunning) {
+      CheckStalledWorkers(stalls);
       if (g_App.elapsed == 0 && runStart == 0) runStart = now;
       g_App.elapsed = (now - runStart) / 1000;
 
@@ -258,12 +287,17 @@ void Watchdog() {
       // window is cut first, then the run stops (next iteration at most).
       const bool cutPending = benchMode && !g_RunOpts.powerWindow && win.generation &&
                               win.generation != cutGen;
+      const wchar_t *stopReason = nullptr;
       if (g_App.maxDuration.load() > 0 && runStart > 0 && !cutPending &&
-          (now - runStart) / 1000 >= g_App.maxDuration.load()) {
+          (now - runStart) / 1000 >= g_App.maxDuration.load())
+        stopReason = L"Max duration reached. Stopping.";
+      else if (g_RunOpts.stopOnError && g_App.errors.load() > 0)
+        stopReason = L"Error found (--stop-on-error). Stopping.";
+      if (stopReason) {
         PollWheaMonitor(); // capture any event from the last tick before the summary
         g_App.running = false;
         g_App.quit = true;
-        g_App.Log(L"Max duration reached. Stopping.");
+        g_App.Log(stopReason);
         LogVerifySummary();
 #ifdef PLATFORM_WINDOWS
         if (g_MainWindow)

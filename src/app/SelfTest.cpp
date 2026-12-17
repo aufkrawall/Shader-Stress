@@ -558,6 +558,9 @@ void RunDecompSelfTests(void (*check)(bool ok, const char *name, const std::stri
 // SelfTestWhea.cpp: hardware errors reported by Windows.
 void RunWheaSelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
 
+// SelfTestFaults.cpp: unfinished runs, stalled workers, known golden values.
+void RunFaultSelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
+
 int RunSelfTests() {
   g_pass = g_fail = 0;
   std::cout << "ShaderStress " << ToNarrow(APP_VERSION) << " self-test (" << ToNarrow(g_Cpu.brand)
@@ -579,6 +582,7 @@ int RunSelfTests() {
   RunBenchSelfTests(CheckFn);
   RunDecompSelfTests(CheckFn);
   RunWheaSelfTests(CheckFn);
+  RunFaultSelfTests(CheckFn);
   std::cout << "Self-test: " << g_pass << " passed, " << g_fail << " failed"
             << (g_fail == 0 ? " - ALL PASSED" : "") << '\n';
   return g_fail;

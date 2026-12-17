@@ -53,6 +53,7 @@ Windows ships one GUI executable plus a tiny `.com` launcher for the CLI path.
 | `--dwell` | `<seconds>` | `--mode corecycle` | Time per core in core-cycle mode (default 60). With `--isa auto` the time is split between the load types (from 8 s every core gets all of them per visit). |
 | `--decomp-core` | `<n>` | `--mode decompress` | Runs one decoder on physical core rank N (1-based, in the topology's worker order). |
 | `--decomp-seed` | `<n>` | `--mode decompress` | First corpus seed as an unsigned decimal integer. Use the corpus seed from the error log to replay the same data. |
+| `--stop-on-error` | none | run commands | Ends the run at the first error (exit 5). The results show when and during which load it was found. |
 | `--no-ram` | none | run commands | Never activates the RAM tester. |
 | `--no-io` | none | run commands | Never activates the storage tester (no temp file is written). |
 | `--no-decompress` | none | run commands | Assigns compute work where decompression workers would run (pure FP load). With `--mode storage`: raw pattern reads only, no compressed blocks. |
@@ -90,6 +91,7 @@ The wizard is intentionally limited to interactive terminal sessions.
 
 - Decode-only runs default to 15 seconds and report fixed corpus checks and worker-seconds spent on corpus generation, staging, decode and verification. On Windows, the package-power average uses sensor samples that end at least two seconds into the run. Start the CLI as administrator for access to the sensor.
 - Runtime logs are written to `ShaderStress.log` in the current working directory.
+- While a run is active, `ShaderStress-running.txt` (512 bytes, same folder) records the current load. If it is still there at the next start, the last run was never stopped (freeze, restart, killed program): this is printed once, and the log of that run is kept as `ShaderStress-previous.log`.
 - Interactive terminal sessions show a live ANSI dashboard unless `--quiet` is used.
 - Non-interactive output remains plain text and ends with final summary lines.
 - Benchmark runs print the final benchmark hash when available, the online score (all finished jobs over the scored window, jobs/s), the average CPU package power and efficiency (jobs/s per W; power needs admin rights and the sensor) and write `ShaderStress-result.json` (work proof for the planned online leaderboard; no user or host names) to the working directory. Power windows write no result file.
@@ -107,7 +109,8 @@ The wizard is intentionally limited to interactive terminal sessions.
 | `2` | Invalid arguments |
 | `3` | Environment or setup error |
 | `4` | Benchmark hash or result-file verification failed |
-| `5` | Hardware errors detected (CPU, RAM or I/O verification failed, or `--repro` re-run differed) |
+| `5` | Hardware errors detected (CPU, RAM or I/O verification failed, a worker stopped making progress, or `--repro` re-run differed) |
+| `6` | Windows: the program crashed; the report is in `Crash_*` (other systems: 128 + signal number) |
 | `130` | Interrupted by Ctrl+C or termination signal |
 
 ## Examples

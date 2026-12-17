@@ -3,6 +3,7 @@
 #include "app/Cli.h"
 #include "engine/BenchProof.h"
 #include "engine/Scheduler.h"
+#include "core/RunJournal.h"
 #include "core/Topology.h"
 #include "core/WheaMonitor.h"
 #include "engine/Verification.h"
@@ -103,6 +104,7 @@ void InitializeRuntime(bool quiet) {
   std::setlocale(LC_ALL, "");
 #endif
   ResetAppState();
+  JournalCheckPreviousRun();
   g_App.log.open("ShaderStress.log", std::ios::out | std::ios::trunc);
   if (!g_App.log.is_open() && !quiet)
     std::cerr << "Warning: failed to open ShaderStress.log for writing." << '\n';
@@ -127,6 +129,11 @@ void InitializeRuntime(bool quiet) {
                std::to_wstring(SYNTH_ROUNDS) + L" butterfly rounds per load, " +
                ToWide(SYNTH_FAR_FILL_DESC) + L", realistic sim " + REALISTIC_SIM_VERSION);
   InstallCrashHandlers();
+  const std::wstring unfinished = PreviousRunNotice();
+  if (!unfinished.empty()) {
+    g_App.Log(L"WARNING: " + unfinished);
+    if (!g_MainWindow) std::cout << "WARNING: " << ToNarrow(unfinished) << '\n';
+  }
 #ifdef PLATFORM_WINDOWS
   RequestHighPerformance();
 #endif
@@ -324,6 +331,8 @@ static std::vector<std::string> BuildDashboardLines() {
                     ", I/O " + std::to_string(v.ioErrors) + ")";
   if (errors > 0) err += " !!!";
   L.push_back(err);
+  const std::wstring first = FormatFirstError();
+  if (!first.empty()) L.push_back("Found: " + ToNarrow(first));
   std::wstring cpus = FormatErrorCpus(4);
   if (!cpus.empty()) L.push_back("Error CPUs: " + ToNarrow(cpus));
   const std::wstring whea = FormatWheaCounts();
@@ -364,6 +373,8 @@ static void PrintFinalResults(const CliOptions &options) {
               << " single-core jobs repeated on another core (" << v.relayMismatches << " differed)\n";
   std::cout << "Errors: " << (unsigned long long)g_App.errors.load() << " (CPU " << v.cpuErrors
             << ", RAM " << v.ramErrors << ", I/O " << v.ioErrors << ")\n";
+  const std::wstring first = FormatFirstError();
+  if (!first.empty()) std::cout << "Found: " << ToNarrow(first) << "\n";
   const std::wstring whea = FormatWheaCounts();
   if (!whea.empty())
     std::cout << "Hardware errors reported by Windows (WHEA): " << ToNarrow(whea)
@@ -454,6 +465,11 @@ static int RunStressCommand(const CliOptions &options, const CliEnvironment &env
   RemoveInterruptHandlers();
   if (WasInterrupted()) std::cout << "\nInterrupted. Stopping...\n";
   PrintFinalResults(options);
+  if (WorkersStuck()) {
+    std::cout << "A worker thread never stopped (see ShaderStress.log): its job loops forever, which "
+                 "points to an unstable CPU or RAM.\n";
+    ExitWithStuckWorkers((int)CliExitCode::HardwareErrors);
+  }
   if (WasInterrupted()) return (int)CliExitCode::Interrupted;
   if (options.mode == MODE_DECOMPRESS && !g_App.errors && !GetVerifyStats().decompPasses)
     return (int)CliExitCode::EnvironmentError;

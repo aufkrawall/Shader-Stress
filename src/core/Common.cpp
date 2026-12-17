@@ -1,5 +1,6 @@
 // Common.cpp - Global variable definitions and utility function implementations
 #include "core/Common.h"
+#include "workloads/Workloads.h"
 #include <cstdarg>
 
 #define APP_VERSION_WIDEN_INNER(x) L##x
@@ -393,21 +394,41 @@ GoldenInput GoldenInputFor(int type) {
   return GoldenInput{42, VERIFY_COMPLEXITY};
 }
 
+uint64_t KnownGoldenValue(int type) {
+#if (defined(__x86_64__) || defined(_M_X64)) && !defined(SIMV5_PROBE_PHASE)
+  constexpr bool defaultKernels = SYNTH_BUF_KIB == 512 && SYNTH_ROUNDS == 1 &&
+                                  SYNTH_BLOCKS_SSE2 == 300 && SYNTH_BLOCKS_AVX2 == 300;
+  switch (type) {
+  case WL_SCALAR: return defaultKernels ? 0x93b76b8c19837de7ull : 0;
+  case WL_AVX2: return defaultKernels ? 0x658323a86c4d6bbdull : 0;
+  case WL_SCALAR_SIM: return REALISTIC_V5_ACTIVE ? 0xe560917093a72630ull : 0;
+  default: return 0;
+  }
+#else
+  (void)type;
+  return 0;
+#endif
+}
+
 void InitGoldenValues() {
-  // Compute golden values for each workload type through the same entry point
-  // the workers use (one compiled body -> bit-identical results).
-  g_Golden.values[WL_SCALAR] = RunComputeWorkload(WL_SCALAR, 42, VERIFY_COMPLEXITY);
-  const GoldenInput sim = GoldenInputFor(WL_SCALAR_SIM);
-  g_Golden.values[WL_SCALAR_SIM] = RunComputeWorkload(WL_SCALAR_SIM, sim.seed, sim.complexity);
-  if (HasUsableAVX2())
-    g_Golden.values[WL_AVX2] = RunComputeWorkload(WL_AVX2, 42, VERIFY_COMPLEXITY);
-  if (HasUsableAVX512())
-    g_Golden.values[WL_AVX512] = RunComputeWorkload(WL_AVX512, 42, VERIFY_COMPLEXITY);
-  g_App.Log(L"Golden values: scalar " + FmtHex64(g_Golden.values[WL_SCALAR]) + L", sim " +
-            FmtHex64(g_Golden.values[WL_SCALAR_SIM]) + L" (seed " + FmtHex64(sim.seed) +
-            L", complexity " + std::to_wstring(sim.complexity) + L"), avx2 " +
-            FmtHex64(g_Golden.values[WL_AVX2]) + L", avx512 " +
-            FmtHex64(g_Golden.values[WL_AVX512]));
+  // Computed through the same entry point the workers use (one compiled body ->
+  // bit-identical results), then compared with the known values: a CPU that is
+  // already wrong here would otherwise set a wrong reference for the whole run.
+  g_Golden.startupFault.clear();
+  std::wstring line;
+  for (int type : {(int)WL_SCALAR, (int)WL_SCALAR_SIM, (int)WL_AVX2, (int)WL_AVX512}) {
+    if ((type == WL_AVX2 && !HasUsableAVX2()) || (type == WL_AVX512 && !HasUsableAVX512())) continue;
+    const GoldenInput in = GoldenInputFor(type);
+    const uint64_t got = RunComputeWorkload((WorkloadType)type, in.seed, in.complexity);
+    const uint64_t known = KnownGoldenValue(type);
+    g_Golden.values[type] = known ? known : got;
+    const std::wstring name = ToWide(WorkloadCliName(type));
+    line += (line.empty() ? L"" : L", ") + name + L" " + FmtHex64(got) + (known == got ? L" (known)" : L"");
+    if (known && got != known)
+      g_Golden.startupFault += (g_Golden.startupFault.empty() ? L"" : L", ") + name + L": expected " +
+                               FmtHex64(known) + L", got " + FmtHex64(got);
+  }
+  g_App.Log(L"Golden values: " + line);
 
   // Release fence: ensures all golden value writes are visible to any thread
   // that observes initialized == true (paired with acquire fence in RunCompilerLogic).

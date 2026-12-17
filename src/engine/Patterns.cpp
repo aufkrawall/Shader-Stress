@@ -7,6 +7,7 @@
 // paused in place or pulse-gated instead of aborted, so it is still verified.
 #include "engine/Scheduler.h"
 #include "engine/BenchProof.h"
+#include "core/RunJournal.h"
 #include "core/Topology.h"
 #include "engine/Verification.h"
 using namespace std::chrono_literals;
@@ -44,6 +45,13 @@ int SlotForReachableCore(int rank) {
     if (seen++ == rank) return slot;
   }
   return 0;
+}
+
+std::wstring DescribeSlot(int slot) {
+  const CpuTopology &t = GetTopology();
+  return DescribeLp(slot >= 0 && slot < (int)t.workerOrder.size()
+                        ? t.cpus[(size_t)t.workerOrder[(size_t)slot]].lp
+                        : -1);
 }
 
 struct PhaseSnap {
@@ -255,6 +263,12 @@ void DynamicLoop() {
     const PhaseSnap snap = Snap();
     bool ok = true;
     bool logged = false;
+    // Named before the load starts: the last entry on disk after a freeze.
+    auto Context = [&](int slot) {
+      RunContextSet(Fmt("loop %d, phase %d/%d (", loop + 1, pIdx + 1, DYNAMIC_PHASES) +
+                    DynamicPhaseName(pIdx + 1) + L")" + (slot >= 0 ? L", " + DescribeSlot(slot) : L""));
+    };
+    Context(-1);
     auto Start = [&](int cls, const wchar_t *load = nullptr) {
       SetIsa(cls);
       if (!logged)
@@ -321,13 +335,15 @@ void DynamicLoop() {
       Start(kIsaHeavy, kLightLoads);
       for (int window = loop; ok && elapsedMs() < dur; ++window) {
         const int endMs = elapsedMs() + 1000;
+        const int slot = RandomCoreSlot();
+        Context(slot);
         SetIsa(kIsaHeavy);
         SetWork(cpu, 0, false, false);
         ok = Sleep(Rand(200, 400));
         if (!ok) break;
         const LightLoad l = LightLoadFor(window, Rand(1, 2));
         SetIsa(LightLoadIsaClass(window));
-        SetWork(l.comps, l.decomp, false, false, RandomCoreSlot());
+        SetWork(l.comps, l.decomp, false, false, slot);
         ok = Sleep(std::max(0, endMs - elapsedMs()));
       }
       break;
@@ -336,7 +352,9 @@ void DynamicLoop() {
       for (int window = loop; ok && elapsedMs() < dur; ++window) {
         SetIsa(LightLoadIsaClass(window));
         const LightLoad l = LightLoadFor(window, 1);
-        SetWork(l.comps, l.decomp, false, false, RandomCoreSlot());
+        const int slot = RandomCoreSlot();
+        Context(slot);
+        SetWork(l.comps, l.decomp, false, false, slot);
         OnOff(20, 150, 20, 150, std::min(dur, elapsedMs() + 1000));
       }
       break;
@@ -351,6 +369,7 @@ void DynamicLoop() {
         // may be in the middle of a phase.
         SetIsa(SweepIsaClass(sweepStep, cores));
         const int slot = SlotForReachableCore((int)(sweepStep % (uint64_t)cores));
+        Context(slot);
         SetWork(1, 0, false, false, slot);
         ok = Sleep(computeMs);
         if (!ok) break;
@@ -425,15 +444,12 @@ void CoreCycleLoop() {
                  : L"ISA " + GetResolvedISAName(g_App.selectedWorkload.load()) + L" (fixed by user, constant)"));
   for (int rank = 0; g_App.running && g_App.mode == mode; rank = (rank + 1) % cores) {
     int slot = SlotForReachableCore(rank);
-    const CpuTopology &t = GetTopology();
-    int lp = (slot < (int)t.workerOrder.size())
-                 ? t.cpus[(size_t)t.workerOrder[(size_t)slot]].lp
-                 : -1;
     g_App.cycleCore = rank;
     g_App.cycleNextTick = GetTick() + (uint64_t)dwellSec * 1000;
     g_App.currentPhase = rank + 1;
     g_App.Log(L"Core cycle: core " + std::to_wstring(rank + 1) + L"/" +
-              std::to_wstring(cores) + L" -> " + DescribeLp(lp));
+              std::to_wstring(cores) + L" -> " + DescribeSlot(slot));
+    RunContextSet(Fmt("loop %d, core %d/%d, ", g_App.loops.load() + 1, rank + 1, cores) + DescribeSlot(slot));
     const PhaseSnap snap = Snap();
     const uint64_t visitTick = GetTick();
     const auto visitStart = std::chrono::steady_clock::now();

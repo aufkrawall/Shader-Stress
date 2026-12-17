@@ -8,8 +8,19 @@
 WorkerRole WaitForRole(int workerIdx, const Worker &w, uint32_t *admittedGen);
 // Starts one thread per g_Workers slot (idempotent).
 void StartWorkerThreads();
-// Terminates, wakes and joins all worker threads (and aux testers).
+// Terminates, wakes and joins all worker threads (and aux testers). A worker
+// that does not return (its job loops forever on corrupted data) is reported
+// and left behind instead of blocking the caller; see WorkersStuck.
 void StopWorkerPool();
+// Watchdog checks (250 ms each) without progress that count as a stalled
+// worker, and the same time as the limit for leaving after a stop request.
+int StallChecks();
+// Last action of a worker thread.
+void ReportWorkerStopped(Worker &w);
+// True once a worker had to be left behind. Its memory must stay valid, so no
+// new pool may start and the process has to end with ExitWithStuckWorkers.
+bool WorkersStuck();
+[[noreturn]] void ExitWithStuckWorkers(int exitCode);
 void WaitForAssignmentChange(const Worker &worker, uint32_t generation);
 
 // Interruptible pacing sleep for load patterns; returns false when the

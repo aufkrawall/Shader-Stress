@@ -18,6 +18,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -184,6 +185,8 @@ INVALID_ARGS = [
     (["--mode", "steady", "--duration", "1", "--io-path", os.path.join(PROJECT_ROOT, "no-such-dir-5e1f")],
      2, None, "--io-path missing directory"),
     (["--mode", "steady", "--duration", "1", "--io-path"], 2, None, "--io-path missing value"),
+    (["--stop-on-error"], 2, None, "--stop-on-error without action"),
+    (["--mode", "steady", "--duration", "1", "--test-fault", "x"], 2, None, "--test-fault unknown kind"),
     (["--io-readonly"], 2, None, "--io-readonly without action"),
     (["--repro", "1", "10", "--io-readonly"], 2, None, "--repro + --io-readonly"),
     (["--mode", "benchmark", "--duration", "60"], 2, None, "benchmark with custom duration"),
@@ -892,6 +895,59 @@ def test_smoke_corecycle(b):
           "corecycle repeats each core's jobs on the next core", out)
 
 
+def test_smoke_injected_faults(b):
+    """Faults that never show up as a compared result: the run must name the
+    load and the job, stop by itself and leave a clear exit code."""
+    base = ["--mode", "steady", "--duration", "20", "--no-ram", "--no-io", "--no-decompress"] + LIGHT
+    log_path = Path(WORK_DIR, "ShaderStress.log")
+    start = time.monotonic()
+    ret, out, err = run(b, base + ["--stop-on-error", "--test-fault", "wrong", "--isa", "scalar"])
+    log = log_path.read_text(encoding="utf-8", errors="replace")
+    check(ret == 5 and "first error after " in out and "during Steady" in out and
+          time.monotonic() - start < 15 and re.search(r"CPU ERROR: result mismatch .*\[during Steady", log),
+          "a wrong result ends the run with --stop-on-error; time and load are reported", out + err)
+    start = time.monotonic()
+    ret, out, err = run(b, base + ["--stop-on-error", "--test-fault", "hang", "--isa", "scalar"])
+    log = log_path.read_text(encoding="utf-8", errors="replace")
+    check(ret == 5 and "never stopped" in out and "made no progress for" in log and "left behind" in log and
+          time.monotonic() - start < 18,
+          "a job that never ends is reported and does not block the end of the run",
+          out + err + log[-1500:])
+    for old in glob.glob(os.path.join(WORK_DIR, "Crash_*")):
+        shutil.rmtree(old, ignore_errors=True)
+    ret, out, err = run(b, base + ["--test-fault", "crash", "--isa", "scalar"])
+    reports = glob.glob(os.path.join(WORK_DIR, "Crash_*", "crash_info.txt"))
+    info = Path(reports[0]).read_text(encoding="utf-8", errors="replace") if reports else err
+    dump_ok = not IS_WINDOWS or (reports and os.path.getsize(reports[0].replace("crash_info.txt", "crash.dmp")) > 0)
+    check(ret == (6 if IS_WINDOWS else 128 + 11) and "During: Steady" in info and "unstable CPU or RAM" in info and
+          "--isa scalar" in info and dump_ok,
+          "a crashed worker leaves a report with load, CPU, job and what it means",
+          f"exit {ret}: " + out + err + info)
+    journal = Path(WORK_DIR, "ShaderStress-running.txt")
+    check(not journal.exists(), "stopped and crashed runs leave no unfinished-run record")
+
+
+def test_smoke_unfinished_run(b):
+    """A run ended from outside (freeze, reboot, kill) is reported at the next start."""
+    exe = os.path.join(os.path.dirname(b), "ShaderStress.exe") if IS_WINDOWS else b
+    journal = Path(WORK_DIR, "ShaderStress-running.txt")
+    env = dict(os.environ, SHADERSTRESS_CLI_LAUNCHER="1")
+    p = subprocess.Popen([exe, "--mode", "steady", "--duration", "30", "--no-ram", "--no-io", "--isa", "scalar"] +
+                         LIGHT, cwd=WORK_DIR, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        while p.poll() is None and not journal.exists():  # readiness signal: the record itself
+            time.sleep(0.05)
+        _, other, _ = run(b, ["--repro", "1", "1", "--isa", "scalar"])
+    finally:
+        p.kill()
+        p.wait()
+    check("never stopped" not in other, "a running instance is not mistaken for an unfinished run", other)
+    ret, out, _ = run(b, ["--repro", "1", "1", "--isa", "scalar"])
+    check(ret == 0 and "last run was never stopped: the program ended" in out and "during: Steady" in out and
+          not journal.exists() and Path(WORK_DIR, "ShaderStress-previous.log").exists(),
+          "a killed run is reported once at the next start and its log is kept", out)
+
+
 def test_smoke_no_ram_no_io(b):
     out = _smoke(b, "steady with --no-ram --no-io", ["--mode", "steady", "--duration", "2",
                                                      "--no-ram", "--no-io"])
@@ -1169,6 +1225,8 @@ STRESS_TESTS = [
     test_smoke_io_path_readonly,
     test_smoke_dynamic,
     test_smoke_corecycle,
+    test_smoke_injected_faults,
+    test_smoke_unfinished_run,
     test_smoke_no_ram_no_io,
     test_smoke_compute_only,
     test_smoke_benchmark_proof,

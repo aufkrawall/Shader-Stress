@@ -126,7 +126,7 @@ void ResetVerification();
 
 enum class ErrorSource { Cpu, Ram, Io };
 // Records a detected hardware error (increments g_App.errors, per-source and
-// per-logical-CPU counters) and logs `detail`.
+// per-logical-CPU counters) and logs `detail` with the load it happened under.
 void ReportHardwareError(ErrorSource src, int lp, const std::wstring &detail);
 // Adds `count` errors without logging (bulk counts after detailed reports).
 void AddHardwareErrors(ErrorSource src, int lp, uint64_t count);
@@ -156,6 +156,7 @@ struct VerifyStats {
   uint64_t ramBytesVerified = 0;
   uint64_t ioBytesVerified = 0;
   uint64_t computeAborted = 0;  // compute jobs preempted before completion (never verified)
+  uint64_t firstErrorMs = 0;    // run time of the first error, 0 = none
 };
 VerifyStats GetVerifyStats();
 void CountGoldenCheck(bool failed);
@@ -168,3 +169,5 @@ void CountComputeAborted();
 
 // "CPU 3 (core 1) x2, CPU 9 (core 4) x1" or empty if no CPU errors.
 std::wstring FormatErrorCpus(size_t maxEntries = 6);
+// "first error after 83.0 s during Dynamic, phase 9/16 (...)", empty without errors.
+std::wstring FormatFirstError();

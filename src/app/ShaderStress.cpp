@@ -4,6 +4,7 @@
 // Linux/macOS: CLI with optional terminal auto-spawn for the interactive wizard.
 #include "app/Cli.h"
 #include "app/TerminalUtils.h"
+#include "engine/Scheduler.h"
 
 #ifdef PLATFORM_WINDOWS
 #include <fcntl.h>
@@ -192,6 +193,7 @@ int RunWindowsGui() {
   }
   CleanupGDI();
   CleanupWorkers();
+  if (WorkersStuck()) ExitWithStuckWorkers((int)CliExitCode::HardwareErrors);
   return 0;
 }
 #endif

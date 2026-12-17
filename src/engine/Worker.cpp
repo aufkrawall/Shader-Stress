@@ -13,20 +13,11 @@
 #include <bit>
 
 namespace {
-std::wstring IsaCliName(WorkloadType t) {
-  switch (t) {
-  case WL_AVX512: return L"avx512";
-  case WL_AVX2: return L"avx2";
-  case WL_SCALAR_SIM: return L"scalar-sim";
-  default: return L"scalar";
-  }
-}
-
 std::wstring JobLabel(WorkloadType type, uint64_t seed, int complexity) {
   return L"[" + GetResolvedISAName(type) + L"] seed " + std::to_wstring(seed) +
          L" complexity " + std::to_wstring(complexity) + L" (repro: --repro " +
          std::to_wstring(seed) + L" " + std::to_wstring(complexity) +
-         L" --isa " + IsaCliName(type) + L")";
+         L" --isa " + ToWide(WorkloadCliName(type)) + L")";
 }
 
 // Two executions of the same job disagreed: re-run it on this core to find
@@ -115,6 +106,15 @@ bool RunRelayCheck(Worker &w, WorkloadType type, int lp) {
 
 } // namespace
 
+std::wstring DescribeWorkerJob(const Worker &w) {
+  const int type = w.jobWorkload.load();
+  const uint64_t seed = w.jobSeed.load();
+  const int complexity = w.jobComplexity.load();
+  if (type >= WL_SCALAR && type < JOB_WORKLOAD_DECOMPRESS)
+    return JobLabel((WorkloadType)type, seed, complexity);
+  return ToWide(WorkloadCliName(type)) + L" seed " + std::to_wstring(seed);
+}
+
 uint64_t GoldenInterval(int mode, int activeComputeWorkers, int type) {
   uint64_t jobs;
   switch (mode) {
@@ -136,6 +136,20 @@ uint64_t GoldenInterval(int mode, int activeComputeWorkers, int type) {
 
 namespace {
 
+// --test-fault: one fault in the first compute job that finishes.
+void InjectTestFault(uint64_t &result) {
+  static std::atomic<bool> done{false};
+  if (done.exchange(true)) return;
+  g_App.Log(L"Test fault injected (--test-fault)");
+  switch (g_RunOpts.testFault) {
+  case TestFault::Crash: *reinterpret_cast<volatile int *>((uintptr_t)0x10) = 1; break;
+  case TestFault::Hang:
+    for (;;) std::this_thread::sleep_for(std::chrono::milliseconds(50)); // never polls for a stop
+  case TestFault::WrongResult: result ^= 1; break;
+  case TestFault::None: break;
+  }
+}
+
 void RunComputeJob(int idx, Worker &w, int lp) {
   // Revoked admission: take no job from the stream (its partner would wait).
   if (!JobAdmitted()) return;
@@ -145,12 +159,14 @@ void RunComputeJob(int idx, Worker &w, int lp) {
       mode, MaxJobComplexity(mode, g_App.activeCompilers.load(std::memory_order_relaxed)));
 
   BeginJob(type, spec.seed, spec.complexity);
-  const uint64_t result = RunComputeWorkload(type, spec.seed, spec.complexity);
+  uint64_t result = RunComputeWorkload(type, spec.seed, spec.complexity);
   if (CurrentJob().stopped || g_App.quit.load(std::memory_order_relaxed)) {
     CountComputeAborted();
     GlobalPairTable().Cancel(spec); // the partner's result can never be compared
     return; // partial result: neither counted nor verified
   }
+  if (g_RunOpts.testFault != TestFault::None) [[unlikely]]
+    InjectTestFault(result);
 
   w.localShaders.fetch_add(1, std::memory_order_relaxed);
   const uint64_t count = ++w.streamJobs; // golden cadence: cross-core repeats do not shift it
@@ -303,7 +319,7 @@ void WorkerThread(int idx) {
   ctx.worker = idx;
   ctx.lp = lp;
   ctx.preemptible = true;
-  w.state.store(WorkerState::Running, std::memory_order_release);
+  ctx.slot = &w;
 
   uint64_t decompDatasets = 0;
   while (true) {
@@ -336,7 +352,7 @@ void WorkerThread(int idx) {
     }
     default: RunDecompJob(idx, lp, decompDatasets); break;
     }
-    w.lastTick = GetTick();
   }
-  w.state.store(WorkerState::Stopped, std::memory_order_release);
+  ctx.slot = nullptr;
+  ReportWorkerStopped(w);
 }

@@ -353,6 +353,10 @@ extern CpuFeatures g_Cpu;
 extern bool g_ForceNoAVX512;
 extern bool g_ForceNoAVX2;
 
+// Faults injected once into a run by the regression tests: the first compute
+// worker crashes, never returns from a job, or computes one wrong result.
+enum class TestFault { None, Crash, Hang, WrongResult };
+
 // Options that shape a stress run (CLI flags; GUI uses defaults).
 struct RunOptions {
   int threadLimit = 0;          // 0 = all logical CPUs allowed by the affinity mask
@@ -368,6 +372,8 @@ struct RunOptions {
   bool ioReadOnly = false;      // --io-readonly: no rewrites of the I/O tester file
   int coreCycleDwellSec = CORE_CYCLE_DEFAULT_DWELL_SEC;
   bool powerWindow = false;     // --power-window: no score, no result file
+  bool stopOnError = false;     // --stop-on-error: end the run at the first error
+  TestFault testFault = TestFault::None; // --test-fault (regression tests only)
 };
 extern RunOptions g_RunOpts;
 
@@ -633,12 +639,16 @@ void ShutdownPowerMeasurement();
 
 struct GoldenValues {
   uint64_t values[5] = {}; // indexed by WorkloadType (0=auto unused, 1-4)
+  std::wstring startupFault; // start-up results that differed from the known ones
   std::atomic<bool> initialized{false};
 };
 extern GoldenValues g_Golden;
 // Returns the canonical StressConfig used for golden value computation and verification.
 StressConfig GetVerifyConfig();
 void InitGoldenValues();
+// Known golden value of a workload type in the default build, 0 = none (other
+// architectures, AVX-512, tuning builds): those rely on the start-up result.
+uint64_t KnownGoldenValue(int type);
 // Golden-value input of a workload type (see SIM_GOLDEN_SEED).
 GoldenInput GoldenInputFor(int type);
 
@@ -662,7 +672,10 @@ struct alignas(64) Worker {
   std::atomic<bool> terminate{false};
   std::atomic<uint64_t> localShaders{0};
   uint64_t streamJobs = 0; // job-stream jobs finished (golden cadence; worker thread only)
-  std::atomic<uint64_t> lastTick{0};
+  std::atomic<uint64_t> beats{0}; // stop checks so far: progress (StallDetector.h)
+  // Current job, for reports about this worker from other threads.
+  std::atomic<uint64_t> jobSeed{0};
+  std::atomic<int> jobWorkload{0}, jobComplexity{0};
   std::atomic<WorkerState> state{WorkerState::Idle};
   std::atomic<int> lp{-1};   // logical CPU this worker is pinned to (-1 = unpinned)
   // alignas(64) pads the struct to exactly 64 bytes (one cache line).

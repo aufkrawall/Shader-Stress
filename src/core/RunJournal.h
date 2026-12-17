@@ -1,0 +1,44 @@
+// RunJournal.h - What the run is doing right now, in memory (error messages,
+// crash reports) and in a small file on disk that survives a freeze or reboot.
+//
+// The file exists only while a run is active and is written through to the
+// drive whenever the load changes. A file left behind means the last run was
+// not stopped: the next start says so and names the load and CPU of its last
+// entry. The running program keeps the file locked, so a second instance in
+// the same folder never mistakes it for a leftover.
+#pragma once
+#include "core/Common.h"
+
+struct JournalRecord {
+  std::wstring load;       // e.g. "Dynamic, phase 9/16 (...), CPU 6 (core 3, SMT 0)"
+  uint64_t elapsedSec = 0; // time into the run at the last entry
+  uint64_t errors = 0;     // errors counted by then
+  uint64_t epochSec = 0;   // wall clock of the last entry
+};
+
+// One line of text per field, padded to a fixed size (one drive sector), so an
+// entry replaces the previous one with a single write. Pure (unit tested).
+constexpr size_t JOURNAL_BYTES = 512;
+std::string FormatJournal(const JournalRecord &r);
+std::optional<JournalRecord> ParseJournal(const std::string &text);
+// Notice for a record left behind; `bootEpochSec` = when the system started
+// (0 = unknown). Pure (unit tested).
+std::wstring DescribeUnfinishedRun(const JournalRecord &r, uint64_t bootEpochSec);
+
+// Program start, before the log file is opened: picks up the file of a run that
+// was never stopped. Its log is kept as ShaderStress-previous.log.
+void JournalCheckPreviousRun();
+// Notice about that run; empty when there is none or a new run was started.
+std::wstring PreviousRunNotice();
+
+// Run start / end (idempotent). Between them every RunContextSet is on disk.
+void JournalBegin();
+void JournalEnd();
+
+// The current load in words. `detail` (phase, core) is prefixed with the mode.
+void RunContextSet(const std::wstring &detail);
+std::wstring RunContextText();
+// Same as UTF-8 in a static buffer (crash path: no locks, no allocation).
+const char *RunContextForCrash();
+// Crash path: the crash report replaces the notice at the next start.
+void JournalDropForCrash();

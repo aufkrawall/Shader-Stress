@@ -1,6 +1,7 @@
 // CliArgs.cpp - Command-line parsing, help text and interactive wizard
 #include "app/Cli.h"
 #include "engine/AuxStress.h"
+#include "engine/Scheduler.h"
 #include <charconv>
 #include <cwctype>
 #include <limits>
@@ -121,7 +122,7 @@ void PrintCliHelp() {
 #endif
   std::cout
       << "\nModes:\n"
-      << "  dynamic     16 rotating load patterns: full load, transients, square waves,\n"
+      << "  dynamic     " << DYNAMIC_PHASES << " rotating load patterns: full load, transients, square waves,\n"
       << "              ramps, RAM/IO mixes and a single-core boost sweep (default).\n"
       << "  steady      Constant full load: compute + decompression + RAM + I/O testers.\n"
       << "  decompress  Verified decompression on all selected workers (default 15 s).\n"
@@ -140,6 +141,8 @@ void PrintCliHelp() {
       << "  --benchmark              Shortcut for --mode benchmark (180 s, defaults to scalar-sim).\n"
       << "  --challenge <token>      Benchmark: derive the job stream from a leaderboard challenge.\n"
       << "  --bench-window <sec>     Benchmark: score only 1-180 s (testing; result is incomplete).\n"
+      << "  --stop-on-error          End the run at the first error (exit 5); the results show when\n"
+      << "                           and under which load it was found.\n"
       << "  --threads <n>            Use at most N worker threads (fastest cores first).\n"
       << "  --dwell <sec>            Core-cycle time per core (default 60).\n"
       << "  --no-ram                 Never run the RAM tester.\n"
@@ -158,6 +161,7 @@ void PrintCliHelp() {
       << "  --repro <seed> <complexity>\n"
       << "                           Run one job twice and compare (exit 5 on mismatch).\n"
       << "  --self-test              Run the built-in unit tests (fast, no stress).\n"
+      << "  --test-fault <kind>      Internal: inject a crash, hang or wrong result into a run.\n"
       << "  --hash-roundtrip         Internal: verify hash encode/decode roundtrip.\n"
       << "  --perf-stats             Single-thread cost and health of every kernel.\n"
       << "  --no-avx512              Disable AVX-512 use.\n"
@@ -174,7 +178,8 @@ void PrintCliHelp() {
             << "  2   Invalid arguments\n"
             << "  3   Environment/setup problem\n"
             << "  4   Hash or result verification failed\n"
-            << "  5   Hardware errors detected (CPU, RAM or I/O verification failed)\n"
+            << "  5   Hardware errors detected (wrong CPU, RAM or I/O data, or a stalled worker)\n"
+            << "  6   Crashed; report in Crash_* (Windows; other systems: 128 + signal)\n"
             << "  130 Interrupted by Ctrl+C or a termination signal\n";
   std::cout << "\nExamples:\n"
             << "  " << inv << " --wizard\n"
@@ -204,6 +209,18 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
     if (lowered == L"--no-io") { o.run.noIo = true; o.hasRunTuning = true; continue; }
     if (lowered == L"--io-readonly") { o.run.ioReadOnly = true; o.hasRunTuning = true; continue; }
     if (lowered == L"--no-decompress") { o.run.noDecomp = true; o.hasRunTuning = true; continue; }
+    if (lowered == L"--stop-on-error") { o.run.stopOnError = true; o.hasRunTuning = true; continue; }
+    if (lowered == L"--test-fault") {
+      const std::wstring kind = i + 1 < args.size() ? ToLowerCopy(args[++i]) : std::wstring();
+      o.run.testFault = kind == L"crash"  ? TestFault::Crash
+                        : kind == L"hang"  ? TestFault::Hang
+                        : kind == L"wrong" ? TestFault::WrongResult
+                                           : TestFault::None;
+      if (o.run.testFault == TestFault::None)
+        AddError(result.errors, L"--test-fault requires crash, hang or wrong.");
+      o.hasRunTuning = true;
+      continue;
+    }
     if (lowered == L"--hash-roundtrip") { o.hashRoundtripRequested = true; continue; }
     if (lowered == L"--self-test") { o.selfTestRequested = true; continue; }
     if (lowered == L"--perf-stats") { o.perfStatsRequested = true; o.runRequested = true; continue; }
@@ -421,7 +438,7 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
       (o.verifyRequested || o.reproRequested || o.forceWizard || o.runRequested || o.hasMode ||
        o.hasIsa || o.selfTestRequested || o.hashRoundtripRequested || o.noAvx512 || o.noAvx2 ||
        o.run.noRam || o.run.noIo || o.run.noDecomp || o.run.ramBytes || o.run.ioReadOnly || o.run.ioDepth ||
-       !o.run.ioDir.empty())) {
+       !o.run.ioDir.empty() || o.run.stopOnError || o.run.testFault != TestFault::None)) {
     AddError(result.errors, L"--verify-result only combines with --threads and --quiet.");
   }
   if (o.verifyRequested && o.reproRequested)

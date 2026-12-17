@@ -1,7 +1,9 @@
 // Platform.cpp - Cross-platform helpers: power requests, FPU mode, crash handlers
 #include "core/Common.h"
+#include "core/RunJournal.h"
 #include "workloads/Workloads.h"
 #include <csignal>
+#include <exception>
 
 #ifdef PLATFORM_LINUX
 #ifndef _GNU_SOURCE
@@ -85,17 +87,6 @@ void SetFpuFlushMode() {
   // ARM64: denormal handling is configured globally and NEON never traps.
 }
 
-// ---------------------------------------------------------------------------
-// Crash handling. Everything below must stay allocation-free on the crash path.
-// ---------------------------------------------------------------------------
-namespace {
-#ifdef PLATFORM_WINDOWS
-wchar_t s_cleanupFileW[MAX_PATH * 2] = {};
-#else
-char s_cleanupFileA[4096] = {};
-#endif
-std::atomic<bool> s_crashing{false};
-
 const char *WorkloadCliName(int workload) {
   switch (workload) {
   case WL_SCALAR: return "scalar";
@@ -110,17 +101,38 @@ const char *WorkloadCliName(int workload) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Crash handling. Everything below must stay allocation-free on the crash path.
+// ---------------------------------------------------------------------------
+namespace {
+#ifdef PLATFORM_WINDOWS
+wchar_t s_cleanupFileW[MAX_PATH * 2] = {};
+#else
+char s_cleanupFileA[4096] = {};
+#endif
+std::atomic<bool> s_crashing{false};
+#ifdef PLATFORM_WINDOWS
+constexpr UINT kCrashExitCode = 6; // CliExitCode::Crashed
+#endif
+
 // Formats the crashing thread's job context into `buf`.
 int FormatJobContext(char *buf, size_t cap) {
   const JobContext &ctx = CurrentJob();
   const char *wl = WorkloadCliName(ctx.workload);
   int n = snprintf(buf, cap,
-                   "Thread: worker %d, logical CPU %d\nWorkload: %s\nSeed: %llu\nComplexity: %d\n",
-                   ctx.worker, ctx.lp, wl, (unsigned long long)ctx.seed, ctx.complexity);
+                   "During: %s\nThread: worker %d, logical CPU %d\nWorkload: %s\nSeed: %llu\nComplexity: %d\n",
+                   RunContextForCrash(), ctx.worker, ctx.lp, wl, (unsigned long long)ctx.seed,
+                   ctx.complexity);
   if (n > 0 && (size_t)n < cap && ctx.workload >= WL_SCALAR && ctx.workload <= WL_SCALAR_SIM) {
     n += snprintf(buf + n, cap - (size_t)n, "Repro: --repro %llu %d --isa %s\n",
                   (unsigned long long)ctx.seed, ctx.complexity, wl);
   }
+  if (n > 0 && (size_t)n < cap && ctx.worker >= 0)
+    n += snprintf(buf + n, cap - (size_t)n,
+                  "\nA stress worker crashed. A stable system should get through this test: the usual\n"
+                  "cause is an unstable CPU or RAM (undervolt, overclock, memory settings, worn CPU).\n"
+                  "Test the logical CPU above with Core Cycle. If the same repro line crashes at stock\n"
+                  "settings too, it is a bug in ShaderStress.\n");
   return n;
 }
 } // namespace
@@ -139,8 +151,15 @@ void SetCrashCleanupFile(const std::wstring &path) {
 
 #ifdef PLATFORM_WINDOWS
 static LONG WINAPI CrashFilter(EXCEPTION_POINTERS *ep) {
-  if (s_crashing.exchange(true))
-    return EXCEPTION_EXECUTE_HANDLER; // another thread is already reporting
+  static std::atomic<DWORD> reporter{0};
+  if (s_crashing.exchange(true)) {
+    // On unstable hardware several workers crash within moments. Ending the
+    // process here would cut off the report of the first one, so wait for it;
+    // only a crash inside the reporting itself ends the process at once.
+    if (reporter.load() != GetCurrentThreadId()) Sleep(INFINITE);
+    TerminateProcess(GetCurrentProcess(), kCrashExitCode);
+  }
+  reporter = GetCurrentThreadId();
   SYSTEMTIME st;
   GetLocalTime(&st);
   const JobContext &ctx = CurrentJob();
@@ -210,6 +229,8 @@ static LONG WINAPI CrashFilter(EXCEPTION_POINTERS *ep) {
   }
   if (s_cleanupFileW[0]) DeleteFileW(s_cleanupFileW);
 
+  JournalDropForCrash(); // the crash is reported here, not at the next start
+
   // Best effort: also record in ShaderStress.log (may fail if the crash
   // happened while the log lock was held).
   g_App.quit = true;
@@ -221,11 +242,21 @@ static LONG WINAPI CrashFilter(EXCEPTION_POINTERS *ep) {
     }
     g_App.logMtx.unlock();
   }
+  if (g_MainWindow) { // the GUI would otherwise just disappear
+    char text[2400];
+    snprintf(text, sizeof(text), "%s\nReport: folder %s", info, dir);
+    MessageBoxA(nullptr, text, "ShaderStress crashed", MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
+  }
+  TerminateProcess(GetCurrentProcess(), kCrashExitCode);
   return EXCEPTION_EXECUTE_HANDLER;
 }
 
 void InstallCrashHandlers() {
   SetUnhandledExceptionFilter(CrashFilter);
+  std::set_terminate([] { // uncaught C++ exception: same report instead of a silent abort
+    CrashFilter(nullptr);
+    std::abort();
+  });
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
 }
 #else
@@ -250,6 +281,7 @@ static void CrashSignalHandler(int sig) {
     (void)w;
   }
   if (s_cleanupFileA[0]) unlink(s_cleanupFileA);
+  JournalDropForCrash();
   _exit(128 + sig);
 }
 

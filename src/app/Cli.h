@@ -9,6 +9,7 @@ enum class CliExitCode : int {
   EnvironmentError = 3,
   VerificationFailed = 4,
   HardwareErrors = 5,
+  Crashed = 6, // Windows (Platform.cpp); 128 + signal elsewhere
   Interrupted = 130,
 };
 

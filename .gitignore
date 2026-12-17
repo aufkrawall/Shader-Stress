@@ -22,6 +22,7 @@ vendor/lhm/SHA256SUMS.txt
 # Runtime artifacts
 *.log
 Crash_*/
+ShaderStress-running.txt
 
 # Compiled resource files
 *.res

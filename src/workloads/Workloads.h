@@ -105,6 +105,7 @@ struct JobContext {
   uint64_t pulsePeriod = 0;   // dynamic pulse pattern (PulseNow ticks), 0 = off
   uint64_t pulseOn = 0;
   uint64_t pulseEpoch = 0;
+  Worker *slot = nullptr;     // pool workers: progress and job shown to other threads
 };
 // True while `now` lies in the on-window of a synchronized duty cycle.
 inline bool PulseOnWindow(uint64_t now, uint64_t epoch, uint64_t period, uint64_t on) {
@@ -116,6 +117,10 @@ constexpr int JOB_WORKLOAD_IO = 102;
 constexpr int JOB_WORKLOAD_STREAM = 103; // stream slot: decompression + async verified reads
 
 JobContext &CurrentJob();
+// Name of a WorkloadType (as for --isa) or JOB_WORKLOAD_* value.
+const char *WorkloadCliName(int workload);
+// Current job of a pool worker in words, for reports from other threads.
+std::wstring DescribeWorkerJob(const Worker &w);
 
 // True when the current job must stop: global quit, or (for preemptible
 // worker jobs) the work assignment changed so this worker's role differs.

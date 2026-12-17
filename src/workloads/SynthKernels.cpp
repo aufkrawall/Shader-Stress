@@ -55,6 +55,11 @@ void BeginJob(int workload, uint64_t seed, int complexity) {
   ctx.workload = workload;
   ctx.seed = seed;
   ctx.complexity = complexity;
+  if (Worker *w = ctx.slot) {
+    w->jobWorkload.store(workload, std::memory_order_relaxed);
+    w->jobSeed.store(seed, std::memory_order_relaxed);
+    w->jobComplexity.store(complexity, std::memory_order_relaxed);
+  }
   JobAdmitted(); // sets ctx.stopped when the admission was revoked
 }
 
@@ -117,6 +122,8 @@ bool PulseGate(JobContext &ctx) {
 
 bool StopRequested() {
   JobContext &ctx = CurrentJob();
+  if (Worker *w = ctx.slot) // only this thread writes it: no locked increment
+    w->beats.store(w->beats.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
   if (ctx.stopped) [[unlikely]]
     return true;
   if (g_App.quit.load(std::memory_order_relaxed)) [[unlikely]] {

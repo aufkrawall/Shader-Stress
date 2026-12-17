@@ -6,6 +6,8 @@ Target version: 3.6.0 (`VERSION`).
 
 ### Fixed
 
+- **Reference results were taken from the CPU under test.** The golden values were computed at program start, so a CPU that was already wrong at that moment set a wrong reference. They are now compared with built-in values (x64 SSE2, AVX2 and compiler sim); a difference counts as a CPU error.
+- **Crash reports could be cut off** when several workers crashed at almost the same time: the second crash ended the program while the report of the first was still being written.
 - **Dynamic mode: oversized jobs could use up a core's turn in the single-core phases.** Job sizes vary like real shaders, and a rare very large one could outlast the time a core gets and end unchecked. Jobs are now limited in size while only one or two threads compute, so every core finishes several checked jobs per turn (a simulation of the job mix puts the compute time lost this way at 2-4% instead of 8-14%).
 - **RAM testers got less memory the later they started.** Each measured the free memory itself after the earlier ones had taken theirs, so Steady mode on a 32-thread CPU tested about 54% instead of 70% of it. The size is now fixed once at the start of a run, also when the mode is switched during a run.
 - **Steady mode only tested RAM from the last cores** as well, for the whole run. Its testers are now spread over the CPU: over both CCDs, and over P- and E-cores on hybrid CPUs. They stay where they are during a run, so the load remains constant.
@@ -58,6 +60,10 @@ Target version: 3.6.0 (`VERSION`).
 
 ### New
 
+- **A freeze or sudden restart during a test is reported at the next start:** the program says that the last run was never stopped, how long it ran, and which load and CPU were active at the last entry. Its log is kept as `ShaderStress-previous.log`. While a test runs, a 512-byte file (`ShaderStress-running.txt`) next to the log is updated whenever the load changes; stopping the test removes it.
+- **A crash now explains itself:** the GUI shows a message instead of just disappearing, and the report names the load, the logical CPU and the job, with a note on what a crashed worker usually means (unstable CPU or RAM). On Windows the CLI exits with code 6.
+- **Workers that never finish a job are detected.** A hardware fault can turn a loop endless; nothing compared its result then, and the program could not be stopped. After 30 seconds without progress this counts as a CPU error naming the core and the job, and the program still ends normally.
+- **Every error says during which load it happened,** and the results show how long it took to find the first one. `--stop-on-error` ends a CLI run at that point, to compare how fast different tests or settings expose a fault.
 - **Hardware errors that Windows reports itself (WHEA) are logged and shown** on Windows: corrected CPU, memory and PCIe errors leave every result right, so the checks cannot see them, but they are often the first sign of an unstable fabric, cache or memory setting. The live views and final results show the number, the log has the CPU (APIC ID), bank and status. They do not count as errors and do not change the exit code, because some PCIe devices report them on healthy systems.
 - **Dynamic mode has a RAM phase:** right after the hottest phases, one RAM tester runs on every fast core for 8 seconds, enough to load the memory controller fully. Before, at most 2 testers ran on a 16-thread CPU, always next to other work. One loop now has 15 phases and takes 2 minutes.
 - **Dynamic mode drops from hot all-core load to one or two cores at maximum boost,** about once a second in its light-load phase, like the end of a shader-compile queue. The phase used to start from silicon that had already cooled down.

@@ -1,5 +1,6 @@
 // Verification.cpp - Redundant job verification and hardware-error accounting
 #include "engine/Verification.h"
+#include "core/RunJournal.h"
 #include "core/Topology.h"
 #include "core/WheaMonitor.h"
 #include "engine/BenchProof.h"
@@ -17,6 +18,10 @@ std::atomic<uint64_t> s_decompBuildNs{0}, s_decompCopyNs{0}, s_decompDecodeNs{0}
 std::atomic<uint64_t> s_cpuErrors{0}, s_ramErrors{0}, s_ioErrors{0};
 std::atomic<uint64_t> s_ramBytes{0}, s_ioBytes{0};
 std::atomic<uint64_t> s_computeAborted{0};
+
+std::atomic<uint64_t> s_runStartTick{0}, s_firstErrorMs{0};
+std::mutex s_firstErrorMtx;
+std::wstring s_firstErrorContext;
 
 std::mutex s_lpErrMtx;
 std::map<int, uint64_t> s_lpErrors; // lp -> count (lp -1 = unknown)
@@ -237,16 +242,32 @@ void ResetVerification() {
   s_ramBytes = 0;
   s_ioBytes = 0;
   s_computeAborted = 0;
+  s_runStartTick = GetTick();
+  {
+    std::lock_guard<std::mutex> lk(s_firstErrorMtx);
+    s_firstErrorMs = 0;
+    s_firstErrorContext.clear();
+  }
   {
     std::lock_guard<std::mutex> lk(s_lpErrMtx);
     s_lpErrors.clear();
   }
   g_App.Log(L"Verification reset: run seed " + FmtHex64(GlobalJobStream().RunSeed()));
+  if (!g_Golden.startupFault.empty())
+    ReportHardwareError(ErrorSource::Cpu, -1,
+                        L"reference jobs at program start gave wrong results (" + g_Golden.startupFault + L")");
 }
 
 void AddHardwareErrors(ErrorSource src, int lp, uint64_t count) {
   if (count == 0) return;
   g_App.errors.fetch_add(count, std::memory_order_relaxed);
+  if (!s_firstErrorMs.load(std::memory_order_relaxed)) {
+    std::lock_guard<std::mutex> lk(s_firstErrorMtx);
+    if (!s_firstErrorMs.load()) {
+      s_firstErrorContext = RunContextText();
+      s_firstErrorMs = std::max<uint64_t>(1, GetTick() - s_runStartTick.load());
+    }
+  }
   switch (src) {
   case ErrorSource::Cpu:
     s_cpuErrors.fetch_add(count, std::memory_order_relaxed);
@@ -274,7 +295,16 @@ void AttributeCpuError(int lp) {
 void ReportHardwareError(ErrorSource src, int lp, const std::wstring &detail) {
   AddHardwareErrors(src, lp, 1);
   const wchar_t *tag = src == ErrorSource::Cpu ? L"CPU" : src == ErrorSource::Ram ? L"RAM" : L"I/O";
-  g_App.Log(std::wstring(tag) + L" ERROR: " + detail);
+  const std::wstring context = RunContextText();
+  g_App.Log(std::wstring(tag) + L" ERROR: " + detail + (context.empty() ? L"" : L" [during " + context + L"]"));
+}
+
+std::wstring FormatFirstError() {
+  std::lock_guard<std::mutex> lk(s_firstErrorMtx);
+  const uint64_t ms = s_firstErrorMs.load();
+  if (!ms) return std::wstring();
+  return L"first error after " + FmtFixed((double)ms / 1000.0, 1) + L" s" +
+         (s_firstErrorContext.empty() ? L"" : L" during " + s_firstErrorContext);
 }
 
 VerifyStats GetVerifyStats() {
@@ -304,6 +334,7 @@ VerifyStats GetVerifyStats() {
   v.ramBytesVerified = s_ramBytes.load(std::memory_order_relaxed);
   v.ioBytesVerified = s_ioBytes.load(std::memory_order_relaxed);
   v.computeAborted = s_computeAborted.load(std::memory_order_relaxed);
+  v.firstErrorMs = s_firstErrorMs.load(std::memory_order_relaxed);
   return v;
 }
 

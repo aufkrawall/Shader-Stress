@@ -2,10 +2,12 @@
 // the RAM tester and I/O stream roles), pattern pause/pulse control, aux
 // resource release and mode start. Load patterns live in Patterns.cpp.
 #include "engine/Scheduler.h"
+#include "core/RunJournal.h"
 #include "engine/AuxStress.h"
 #include "core/Topology.h"
 #include "engine/BenchProof.h"
 #include "engine/Verification.h"
+#include "workloads/Workloads.h"
 #if defined(__x86_64__) || defined(_M_X64)
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
@@ -22,6 +24,8 @@ std::condition_variable s_workCv;  // workers wait here for a non-idle role
 std::atomic<bool> s_workersStarted{false};
 int s_lastAuxShortage = 0;         // last logged slot shortage (under s_setWorkMtx)
 std::atomic<uint64_t> s_parkCount{0};
+std::condition_variable s_stoppedCv; // a worker thread is leaving (s_workMtx)
+std::atomic<bool> s_workersStuck{false};
 
 // Publishes a new assignment (caller holds s_setWorkMtx) and wakes workers.
 // `force` bumps the generation even for an unchanged layout (pulse changes).
@@ -269,7 +273,7 @@ void StartWorkerThreads() {
   if (s_workersStarted.exchange(true)) return;
   for (size_t i = 0; i < g_Workers.size(); ++i) {
     g_Workers[i]->terminate = false;
-    g_Workers[i]->state.store(WorkerState::Idle);
+    g_Workers[i]->state.store(WorkerState::Running); // until ReportWorkerStopped
     auto t = std::make_unique<ThreadWrapper>();
     t->t = std::thread(WorkerThread, (int)i);
     g_Threads.push_back(std::move(t));
@@ -286,8 +290,51 @@ void StopWorkerPool() {
     for (auto &w : g_Workers) w->terminate = true;
   }
   s_workCv.notify_all();
+  if (s_workersStarted) {
+    // Every job polls for a stop many times per second. The limit only matters
+    // when one never polls again: joining it would hang the program for good.
+    std::unique_lock<std::mutex> lk(s_workMtx);
+    const bool all = s_stoppedCv.wait_for(lk, StallChecks() * 250ms, [] {
+      return std::all_of(g_Workers.begin(), g_Workers.end(), [](const auto &w) {
+        return w->state.load() != WorkerState::Running;
+      });
+    });
+    lk.unlock();
+    if (!all) {
+      s_workersStuck = true;
+      for (size_t i = 0; i < g_Workers.size() && i < g_Threads.size(); ++i) {
+        if (g_Workers[i]->state.load() != WorkerState::Running) continue;
+        g_App.Log(L"Worker " + std::to_wstring(i) + L" on " + DescribeLp(g_Workers[i]->lp.load()) +
+                  L" did not stop (" + DescribeWorkerJob(*g_Workers[i]) + L"): left behind");
+        g_Threads[i]->t.detach();
+      }
+    }
+  }
   g_Threads.clear(); // joins
   s_workersStarted = false;
+  JournalEnd();
+}
+
+int StallChecks() { return g_RunOpts.testFault == TestFault::None ? 120 : 8; } // 30 s; tests 2 s
+
+void ReportWorkerStopped(Worker &w) {
+  // Under the lock: the waiter in StopWorkerPool either sees the state or is
+  // already waiting for the notification.
+  std::lock_guard<std::mutex> lk(s_workMtx);
+  w.state.store(WorkerState::Stopped, std::memory_order_release);
+  s_stoppedCv.notify_all();
+}
+
+bool WorkersStuck() { return s_workersStuck.load(); }
+
+void ExitWithStuckWorkers(int exitCode) {
+  g_App.Log(L"Exit with a worker left behind (code " + std::to_wstring(exitCode) + L")");
+  std::cout << std::flush;
+  // No destructors: the thread left behind still uses its worker slot.
+#ifdef PLATFORM_WINDOWS
+  TerminateProcess(GetCurrentProcess(), (UINT)exitCode);
+#endif
+  std::_Exit(exitCode);
 }
 
 int CreateWorkerPool() {
@@ -400,6 +447,7 @@ void ApplyWorkloadConfig(int workloadSel) {
 }
 
 void StartModeWork() {
+  JournalBegin();
   ApplyWorkloadConfig(g_App.selectedWorkload.load());
   if (g_DynThread && g_DynThread->t.joinable())
     g_DynThread->t.join();

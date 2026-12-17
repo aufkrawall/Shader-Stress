@@ -3,6 +3,7 @@
 #include "engine/AuxStress.h"
 #include "engine/BenchProof.h"
 #include "engine/Scheduler.h"
+#include "core/RunJournal.h"
 #include "core/Topology.h"
 #include "core/WheaMonitor.h"
 #include "engine/Verification.h"
@@ -146,6 +147,10 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     SetTextColor((HDC)w, RGB(225, 225, 225));
     SetBkColor((HDC)w, RGB(40, 40, 40));
     return (LRESULT)s_EditBrush;
+  }
+  if (m == WM_ENDSESSION && w) {
+    JournalEnd(); // Windows is shut down on purpose: no notice at the next start
+    return 0;
   }
   if (m == WM_DESTROY) {
     if (s_memDC)
@@ -343,10 +348,15 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                              FmtNum(vs.cpuErrors) + L", RAM " + FmtNum(vs.ramErrors) +
                              L", I/O " + FmtNum(vs.ioErrors) + L")";
     std::wstring errCpus = FormatErrorCpus(3);
+    const std::wstring whea = FormatWheaCounts();
     if (!errCpus.empty())
       partError += L"\nError CPUs: " + errCpus;
-    const std::wstring whea = FormatWheaCounts();
+    const std::wstring first = FormatFirstError();
+    if (!first.empty()) partError += L"\nFound: " + first;
+    const std::wstring unfinished = PreviousRunNotice();
+    const bool warn = !whea.empty() || !unfinished.empty();
     if (!whea.empty()) partError += L"\nReported by Windows (WHEA): " + whea;
+    if (!unfinished.empty()) partError += L"\n" + unfinished;
     AuxStatus aux = GetAuxStatus();
     std::wstring part3 = L"\nVerified: " + FmtNum(vs.pairsMatched) + L" job pairs, " +
                          FmtNum(vs.goldenChecks) + L" golden, " + FmtNum(vs.decompPasses) +
@@ -376,13 +386,13 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
     if (g_App.errors > 0)
       SetTextColor(s_memDC, RGB(255, 80, 80));
-    else if (!whea.empty())
+    else if (warn)
       SetTextColor(s_memDC, RGB(255, 200, 80)); // a warning sign, not a wrong result
     else
       SetTextColor(s_memDC, RGB(80, 255, 80));
-    DrawTextW(s_memDC, partError.c_str(), -1, &tr, DT_LEFT | DT_NOCLIP);
+    DrawTextW(s_memDC, partError.c_str(), -1, &tr, DT_LEFT | DT_NOCLIP | DT_WORDBREAK);
     measure = tr;
-    DrawTextW(s_memDC, partError.c_str(), -1, &measure, DT_LEFT | DT_CALCRECT);
+    DrawTextW(s_memDC, partError.c_str(), -1, &measure, DT_LEFT | DT_CALCRECT | DT_WORDBREAK);
     tr.top += (measure.bottom - measure.top);
 
     SetTextColor(s_memDC, RGB(200, 200, 200));
@@ -433,7 +443,11 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       auto ResetState = ResetRunState;
 
       if (clickedStart) {
-        if (!g_App.running) {
+        if (!g_App.running && WorkersStuck()) {
+          MessageBoxW(h, L"A worker thread of the last run never stopped: its job loops forever, which "
+                         L"points to an unstable CPU or RAM.\n\nRestart ShaderStress to run another test.",
+                      L"ShaderStress", MB_OK | MB_ICONWARNING);
+        } else if (!g_App.running) {
           ApplyGuiThreadCount();
           g_App.running = true;
           g_App.Log(L"State changed: STARTED");
