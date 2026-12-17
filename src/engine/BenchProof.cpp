@@ -208,6 +208,33 @@ void BenchPowerStats::Add(const CpuPowerSample &s) {
   }
 }
 
+std::wstring FormatPowerStats(const BenchPowerStats &s) {
+  if (!s.samples) return L"n/a";
+  std::wstring out = L"avg " + FmtFixed(s.AvgWatts(), 1) + L" W";
+  if (s.mhzSamples) out += L", eff " + FmtFixed(s.mhzSum / (double)s.mhzSamples, 0) + L" MHz";
+  if (s.tempMax > 0) out += L", max " + FmtFixed(s.tempMax, 0) + L" C";
+  return out + L" (" + std::to_wstring(s.samples) + L" samples)";
+}
+
+void PowerHistory::Add(const CpuPowerSample &s) {
+  std::lock_guard<std::mutex> lk(mtx_);
+  if (samples_.size() >= kCapacity) samples_.pop_front();
+  samples_.push_back(s);
+}
+
+BenchPowerStats PowerHistory::Between(uint64_t fromTick, uint64_t toTick) {
+  std::lock_guard<std::mutex> lk(mtx_);
+  BenchPowerStats stats;
+  for (const CpuPowerSample &s : samples_)
+    if (s.tick >= fromTick + 1000 && s.tick <= toTick) stats.Add(s);
+  return stats;
+}
+
+PowerHistory &GlobalPowerHistory() {
+  static PowerHistory history;
+  return history;
+}
+
 BenchResultSummary FinishBenchProof(const BenchRunInfo &info) {
   BenchResultSummary sum;
   ProofCommitment c;

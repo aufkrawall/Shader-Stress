@@ -383,6 +383,8 @@ load); never part of tests. Essentials:
 | `-funroll-all-loops` (P049) | No-op 2026-10-06: identical workload instructions to the default |
 | Wider repeated far-swap groups, N = 4/8/16 (P055) | Rejected 2026-10-06: −0.3 / −3.7 / −8.5 W scalar, −0.3 / −4.3 / −11.6 W avx2 (L1-hitting repeat traffic displaces butterfly work) |
 | Software prefetch of the block streams (P055 probe) | No speedup at 8–64 vectors distance (HW prefetch already covers the sweeps); not power-tested |
+| Storage: block on any finished transfer instead of the oldest (`WaitForMultipleObjects`) | Dropped 2026-12-17: 862/877/877 vs 900/864/876 MiB/s (3 runs each, QD16, one blocking worker; the drive limits). Not possible to matter with 16 storage-only workers (one request each). An I/O completion port is not justified either |
+| Replacing the DIV in `HashBytes` to raise decompression power | Not done: 1.8 us of ~270 us per pass (2026-12-17) |
 | Far stream with skipped lines (stride 8 + 4 group, P057) | Neutral 2026-10-06 (−0.1 ±0.4 W): the stream must be contiguous |
 
 ## Open questions

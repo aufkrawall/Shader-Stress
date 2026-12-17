@@ -86,6 +86,11 @@ recorded conditions, never a proof that untested settings cannot draw more power
   before accepting a flagged winner. If the check cannot resolve the comparison
   within the user's time constraint, retain an inconclusive result.
 
+- Outside the benchmark protocol, the log gives a first look at other workloads: `Run power
+  (<mode>, after warm-up)` at the end of every non-benchmark run and `package power ...` in
+  each dynamic phase summary (readings fully inside the phase, since 2026-12-17). These are
+  single unpaired readings: good for spotting a weak phase, not for A/B verdicts.
+
 ### Decision rules (implemented in `scripts/power_measure.py` `verdict()`)
 
 Deltas are **paired per repeat** (candidate minus baseline in the same shuffled round, which

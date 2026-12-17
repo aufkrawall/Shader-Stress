@@ -481,8 +481,8 @@ struct AppState {
   alignas(64) std::atomic<int> loops{0};
   std::atomic<int> activeCompilers{0};        // display copy of the assignment
   std::atomic<int> activeDecomp{0};
-  std::atomic<double> decompAvgWatts{-1.0};
-  std::atomic<uint64_t> decompPowerSamples{0};
+  std::atomic<double> runAvgWatts{-1.0};      // last run, all modes but the benchmark
+  std::atomic<uint64_t> runPowerSamples{0};
   std::atomic<bool> ioActive{false};
   std::atomic<bool> ramActive{false};
   std::atomic<bool> resetTimer{false};

@@ -108,6 +108,24 @@ struct BenchPowerStats {
   void Add(const CpuPowerSample &s);
   double AvgWatts() const { return samples ? wattSum / (double)samples : -1.0; }
 };
+// "avg 118.3 W, eff 4412 MHz, max 78 C (6 samples)"; "n/a" without readings.
+std::wstring FormatPowerStats(const BenchPowerStats &s);
+
+// Recent power readings of the running test, written by the watchdog and read
+// by the load patterns (per-phase averages). Thread-safe.
+class PowerHistory {
+public:
+  static constexpr size_t kCapacity = 300; // ~5 minutes at one reading per second
+  void Add(const CpuPowerSample &s);
+  // Readings taken entirely inside [fromTick, toTick]: a reading covers about
+  // the second before its tick, so the first one after a load change is left out.
+  BenchPowerStats Between(uint64_t fromTick, uint64_t toTick);
+
+private:
+  std::mutex mtx_;
+  std::deque<CpuPowerSample> samples_;
+};
+PowerHistory &GlobalPowerHistory();
 
 struct BenchRunInfo {
   uint64_t generation = 0;     // window being cut (BenchWindowView::generation)

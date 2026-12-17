@@ -71,8 +71,8 @@ static void ResetAppState() {
   g_App.assignment = 0;
   g_App.activeCompilers = 0;
   g_App.activeDecomp = 0;
-  g_App.decompAvgWatts = -1.0;
-  g_App.decompPowerSamples = 0;
+  g_App.runAvgWatts = -1.0;
+  g_App.runPowerSamples = 0;
   g_App.loops = 0;
   g_App.ioActive = false;
   g_App.ramActive = false;
@@ -349,6 +349,9 @@ static void PrintFinalResults(const CliOptions &options) {
     std::cout << "CPU Package Power: " << (int)cpuW << " W\n";
     g_App.Log(L"Final CPU Package Power: " + std::to_wstring((int)cpuW) + L" W");
   }
+  if (const auto samples = g_App.runPowerSamples.load())
+    std::cout << "Avg CPU package power: " << ToNarrow(FmtFixed(g_App.runAvgWatts, 1)) << " W ("
+              << samples << " samples after warm-up)\n";
   std::cout << "Verified: " << v.pairsMatched << " job pairs, " << v.goldenChecks
             << " golden checks, " << v.decompPasses << " decompression passes, RAM "
             << ToNarrow(FmtBytes(v.ramBytesVerified)) << ", I/O "
@@ -364,11 +367,7 @@ static void PrintFinalResults(const CliOptions &options) {
               << ", staging " << seconds(v.decompCopyNs) << ", decode " << seconds(v.decompDecodeNs)
               << ", verify " << seconds(v.decompVerifyNs) << " (" << v.decompGoldenChecks
               << " fixed corpus checks)\n";
-    if (const auto samples = g_App.decompPowerSamples.load())
-      std::cout << "Avg CPU package power: " << ToNarrow(FmtFixed(g_App.decompAvgWatts, 1))
-                << " W (" << samples << " samples after warm-up)\n";
-    else
-      std::cout << "CPU package power unavailable for this run.\n";
+    if (!g_App.runPowerSamples.load()) std::cout << "CPU package power unavailable for this run.\n";
     if (v.decompPasses == 0) std::cout << "Coverage incomplete: no decompression blocks checked.\n";
   }
   std::wstring cpus = FormatErrorCpus(16);

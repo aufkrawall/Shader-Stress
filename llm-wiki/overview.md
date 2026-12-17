@@ -32,7 +32,7 @@ ShaderStress, SelfTest, Gui, TerminalUtils), `launcher/` (cli_launcher.c). Other
 | `Decompress.h/.cpp` | LZH chunk codec (LZ77 + Huffman, 24-bit offsets), `HashBytes`; `DecompressData.cpp` dataset profiles; `DecompressJob.cpp` self-verifying job + fault attribution (tests: `app/SelfTestDecomp.cpp`) |
 | `Sha256.h/.cpp` | Portable SHA-256 (work proof) |
 | `WorkProof.h/.cpp` | Benchmark work proof: Merkle commitment over job results, sampling, openings, verification ([online-leaderboard.md](online-leaderboard.md)) |
-| `BenchProof.h/.cpp` | Benchmark job recorder, cut at the scored window, average power, `ShaderStress-result.json` |
+| `BenchProof.h/.cpp` | Benchmark job recorder, cut at the scored window, average power, `ShaderStress-result.json`; `BenchPowerStats` / `PowerHistory` also serve the per-phase and per-run power summaries |
 | `Json.h/.cpp` | Minimal strict JSON reader/writer (result files; numbers kept as text) |
 | `Verification.h/.cpp` | Job stream (pair ids), `PairTable`, error accounting per source/CPU, stats |
 | `RelayCheck.h/.cpp` | Cross-core repeats of jobs in single-core phases: bounded table, verdicts ([verification.md](verification.md)) |

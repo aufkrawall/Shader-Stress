@@ -1,5 +1,13 @@
 # Recent Changes Log
 
+## 2026-12-17 — Power summaries per run and dynamic phase; open measurements
+
+- Checked with a stand-in `PowerReader.exe` (fixed readings); not yet with the real sensor
+  (needs an elevated run).
+- Open, needs measured watts first: decoder rewrite (8-stream Huffman / rANS, SIMD copies,
+  match prefetch), feeding storage reads into the decoder, RAM pattern families (memory
+  controllers scramble data, so fixed patterns may not reach the bus as written).
+
 ## 2026-12-17 — Decompression: fixed corpus in all modes, stepwise rebuild
 
 - `DecompDatasetSeed` + per-worker dataset counter; `Build` is interruptible and services I/O.

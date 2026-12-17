@@ -6,6 +6,7 @@
 // with randomized parameters per loop. Work running across load steps is
 // paused in place or pulse-gated instead of aborted, so it is still verified.
 #include "engine/Scheduler.h"
+#include "engine/BenchProof.h"
 #include "core/Topology.h"
 #include "engine/Verification.h"
 using namespace std::chrono_literals;
@@ -64,7 +65,7 @@ const wchar_t *IsaClassName(int cls) {
 }
 
 // One line per phase so an error can be attributed to a load shape.
-void LogPhaseSummary(int phase, const PhaseSnap &a, double sec) {
+void LogPhaseSummary(int phase, const PhaseSnap &a, double sec, uint64_t startTick) {
   const PhaseSnap b = Snap();
   g_App.Log(Fmt("Dynamic phase %d summary (%.1f s): jobs +%llu, aborted +%llu, pairs +%llu "
                 "(mismatched +%llu), cross-core repeats +%llu, golden +%llu, decomp passes +%llu, parks +%llu, errors +%llu",
@@ -74,7 +75,9 @@ void LogPhaseSummary(int phase, const PhaseSnap &a, double sec) {
                 (unsigned long long)(b.relayed - a.relayed),
                 (unsigned long long)(b.golden - a.golden), (unsigned long long)(b.decomp - a.decomp),
                 (unsigned long long)(b.parks - a.parks), (unsigned long long)(b.errors - a.errors)) +
-            L", RAM +" + FmtBytes(b.ram - a.ram) + L", I/O +" + FmtBytes(b.io - a.io));
+            L", RAM +" + FmtBytes(b.ram - a.ram) + L", I/O +" + FmtBytes(b.io - a.io) +
+            L", package power " +
+            FormatPowerStats(GlobalPowerHistory().Between(startTick, GetTick())));
 }
 } // namespace
 
@@ -206,6 +209,7 @@ void DynamicLoop() {
     const int loop = g_App.loops.load();
     g_App.currentPhase = pIdx + 1;
     const auto phaseStart = std::chrono::steady_clock::now();
+    const uint64_t phaseTick = GetTick(); // clock of the power readings
     auto elapsedMs = [&] {
       return (int)std::chrono::duration_cast<std::chrono::milliseconds>(
                  std::chrono::steady_clock::now() - phaseStart)
@@ -310,8 +314,8 @@ void DynamicLoop() {
         ++sweepStep;
         ++visits;
       }
-      g_App.Log(Fmt("Dynamic sweep: cores %d-%d of %d (%llu visits of %d ms, %d%% compute), sweep %llu, "
-                    "next ISA class ",
+      g_App.Log(Fmt("Dynamic sweep: cores %d-%d of %d (%llu visits of %d ms, %d%% compute); next: sweep %llu, "
+                    "ISA class ",
                     firstRank + 1, visits ? (int)((sweepStep - 1) % (uint64_t)cores) + 1 : firstRank + 1,
                     cores, (unsigned long long)visits, dwell, SWEEP_COMPUTE_PCT,
                     (unsigned long long)(sweepStep / (uint64_t)cores) + 1) +
@@ -348,7 +352,7 @@ void DynamicLoop() {
       break;
     }
     PauseWork(false); // a stop during an off window must not leave jobs parked
-    LogPhaseSummary(pIdx + 1, snap, elapsedMs() / 1000.0);
+    LogPhaseSummary(pIdx + 1, snap, elapsedMs() / 1000.0, phaseTick);
     if (ok && pIdx == DYNAMIC_PHASES - 1)
       g_App.loops++;
   }

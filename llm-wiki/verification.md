@@ -1,6 +1,6 @@
 # Error Detection and Verification
 
-Last verified: 2026-11-21 for decompression, RAM and I/O. Stale-risk: low for implementation details. Relative detection rates on marginal hardware are unmeasured.
+Last verified: 2026-12-17 for decompression, RAM and cross-core repeats, 2026-11-21 for I/O. Stale-risk: low for implementation details. Relative detection rates on marginal hardware are unmeasured.
 
 ## Summary
 

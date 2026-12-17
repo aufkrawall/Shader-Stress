@@ -2,6 +2,7 @@
 // second of single-threaded work), never starts the stress workers.
 #include "engine/AuxStress.h"
 #include "app/Cli.h"
+#include "engine/BenchProof.h"
 #include "core/Topology.h"
 #include "engine/RateMeter.h"
 #include "engine/Verification.h"
@@ -435,6 +436,25 @@ void TestPowerReaderFormat() {
   Check(FormatPowerReadout(s) == L"141 W | eff 4425 MHz | 81 C" &&
             FormatPowerReadout(CpuPowerSample{}).empty(),
         "power readout text");
+
+  // Per-phase averages: only readings whose whole second lies in the phase.
+  PowerHistory history;
+  for (int i = 1; i <= 20; ++i) {
+    CpuPowerSample r;
+    r.watts = i <= 10 ? 50 : 100; // load change at tick 10000
+    r.effMhz = 4000;
+    r.tempC = 60 + i;
+    r.tick = (uint64_t)i * 1000 + 400;
+    history.Add(r);
+  }
+  const BenchPowerStats phase = history.Between(10000, 18000);
+  Check(phase.samples == 7 && phase.AvgWatts() == 100.0 && phase.tempMax == 77 &&
+            FormatPowerStats(phase) == L"avg 100.0 W, eff 4000 MHz, max 77 C (7 samples)" &&
+            history.Between(30000, 40000).samples == 0 && FormatPowerStats(BenchPowerStats{}) == L"n/a",
+        "power history: phase average leaves out the reading that straddles the load change",
+        ToNarrow(FormatPowerStats(phase)));
+  for (size_t i = 0; i <= PowerHistory::kCapacity; ++i) history.Add(s);
+  Check(history.Between(0, 25000).samples == 0, "power history: bounded, oldest readings dropped");
 
   // 1 s readings vs the 250 ms watchdog: nothing may be merged; overflow
   // drops the oldest and is counted.

@@ -117,7 +117,18 @@ void Watchdog() {
   // Scored benchmark window (BenchProof.h): minutes and power follow its
   // generation; each generation is cut exactly once.
   BenchPowerStats benchPower; // readings inside the scored benchmark window
-  BenchPowerStats decompPower;
+  // Power of the current run after a 2 s warm-up (the benchmark has its own
+  // scored window). Reported once, when the run or its mode ends.
+  BenchPowerStats runPower;
+  int runPowerMode = -1;
+  auto finishRunPower = [&] {
+    if (!runPower.samples) return;
+    g_App.runAvgWatts = runPower.AvgWatts();
+    g_App.runPowerSamples = runPower.samples;
+    g_App.Log(L"Run power (" + GetModeName(runPowerMode) + L", after warm-up): " +
+              FormatPowerStats(runPower));
+    runPower = BenchPowerStats();
+  };
   uint64_t windowGen = 0, cutGen = 0;
   uint32_t minutesLogged = 0;
 
@@ -130,6 +141,7 @@ void Watchdog() {
     g_App.shaders = totalShaders;
 
     if (g_App.resetTimer.exchange(false)) {
+      finishRunPower(); // restarted without a stop (mode or ISA change)
       g_App.elapsed = 0;
       runStart = now;
       warmingUp = true;
@@ -149,8 +161,10 @@ void Watchdog() {
       for (int i = 0; i < 3; ++i)
         g_App.benchRates[i] = 0;
     }
-    if (!currentRunning && lastRunning)
+    if (!currentRunning && lastRunning) {
       LogVerifySummary();
+      finishRunPower();
+    }
     lastRunning = currentRunning;
 
     if (currentRunning) {
@@ -184,9 +198,15 @@ void Watchdog() {
         if (windowOpen && power.tick >= win.startTick &&
             power.tick < win.startTick + (uint64_t)win.seconds * 1000)
           benchPower.Add(power);
-        if (g_App.mode == MODE_DECOMPRESS && power.tick - runStart >= 2000 &&
-            (power.tick - runStart) / 1000 < g_App.maxDuration.load())
-          decompPower.Add(power);
+        GlobalPowerHistory().Add(power);
+        const uint64_t limit = g_App.maxDuration.load(); // 0 = none
+        if (!benchMode && power.tick - runStart >= 2000 &&
+            (limit == 0 || (power.tick - runStart) / 1000 < limit)) {
+          const int mode = g_App.mode;
+          if (mode != runPowerMode) finishRunPower();
+          runPowerMode = mode;
+          runPower.Add(power);
+        }
       }
       if (dropped != lastPowerDropped) {
         g_App.Log(L"Power: " + std::to_wstring(dropped - lastPowerDropped) +
@@ -252,6 +272,5 @@ void Watchdog() {
       InvalidateRect(g_MainWindow, nullptr, FALSE);
 #endif
   }
-  g_App.decompAvgWatts = decompPower.AvgWatts();
-  g_App.decompPowerSamples = decompPower.samples;
+  finishRunPower(); // duration limit, Ctrl+C or window closed
 }
