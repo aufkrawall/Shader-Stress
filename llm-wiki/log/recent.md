@@ -1,5 +1,24 @@
 # Recent Changes Log
 
+## 2026-12-17 — Code review hardening (branch `fix/review-2026-12-17`)
+
+- I/O batch refill (`IoStress.cpp`): `ReadStep` now defers writes until the last completion of a
+  `Reap()` batch (`Issue(slot, k + 1 == n)`) so an early refill cannot overwrite a chunk whose
+  earlier read in the same batch still needs an uncached mismatch re-read; asset fault injection
+  always targets `[s.lead, s.lead + b.bytes)`. Added deterministic `TestIoBatchRefill` via
+  `IoStreamer::ConfigureForTest`.
+- Relay eviction (`RelayCheck.cpp`): `PutBack` evicts the oldest non-disputed entry of that
+  workload type first so unsettled disputes survive long core visits (> 512 pairs).
+- RAM pool & placement (`Scheduler.cpp`, `Patterns.cpp`): `ModeUsesRam()` skips `PrepareRamTesters`
+  for isolated non-RAM modes (decompress, compile, storage); `kPhaseRandom` uses `NextRamPlan()`.
+- WHEA & Watchdog (`WheaMonitor.cpp`, `Watchdog.cpp`): classify uncorrectable PCIe, address-less
+  memory, and `MCABank`-less CPU events; drain idle WHEA events while stopped so finished GUI counts
+  stay frozen; poll before `maxDuration` summary; reset `runAvgWatts`/`runPowerSamples` on
+  `resetTimer`.
+- Topology & build (`Topology.cpp`, `build.py`): zero-size guard on Windows cache walk, level-3 +
+  `K`/`M`/`G` sysfs parser (`ParseCacheSizeBytes`) for Linux L3, `finally` cleanup for `obj_dir`.
+- Fixed stale `verification.md` numbers (`1024 entries` / `20000` -> `512` per workload / `15000`).
+
 ## 2026-12-17 — Test runner: `--only`, timings; waiting rule
 
 - A 2-minute suite cost 7 minutes because the agent polled the output for a text the runner never

@@ -613,6 +613,17 @@ def test_parallel_compile(b):
           "LLVM target: same flags for compile and link, objects linked in source order")
     check(not os.path.exists(os.path.join(PROJECT_ROOT, config[1], "obj")), "LLVM target: objects removed after linking")
     check("-Wl,--Xlink=-pdbaltpath:ShaderStress.pdb" in link, "LLVM target: the exe stores only the PDB's file name")
+
+    def fail_link(command, **kw):
+        if "-c" not in command:
+            raise subprocess.CalledProcessError(1, command, stderr=b"error: link failed")
+        return done(command)
+
+    with mock.patch("subprocess.run", side_effect=fail_link), \
+         mock.patch.object(build, "build_windows_resource", return_value="plan.res"):
+        failed = build.build_windows_target(config)
+    check(not failed[0] and not os.path.exists(os.path.join(PROJECT_ROOT, config[1], "obj")),
+          "LLVM target: temporary objects are still removed when linking fails")
     msvc = _read("scripts/build_msvc.py")
     check('"/Z7"' in msvc and '"/Zi"' not in msvc and '"/Fd"' not in msvc,
           "MSVC: debug info per object (parallel compilers share no compile.pdb)")
