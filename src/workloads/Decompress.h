@@ -40,7 +40,7 @@ size_t LzhCompressChunk(const uint8_t *data, size_t start, size_t n, uint32_t *t
                         uint8_t *dst, size_t cap, LzhStats *stats = nullptr);
 
 struct LzhScratch {
-  std::vector<uint8_t> literals, tokens;
+  std::vector<uint8_t> literals, tokens; // literals: LZH_OUT_SLACK bytes of copy slack
   HuffDecoder dec;
 };
 // Decodes a block into out[start, start + n) with out[0, start) as history;

@@ -1,5 +1,15 @@
 # Recent Changes Log
 
+## 2026-12-17 — Decompression: fixed 16-byte copies
+
+- `CopyWide` in `Decompress.cpp`; see opt-audit.md and ledger P081. Decode +19% (Zig v3),
+  +42% (LLVM v3). Tests: `TestLzhCopies` (hand-built blocks, every run length 0-49 per offset
+  class, blocks ending in a match, guard bytes behind the slack). Speed itself has no test
+  (no timing assumptions in tests).
+- Open: package power (user reading before: 110-115 W, 16 threads). Next candidate if it is
+  still too low: a vectorized step after decoding (byte-shuffle / delta filters); not
+  floating-point filler.
+
 ## 2026-12-17 — Storage-only test unpacks compressed blocks
 
 - `IoAssets.h/.cpp`, `--mode storage`; pattern/path helpers moved to `IoFile.cpp` (pure
@@ -20,9 +30,9 @@
 
 - Checked with a stand-in `PowerReader.exe` (fixed readings); not yet with the real sensor
   (needs an elevated run).
-- Open, needs measured watts first: decoder rewrite (8-stream Huffman / rANS, SIMD copies,
-  match prefetch), feeding storage reads into the decoder, RAM pattern families (memory
-  controllers scramble data, so fixed patterns may not reach the bus as written).
+- Open, needs measured watts first: 8-stream Huffman / rANS, match prefetch, RAM pattern
+  families (memory controllers scramble data, so fixed patterns may not reach the bus as
+  written). SIMD copies and storage reads into the decoder were done the same day.
 
 ## 2026-12-17 — Decompression: fixed corpus in all modes, stepwise rebuild
 

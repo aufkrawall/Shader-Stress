@@ -1,8 +1,9 @@
 // Decompress.cpp - LZH block codec: LZ77 sequences with 24-bit offsets into
 // earlier chunks, literals and tokens entropy-coded with 4-stream canonical
-// Huffman (Huffman.cpp), decoded before the LZ stage. Branchy byte/word
-// copying with overlapping matches (store-to-load forwarding), table-driven
-// bit decoding and hashing: the integer load of game-asset decompression.
+// Huffman (Huffman.cpp), decoded before the LZ stage. Wide copies of short,
+// unpredictable lengths with overlapping matches (store-to-load forwarding),
+// table-driven bit decoding and hashing: the integer load of game-asset
+// decompression.
 #include "workloads/Decompress.h"
 #include <cstring>
 
@@ -25,6 +26,21 @@ inline void Store32(uint8_t *p, uint32_t v) {
   p[3] = (uint8_t)(v >> 24);
 }
 inline uint32_t Hash4(uint32_t v) { return (v * 2654435761u) >> (32 - LZH_HASH_BITS); }
+
+// Copies len bytes in 16-byte steps: at least one step, so a run of 0 to 16
+// bytes (nearly all of them) has no length-dependent branch or library call to
+// mispredict. Reads and writes up to LZH_OUT_SLACK bytes past the run; the next
+// run overwrites them. src and dst must be at least 16 bytes apart when src is
+// behind dst: each load then only sees bytes that are already final.
+static_assert(LZH_OUT_SLACK >= 16);
+inline void CopyWide(uint8_t *dst, const uint8_t *src, size_t len) {
+  uint8_t *const end = dst + len;
+  do {
+    std::memcpy(dst, src, 16);
+    dst += 16;
+    src += 16;
+  } while (dst < end);
+}
 
 void PutLength(std::vector<uint8_t> &out, size_t len) {
   while (len >= 255) {
@@ -132,7 +148,7 @@ size_t LzhDecompressChunk(const uint8_t *src, size_t srcLen, uint8_t *out, size_
   const size_t raw = Load32(src), nseq = Load32(src + 4), nlit = Load32(src + 8),
                nextra = Load32(src + 12);
   if (raw != n || nlit > n || nseq == 0 || nseq > n + 1) return kFail;
-  if (sc.literals.size() < nlit) sc.literals.resize(nlit);
+  if (sc.literals.size() < nlit + LZH_OUT_SLACK) sc.literals.resize(nlit + LZH_OUT_SLACK);
   if (sc.tokens.size() < nseq) sc.tokens.resize(nseq);
   // Entropy stage first: literal and token bytes for the whole block.
   size_t at = kHeader;
@@ -152,7 +168,7 @@ size_t LzhDecompressChunk(const uint8_t *src, size_t srcLen, uint8_t *out, size_
     size_t litLen = token >> 4;
     if (litLen == 15 && !GetLength(ex, exEnd, litLen)) return kFail;
     if (litLen > (size_t)(litEnd - lit) || litLen > (size_t)(oend - op)) return kFail;
-    std::memcpy(op, lit, litLen);
+    CopyWide(op, lit, litLen);
     op += litLen;
     lit += litLen;
     if (s + 1 == nseq) break; // last sequence: literals only
@@ -164,19 +180,12 @@ size_t LzhDecompressChunk(const uint8_t *src, size_t srcLen, uint8_t *out, size_
     if ((token & 15u) == 15u && !GetLength(ex, exEnd, ml)) return kFail;
     if (ml > (size_t)(oend - op)) return kFail;
     const uint8_t *match = op - off;
-    if (off >= 16 && ml >= 16) {
-      // Each source load is non-overlapping at this width, even when the
-      // match as a whole reads back bytes it just wrote. The tail writes at
-      // most 15 bytes into the literal tail or output slack.
-      uint8_t *const copyEnd = op + ml;
-      do {
-        std::memcpy(op, match, 16);
-        op += 16;
-        match += 16;
-      } while (op < copyEnd);
-      op = copyEnd;
+    if (off >= 16) {
+      // Correct even when the match reads back bytes it just wrote.
+      CopyWide(op, match, ml);
+      op += ml;
     } else if (off >= 8) {
-      // Shorter matches and narrower histories keep the 8-byte copy.
+      // A history narrower than 16 bytes needs the 8-byte copy.
       uint8_t *const cpyEnd = op + ml;
       do {
         std::memcpy(op, match, 8);

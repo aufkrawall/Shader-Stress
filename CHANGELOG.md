@@ -133,6 +133,7 @@ Target version: 3.6.0 (`VERSION`).
 
 ### Improved
 
+- **Decompression checks more data per second:** literals and matches are now copied in fixed 16-byte steps, as fast real decoders do, instead of with length-dependent copies. Decoding is about 19% faster in the Zig AVX2 build and 42% faster in the LLVM one (Ryzen 7 5700X, one thread). Decoded data and checksums are unchanged; power effect not measured.
 - **Dynamic mode decompresses at maximum single-core boost.** The light-load, burst and single-core phases now also run the decompression workload on 1-2 threads (a third of each core's visit in the sweep), the situation in which unstable CPUs often fail while unpacking game assets.
 - **Faster random-order RAM inversion:** more lines are fetched ahead, so the write-heavy phase moves more data: 7.2 instead of 4.7 GiB/s per core with the LLVM v3 build (5700X, one thread, idle system). Power effect not measured.
 - **Decompression and RAM hot loops** use wider copies for eligible LZ matches and fetch upcoming cache lines during random-order RAM inversion. The checks still verify the same decoded bytes and RAM patterns.

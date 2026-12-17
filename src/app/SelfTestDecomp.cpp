@@ -137,6 +137,85 @@ LzhRun LzhRoundtrip(const std::vector<uint8_t> &d, size_t chunk) {
   return r;
 }
 
+// One hand-built sequence: literals, then a match (ml 0 = last sequence).
+struct Seq {
+  size_t lit, off, ml;
+};
+
+// Encodes `seqs` as a block behind `history` bytes and decodes it into a buffer
+// with exactly LZH_OUT_SLACK spare bytes (ASan) plus guard bytes; the expected
+// output comes from a plain byte-by-byte copy. `dropLiterals` shortens the
+// literal stream, which the decoder must reject.
+bool DecodesSequences(const std::vector<Seq> &seqs, size_t history, size_t dropLiterals = 0) {
+  std::vector<uint8_t> want(history), lits, toks, extra;
+  uint64_t x = 5;
+  for (auto &b : want) b = (uint8_t)((x = Mix64(x)) >> 56);
+  auto putLength = [&](size_t len) {
+    for (; len >= 255; len -= 255) extra.push_back(255);
+    extra.push_back((uint8_t)len);
+  };
+  for (const Seq &s : seqs) {
+    const size_t ml = s.ml ? s.ml - LZH_MIN_MATCH : 0;
+    toks.push_back((uint8_t)(std::min<size_t>(s.lit, 15) << 4 | std::min<size_t>(ml, 15)));
+    if (s.lit >= 15) putLength(s.lit - 15);
+    for (size_t i = 0; i < s.lit; ++i) {
+      lits.push_back((uint8_t)((x = Mix64(x)) >> 56));
+      want.push_back(lits.back());
+    }
+    if (!s.ml) break;
+    for (int k = 0; k < 3; ++k) extra.push_back((uint8_t)(s.off >> (8 * k)));
+    if (ml >= 15) putLength(ml - 15);
+    for (size_t i = 0; i < s.ml; ++i) want.push_back(want[want.size() - s.off]);
+  }
+  lits.resize(lits.size() - dropLiterals);
+  const size_t n = want.size() - history;
+  std::vector<uint8_t> block;
+  for (size_t v : {n, toks.size(), lits.size(), extra.size()})
+    for (int k = 0; k < 4; ++k) block.push_back((uint8_t)(v >> (8 * k)));
+  for (const std::vector<uint8_t> *part : {&lits, &toks}) {
+    std::vector<uint8_t> enc(HuffEncodeBound(part->size()));
+    enc.resize(HuffEncode4(part->data(), part->size(), enc.data(), enc.size()));
+    block.insert(block.end(), enc.begin(), enc.end());
+  }
+  block.insert(block.end(), extra.begin(), extra.end());
+
+  constexpr size_t kGuard = 32;
+  bool ok = true;
+  for (size_t guard : {(size_t)0, kGuard}) {
+    std::vector<uint8_t> out(want.size() + LZH_OUT_SLACK + guard, 0xCD);
+    std::copy(want.begin(), want.begin() + (ptrdiff_t)history, out.begin());
+    LzhScratch sc; // fresh: its literal buffer has no spare capacity either
+    const size_t got = LzhDecompressChunk(block.data(), block.size(), out.data(), history, n, sc);
+    ok &= dropLiterals ? got == (size_t)-1 : got == n && std::equal(want.begin(), want.end(), out.begin());
+    for (size_t i = out.size() - guard; i < out.size(); ++i) ok &= out[i] == 0xCD;
+  }
+  return ok;
+}
+
+void TestLzhCopies(SelfCheckFn check) {
+  // Every run length around the 16-byte step for literals and matches, with
+  // each kind of offset; blocks end with a match or a run of literals exactly
+  // at the end of the output, where the wide copies use the slack.
+  std::string bad;
+  int blocks = 0;
+  for (size_t off : {1, 2, 7, 8, 15, 16, 17, 31, 33, 60})
+    for (size_t len = 0; len <= 49; ++len)
+      for (size_t tail : {(size_t)0, len}) {
+        ++blocks;
+        const std::vector<Seq> seqs = {{len, off, LZH_MIN_MATCH + len}, {49 - len, off, LZH_MIN_MATCH + len}, {tail, 0, 0}};
+        if (!DecodesSequences(seqs, 64) && bad.empty())
+          bad = "offset " + std::to_string(off) + " length " + std::to_string(len) + " tail " + std::to_string(tail);
+      }
+  for (size_t len : {269, 270, 271, 525, 526}) // continuation bytes 254, 255+0, 255+1
+    if (!DecodesSequences({{len, 16, len + 4}, {len, 64, len + 4}, {0, 0, 0}}, 64) && bad.empty())
+      bad = "length " + std::to_string(len);
+  check(bad.empty(), "lzh: literal and match copies of every length around the 16-byte step",
+        bad.empty() ? std::to_string(blocks) + " blocks" : bad);
+  check(DecodesSequences({{0, 0, 0}}, 0) && DecodesSequences({{0, 0, 0}}, 64) &&
+            DecodesSequences({{12, 8, 20}, {14, 0, 0}}, 64, 9) && DecodesSequences({{200, 0, 0}}, 0, 190),
+        "lzh: empty blocks decode, missing literals are rejected, nothing written past the slack", "");
+}
+
 void TestLzh(SelfCheckFn check) {
   auto Check = [check](bool ok, const char *name, const std::string &detail = {}) {
     check(ok, name, detail);
@@ -282,5 +361,6 @@ void TestDataset(SelfCheckFn check) {
 void RunDecompSelfTests(SelfCheckFn check) {
   TestHuffman(check);
   TestLzh(check);
+  TestLzhCopies(check);
   TestDataset(check);
 }

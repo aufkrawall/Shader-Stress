@@ -321,6 +321,18 @@ CPU/steady-only rankings as proof of a global optimum.
 
 Newest first. Copy the template.
 
+### P081 — Fixed 16-byte literal and match copies (power not measured)
+
+- Date: 2026-12-17. Change: `CopyWide` copies every literal run, and every match with an
+  offset of at least 16, in 16-byte steps with at least one step. Before: `memcpy` with the
+  run length for literals, 8-byte steps for matches under 16 bytes.
+- Scope: the LZ copy stage of decompression jobs; the benchmark power-window mix has none.
+- Throughput (5700X, one thread, fixed corpus, release flags, mean per 256 KiB chunk):
+  Zig v3 245 -> 206 us, LLVM v3 275 -> 193 us. Stage timings are in opt-audit.md.
+- Reference for the user's comparison: 110-115 W, decompression only, 16 threads (GUI,
+  external sensor tool, not the A/B protocol).
+- Result: **not measured**.
+
 ### P080 — RAM inversion prefetch (unmeasured)
 
 - Date: 2026-11-21. Change: prefetch actual inversion lines four steps ahead

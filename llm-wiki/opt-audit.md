@@ -239,6 +239,13 @@ Intel P/E cores and ARM64, while every result stays verifiable. Principles:
   2.2 ms generation per dataset), hash 3%, staging 2%. Decode of a chunk is ~119 us Huffman +
   ~142 us LZ (records 417 us, floats 257, text/noise ~185). The DIV in `HashBytes` costs
   1.8 us of ~270 us per pass. A faster decoder must therefore speed up Huffman and LZ.
+  Copy stage (2026-12-17, P081, after the split above): `CopyWide` moves literals and matches
+  in 16-byte steps, at least one, so runs up to 16 bytes have no length-dependent branch or
+  library call. Mean per chunk, release flags, one 5700X core: LZ stage LLVM v3 131 -> 54 us,
+  Zig v3 102 -> 54 us; Huffman 120 (LLVM) / 131 us (Zig), now 70% of the decode time. The
+  copies use `LZH_OUT_SLACK` bytes behind the output and behind `LzhScratch::literals`.
+  Likely cause of the old cost is branch misprediction (inferred from the gain, no counters
+  read). Keep offsets below 16 off the 16-byte path (tests `lzh: ... 16-byte step`).
   Rebuilds run in per-chunk steps: `StopRequested` (parks on a pause) and the I/O hook twice
   per chunk. Same 4 s, 2-thread, LLVM v3 run: queue found drained 11 -> 0 times (measured
   while reads of the file were still serialized, see the storage notes below).
