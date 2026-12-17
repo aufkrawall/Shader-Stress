@@ -136,6 +136,7 @@ struct IoStreamer::Impl {
     bool busy = false, write = false, readback = false, sweep = false;
     uint64_t chunk = 0; // write: chunk index and the generation it carries
     uint16_t gen = 0;
+    uint64_t seq = 0; // issue order
   };
 
   Phase phase = Phase::Idle;
@@ -156,6 +157,7 @@ struct IoStreamer::Impl {
   bool writable = false, writeInFlight = false;
   uint64_t writeChunk = 0, readStartTick = 0, sweepOffset = 0;
   uint64_t rng = 1;
+  uint64_t issued = 0;
   int consecutiveFailures = 0;
   IoStreamStats stats;
   uint64_t sizeCount[kReadSizeCount] = {};
@@ -168,6 +170,11 @@ struct IoStreamer::Impl {
   uint64_t Next() {
     rng = Mix64(rng + GOLDEN_RATIO);
     return rng;
+  }
+
+  void Submit(int i, void *buf, uint64_t offset, uint32_t len, bool write) {
+    slots[i].seq = ++issued;
+    io->Submit(i, buf, offset, len, write);
   }
 
   void Disable(const std::wstring &why) {
@@ -306,7 +313,7 @@ struct IoStreamer::Impl {
       writeInFlight = true;
       writeChunk = c;
       stats.writeBytesIssued += s.len;
-      io->Submit(i, p, off, s.len, true);
+      Submit(i, p, off, s.len, true);
       return true;
     }
     return false;
@@ -326,7 +333,7 @@ struct IoStreamer::Impl {
       s.readback = s.sweep = false;
       s.offset = off;
       s.len = (uint32_t)len;
-      io->Submit(i, s.buf.ptr, off, s.len, false);
+      Submit(i, s.buf.ptr, off, s.len, false);
       return;
     }
     // Every pick hit the chunk being written: the slot stays idle until the next step.
@@ -344,7 +351,7 @@ struct IoStreamer::Impl {
     s.len = (uint32_t)len;
     sweepOffset += len;
     if (sweepOffset == bytes) sweepOffset = 0;
-    io->Submit(i, s.buf.ptr, s.offset, s.len, false);
+    Submit(i, s.buf.ptr, s.offset, s.len, false);
     return true;
   }
 
@@ -380,7 +387,7 @@ struct IoStreamer::Impl {
     // until this read-back has completed.
     s.busy = s.readback = true;
     s.write = false;
-    io->Submit(done.slot, s.buf.ptr, s.offset, s.len, false);
+    Submit(done.slot, s.buf.ptr, s.offset, s.len, false);
   }
 
   // A verified segment (one generation chunk of a read) mismatched: re-read
@@ -491,9 +498,13 @@ struct IoStreamer::Impl {
     for (int i = 0; i < slotCount; ++i) busy += slots[i].busy;
     IoCompletion done[64];
     const int n = busy ? io->Reap(done, 64, block) : 0;
+    for (int k = 0; k < n; ++k) slots[done[k].slot].busy = false;
+    uint64_t oldest = ~0ull; // still in flight
+    for (int i = 0; i < slotCount; ++i)
+      if (slots[i].busy) oldest = std::min(oldest, slots[i].seq);
+    for (int k = 0; k < n; ++k) stats.overtakes += slots[done[k].slot].seq > oldest;
     for (int k = 0; k < n && phase == Phase::Read; ++k) {
       Slot &s = slots[done[k].slot];
-      s.busy = false;
       if (s.write) FinishWrite(s, done[k]);
       else FinishRead(s, done[k]);
     }
@@ -607,9 +618,10 @@ void IoStreamer::Shutdown(bool quiet) {
     g_App.Log(L"I/O streamer: stopped after " + m.Counters() + L"; read sizes " + m.SizeMix() +
               Fmt("; %.0f reads/s, %.0f MiB/s over %.1f s", sec > 0 ? (double)m.stats.reads / sec : 0.0,
                   sec > 0 ? (double)m.stats.readBytes / 1048576.0 / sec : 0.0, sec) +
-              Fmt("; service calls %llu (all pending %llu, drained %llu)",
+              Fmt("; service calls %llu (all pending %llu, drained %llu), completed ahead of an older "
+                  "request %llu",
                   (unsigned long long)m.stats.serviceCalls, (unsigned long long)m.stats.pendingCalls,
-                  (unsigned long long)m.stats.drainedCalls));
+                  (unsigned long long)m.stats.drainedCalls, (unsigned long long)m.stats.overtakes));
     AuxStatusSetIo(false, 0);
   }
   m.phase = Impl::Phase::Idle;

@@ -11,9 +11,12 @@ public:
   ~WinBackend() override { Close(); }
 
   bool CreatePatternFile(const std::wstring &path) override {
+    // Uncached, because this handle stays open for delete-on-close: a cached
+    // handle keeps the file in the system cache, and Windows then runs every
+    // uncached read of it one at a time, whatever the queue depth.
     create_ = CreateFileW(path.c_str(), GENERIC_WRITE | DELETE, kScratchShare, nullptr, CREATE_NEW,
-                          FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_SEQUENTIAL_SCAN |
-                              FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+                          FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_NO_BUFFERING | FILE_FLAG_DELETE_ON_CLOSE,
+                          nullptr);
     return create_ != INVALID_HANDLE_VALUE;
   }
   bool AppendChunk(const void *p, size_t len) override {

@@ -141,6 +141,10 @@ struct IoStreamStats {
   uint64_t serviceCalls = 0;   // Service() calls in the read phase
   uint64_t pendingCalls = 0;   // ... that found every transfer still in flight (device-bound)
   uint64_t drainedCalls = 0;   // ... that found every transfer complete (service too rare)
+  // Transfers completed while an older one was still in flight. With mixed
+  // sizes and a queue deeper than 1 this stays 0 only when the OS or the
+  // driver runs the requests one after another.
+  uint64_t overtakes = 0;
   uint64_t readFailures = 0, writeFailures = 0;
   uint64_t transientMismatches = 0;  // re-read clean (transfer / buffer error)
   uint64_t staleMismatches = 0;      // both reads returned the previous generation

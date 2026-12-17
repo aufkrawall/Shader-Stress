@@ -319,6 +319,9 @@ def test_invariant_ram_io_verified(b):
           "InvertLinesRandomOrder" in ram and "BurstWriteVerify" in ram and "VirtualLock" in ram and
           "VerifyIoChunk" in io and "FILE_FLAG_NO_BUFFERING" in io and "O_DIRECT" in io,
           "RAM and I/O testers verify every word (70% of free RAM; 16 GiB cap in dynamic mode)")
+    create = re.search(r"bool CreatePatternFile\(.*?return create_", _read("src/engine/IoBackendWin.cpp"), re.S)
+    check(create is not None and "FILE_FLAG_NO_BUFFERING" in create.group(0),
+          "Windows I/O file is created uncached (an open cached handle serializes all reads)")
 
 
 def test_invariant_build_sanitizer_and_symbols(b):
@@ -664,6 +667,11 @@ def test_smoke_steady(b):
     check(io is not None and "queue depth 16" in log and "64 KiB chunk rewrites" in log,
           "I/O streamer: mixed-size reads at queue depth 16, budgeted generation rewrites",
           "\n".join(l for l in log.splitlines() if "I/O" in l)[-1500:])
+    if sys.platform == "win32":
+        # Thousands of 4 KiB - 1 MiB reads: none overtakes another only if they run one at a time.
+        check(re.search(r"completed ahead of an older request [1-9]", log) is not None,
+              "I/O streamer: queued reads run in parallel",
+              "\n".join(l for l in log.splitlines() if "stopped after" in l)[-900:])
     m = re.search(r"Decompression: 4\.0 MiB datasets in 16 LZH chunks .*?(\d+) far matches, 4/4 profiles", log)
     check(m is not None and int(m.group(1)) > 0 and re.search(r"[1-9]\d* decompression passes", out) is not None,
           "decompression: chunked LZH datasets with far matches and all profiles, passes verified",

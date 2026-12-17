@@ -240,7 +240,8 @@ Intel P/E cores and ARM64, while every result stays verifiable. Principles:
   ~142 us LZ (records 417 us, floats 257, text/noise ~185). The DIV in `HashBytes` costs
   1.8 us of ~270 us per pass. A faster decoder must therefore speed up Huffman and LZ.
   Rebuilds run in per-chunk steps: `StopRequested` (parks on a pause) and the I/O hook twice
-  per chunk. Same 4 s, 2-thread, LLVM v3 run: 823 -> 880 MiB/s, queue found drained 11 -> 0.
+  per chunk. Same 4 s, 2-thread, LLVM v3 run: queue found drained 11 -> 0 times (measured
+  while reads of the file were still serialized, see the storage notes below).
 - RAM tester: pinned worker slots (`RamThreadCountFor`: 1, 2 from 8 LPs, 3 from 24, 4 from
   32), 70% of free RAM (16 GiB cap in dynamic mode only, since 2026-11-15), pages locked
   best effort (`VirtualLock` after raising the working-set quota / `mlock`; logged);
@@ -271,6 +272,16 @@ Intel P/E cores and ARM64, while every result stays verifiable. Principles:
   0 mismatches (mean read is ~160 KiB, so MB/s is lower than the 256 KiB-only streamer:
   more requests, less bandwidth). Platform back ends live in `IoBackend*.cpp`; Linux
   (`io_submit`) and macOS (POSIX AIO) are compile-tested only. Power effect unmeasured.
+- **Serialized reads on Windows (2026-11-21 to 2026-12-17, `4069f99`):** the file was written
+  through a cached handle that stays open for delete-on-close. While such a handle exists,
+  uncached overlapped reads of the file run one at a time (submission stays asynchronous, so
+  nothing looks wrong): raw test on a 970 EVO, 64 KiB reads 417 MiB/s at QD1 and at QD32,
+  256 KiB 1090 at both. With an uncached creating handle: 2381 and 2504 MiB/s at QD32.
+  One worker at QD16: ~850 -> ~2350 MiB/s. `overtakes` (stop line: `completed ahead of an
+  older request N`) is 0 when requests are serialized. Never open the test file cached.
+- Storage-only, 16 workers x QD1 (user run, 970 EVO 1 TB): 2.5 GiB/s total = the drive's
+  ceiling in the raw test, 42 W package. Verification runs at ~16 GiB/s per core, so reading
+  and checking alone cannot load the CPU.
 
 ## Placement and load patterns
 
@@ -383,7 +394,7 @@ load); never part of tests. Essentials:
 | `-funroll-all-loops` (P049) | No-op 2026-10-06: identical workload instructions to the default |
 | Wider repeated far-swap groups, N = 4/8/16 (P055) | Rejected 2026-10-06: −0.3 / −3.7 / −8.5 W scalar, −0.3 / −4.3 / −11.6 W avx2 (L1-hitting repeat traffic displaces butterfly work) |
 | Software prefetch of the block streams (P055 probe) | No speedup at 8–64 vectors distance (HW prefetch already covers the sweeps); not power-tested |
-| Storage: block on any finished transfer instead of the oldest (`WaitForMultipleObjects`) | Dropped 2026-12-17: 862/877/877 vs 900/864/876 MiB/s (3 runs each, QD16, one blocking worker; the drive limits). Not possible to matter with 16 storage-only workers (one request each). An I/O completion port is not justified either |
+| Storage: block on any finished transfer instead of the oldest (`WaitForMultipleObjects`) | Dropped 2026-12-17: 2189/2183/2220 vs 2046/2127/2196 MiB/s at QD16, 1613/1446/1356 vs 1583/1568/1546 at QD4 (3 runs each, one blocking worker, parallel reads): no consistent gain. Cannot matter with 16 storage-only workers (one request each). An I/O completion port is not justified either |
 | Replacing the DIV in `HashBytes` to raise decompression power | Not done: 1.8 us of ~270 us per pass (2026-12-17) |
 | Far stream with skipped lines (stride 8 + 4 group, P057) | Neutral 2026-10-06 (−0.1 ±0.4 W): the stream must be contiguous |
 

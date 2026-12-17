@@ -1,5 +1,14 @@
 # Recent Changes Log
 
+## 2026-12-17 — Storage reads ran one at a time; first package power readings
+
+- Found through the user's storage-only run (16 workers 2.5 GiB/s vs one worker 0.85):
+  see "Serialized reads" in opt-audit.md. Fixed by creating the file uncached.
+- User readings (GUI, 16 threads, 5700X, external sensor tool, 5-15 s runs, not the A/B
+  protocol): decompression 112 W, RAM only 80 W, storage only 42 W.
+  Decompression is at the level of the realistic compiler sim (~110 W). RAM only is limited
+  by memory bandwidth (one tester verifies at 23 GiB/s, 16 at ~4 GiB/s each).
+
 ## 2026-12-17 — Power summaries per run and dynamic phase; open measurements
 
 - Checked with a stand-in `PowerReader.exe` (fixed readings); not yet with the real sensor
