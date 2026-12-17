@@ -367,6 +367,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
              std::to_wstring(g_Workers.size()) + L" (one per logical CPU)";
     part3 += L"\n  > Sim Compilers: " + FmtNum(g_App.activeCompilers);
     part3 += L"\n  > Decompressors: " + FmtNum(g_App.activeDecomp);
+    if (wa.handoff) part3 += L"\n  > Frame Tasks: " + FmtNum((uint64_t)wa.handoff);
     part3 += L"\nRAM Tester: " + std::wstring(g_App.ramActive ? L"ACTIVE" : L"Idle");
     if (wa.ram) part3 += L" [" + std::to_wstring(wa.ram) + L" worker(s)]";
     if (aux.ramBytes)

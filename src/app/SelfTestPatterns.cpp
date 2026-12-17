@@ -184,7 +184,8 @@ void TestPhasePlan(SelfCheckFn check) {
         "patterns: every dynamic phase is named");
   Check(PatternWorkloadFor(kIsaHeavy, WL_AUTO) == ResolveSelectedWorkload(WL_AUTO) &&
             PatternWorkloadFor(kIsaSim, WL_AUTO) == WL_SCALAR_SIM &&
-            PatternWorkloadFor(kIsaLight, WL_AUTO) == WL_SCALAR,
+            PatternWorkloadFor(kIsaLight, WL_AUTO) == WL_SCALAR &&
+            PatternWorkloadFor(kIsaMix, WL_AUTO) == NormalizeWorkloadSelection(WL_SIMD_MIX),
         "patterns: Auto picks heavy SIMD / compiler sim / light ISA per phase");
   Check(PatternWorkloadFor(kIsaSim, WL_AVX2) == -1 && PatternWorkloadFor(kIsaHeavy, WL_SCALAR_SIM) == -1,
         "patterns: an explicit ISA selection applies to every phase");
@@ -228,7 +229,7 @@ void TestPhasePlan(SelfCheckFn check) {
 
   // Phase ISA plan: heavy SIMD has the largest share of compute phases; every
   // class reaches the light-load / single-core phases within 3 loops.
-  int share[3] = {}, total = 0;
+  int share[kPatternIsaClasses] = {}, total = 0;
   bool lightPhasesRotate = true;
   for (int loop = 0; loop < 6; ++loop)
     for (int ph = 0; ph < DYNAMIC_PHASES; ++ph) {

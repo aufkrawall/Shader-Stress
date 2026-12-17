@@ -3,6 +3,7 @@
 // Every role runs on its own pinned worker (one per logical CPU).
 #include "engine/AuxStress.h"
 #include "engine/BenchProof.h"
+#include "engine/Handoff.h"
 #include "engine/IoAssets.h"
 #include "engine/RelayCheck.h"
 #include "workloads/Decompress.h"
@@ -208,6 +209,60 @@ void RunComputeJob(int idx, Worker &w, int lp) {
   }
 }
 
+// One handoff of the frame load (Handoff.h): check what the previous core
+// wrote, repeat its job or compute a new one, rewrite the packet, pass it on.
+void RunHandoffJob(int idx, Worker &w, int lp) {
+  BeginJob(JOB_WORKLOAD_HANDOFF, 0, 0);
+  if (!JobAdmitted()) return;
+  const uint32_t gen = CurrentJob().gen;
+  const std::shared_ptr<HandoffRing> ring = CurrentHandoffRing(); // kept alive while a packet is held
+  const int member =
+      HandoffMemberOf(idx, WorkAssignment::Unpack(g_App.assignment.load(std::memory_order_acquire)));
+  HandoffPacket *const p = ring ? ring->Take(member, g_App.workGen, gen) : nullptr;
+  if (!p) {
+    WaitForAssignmentChange(w, gen); // returns at once unless this window has no place for it
+    return;
+  }
+  const HandoffCheck c = CheckHandoffPacket(*p);
+  CountHandoff(p->words * sizeof(uint64_t));
+  if (c.badWords) {
+    ReportHardwareError(
+        ErrorSource::Cpu, -1,
+        L"core-to-core handoff: " + std::to_wstring(c.badWords) + L" wrong words in a packet of " +
+            FmtBytes(p->words * sizeof(uint64_t)) + L" written by " +
+            (p->writerLp >= 0 ? DescribeLp(p->writerLp) : std::wstring(L"the control thread")) +
+            L", read by " + DescribeLp(lp) + L": word " + std::to_wstring(c.first.index - p->base) +
+            L" expected " + FmtHex64(c.first.expected) + L" got " + FmtHex64(c.first.actual) +
+            (c.stale ? L" (content of the previous handoff: stale cache data)" : L"") +
+            (c.cleared ? L"; a second read was right" : L"") +
+            L" -> caches, core interconnect or one of the two cores");
+  }
+  const auto interrupted = [] { return CurrentJob().stopped || g_App.quit.load(std::memory_order_relaxed); };
+  if (p->jobPending) {
+    const WorkloadType type = (WorkloadType)p->jobType;
+    BeginJob(type, p->jobSeed, p->jobComplexity);
+    const uint64_t mine = RunComputeWorkload(type, p->jobSeed, p->jobComplexity);
+    p->jobPending = false;
+    if (!interrupted()) {
+      CountHandoffJob();
+      JobSpec spec;
+      spec.seed = p->jobSeed;
+      spec.complexity = p->jobComplexity;
+      if (mine != p->jobResult) ResolveMismatch(type, spec, mine, lp, PairPeer{-1, p->jobLp, p->jobResult});
+    }
+  } else {
+    p->jobType = (uint32_t)ActiveComputeWorkload();
+    p->jobSeed = Mix64(HandoffSeed(p->seed, p->generation));
+    p->jobComplexity = 50 << ((p->jobSeed >> 7) & 3); // about 0.1 to 1 ms
+    BeginJob((int)p->jobType, p->jobSeed, p->jobComplexity);
+    p->jobResult = RunComputeWorkload((WorkloadType)p->jobType, p->jobSeed, p->jobComplexity);
+    p->jobLp = lp;
+    p->jobPending = !interrupted();
+  }
+  AdvanceHandoffPacket(*p, lp);
+  ring->Pass(p);
+}
+
 // `datasets` counts the corpora this worker has built. The seed follows it and
 // not the number of jobs, so jobs revoked before or during a rebuild (dynamic
 // mode) never skip the fixed corpus.
@@ -331,6 +386,7 @@ void WorkerThread(int idx) {
     AdmitWork(role, gen);
     switch (role) {
     case WorkerRole::Compute: RunComputeJob(idx, w, lp); break;
+    case WorkerRole::Handoff: RunHandoffJob(idx, w, lp); break;
     case WorkerRole::Stream:
       if (g_App.mode == MODE_STORAGE) {
         const WorkAssignment assignment = WorkAssignment::Unpack(g_App.assignment.load());

@@ -98,6 +98,7 @@ const char *WorkloadCliName(int workload) {
   case JOB_WORKLOAD_RAM: return "ram-tester";
   case JOB_WORKLOAD_IO: return "io-tester";
   case JOB_WORKLOAD_STREAM: return "io-stream (decompress + verified reads)";
+  case JOB_WORKLOAD_HANDOFF: return "core handoff";
   default: return "none";
   }
 }

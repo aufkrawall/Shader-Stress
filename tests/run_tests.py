@@ -185,6 +185,8 @@ INVALID_ARGS = [
     (["--mode", "steady", "--duration", "1", "--io-path", os.path.join(PROJECT_ROOT, "no-such-dir-5e1f")],
      2, None, "--io-path missing directory"),
     (["--mode", "steady", "--duration", "1", "--io-path"], 2, None, "--io-path missing value"),
+    (["--mode", "steady", "--duration", "1", "--phase", "2"], 2, "--phase requires", "--phase outside dynamic mode"),
+    (["--mode", "dynamic", "--duration", "1", "--phase", "17"], 2, None, "--phase above the last phase"),
     (["--stop-on-error"], 2, None, "--stop-on-error without action"),
     (["--mode", "steady", "--duration", "1", "--test-fault", "x"], 2, None, "--test-fault unknown kind"),
     (["--io-readonly"], 2, None, "--io-readonly without action"),
@@ -877,6 +879,19 @@ def test_smoke_dynamic(b):
               "runs watch the Windows log for hardware errors (or say why not)", log[-1500:])
 
 
+def test_smoke_frames(b):
+    """The frame phase alone: packets cross cores, jobs are repeated by the next member."""
+    phases = re.search(r"enum DynamicPhase \{(.*?)kDynamicPhaseCount", _read("src/engine/Scheduler.h"), re.S).group(1)
+    number = 1 + re.findall(r"kPhase\w+", phases).index("kPhaseFrames")
+    out = _smoke(b, "dynamic frame phase 3 s (2 threads)",
+                 ["--mode", "dynamic", "--phase", str(number), "--duration", "3", "--isa", "auto"])
+    log = Path(WORK_DIR, "ShaderStress.log").read_text(encoding="utf-8", errors="replace")
+    m = re.search(r"Core handoffs: (\d+) packets checked .*?, (\d+) jobs repeated", out)
+    check(m is not None and int(m.group(1)) > 50 and int(m.group(2)) > 10 and
+          f"phase {number}/" in log and "RAM 0 B, I/O 0 B" in out,
+          "frame phase hands verified packets from core to core", out + log[-1200:])
+
+
 def test_smoke_corecycle(b):
     out = _smoke(b, "corecycle 3 s (1 s dwell, fixed ISA)",
                  ["--mode", "corecycle", "--dwell", "1", "--duration", "3", "--isa", "scalar"])
@@ -1225,6 +1240,7 @@ STRESS_TESTS = [
     test_smoke_ram_slot,
     test_smoke_io_path_readonly,
     test_smoke_dynamic,
+    test_smoke_frames,
     test_smoke_corecycle,
     test_smoke_injected_faults,
     test_smoke_unfinished_run,

@@ -94,14 +94,14 @@ SRC_COMMON = [
     "src/workloads/Huffman.cpp", "src/workloads/Decompress.cpp", "src/workloads/DecompressData.cpp",
     "src/workloads/DecompressJob.cpp",
     "src/engine/Verification.cpp", "src/engine/RelayCheck.cpp", "src/engine/Worker.cpp", "src/engine/Scheduler.cpp",
-    "src/engine/Patterns.cpp", "src/engine/WorkProof.cpp", "src/engine/BenchProof.cpp",
+    "src/engine/Patterns.cpp", "src/engine/Handoff.cpp", "src/engine/WorkProof.cpp", "src/engine/BenchProof.cpp",
     "src/engine/Watchdog.cpp", "src/engine/RamStress.cpp", "src/engine/RamPatterns.cpp", "src/engine/IoStress.cpp", "src/engine/IoAssets.cpp",
     "src/engine/IoFile.cpp",
     "src/engine/IoBackendWin.cpp", "src/engine/IoBackendPosix.cpp",
     "src/app/CliArgs.cpp", "src/app/CliRun.cpp", "src/app/CliResult.cpp", "src/app/SelfTest.cpp", "src/app/SelfTestAux.cpp",
     "src/app/SelfTestIo.cpp",
     "src/app/SelfTestPatterns.cpp", "src/app/SelfTestWhea.cpp", "src/app/SelfTestProof.cpp", "src/app/SelfTestBench.cpp", "src/app/SelfTestV5.cpp",
-    "src/app/SelfTestDecomp.cpp", "src/app/SelfTestFaults.cpp",
+    "src/app/SelfTestDecomp.cpp", "src/app/SelfTestFaults.cpp", "src/app/SelfTestHandoff.cpp",
     "src/app/ShaderStress.cpp",
 ]
 

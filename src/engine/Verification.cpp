@@ -11,6 +11,7 @@
 namespace {
 std::atomic<uint64_t> s_goldenChecks{0}, s_goldenFailures{0};
 std::atomic<uint64_t> s_relayChecks{0}, s_relayMismatches{0};
+std::atomic<uint64_t> s_handoffs{0}, s_handoffBytes{0}, s_handoffJobs{0};
 std::atomic<uint64_t> s_pairsSameCore{0}, s_pairsCrossCore{0};
 std::atomic<uint64_t> s_decompPasses{0}, s_decompFailures{0};
 std::atomic<uint64_t> s_decompGolden{0};
@@ -229,6 +230,7 @@ void ResetVerification() {
             (fromChallenge ? L" (from benchmark challenge)" : L""));
   s_goldenChecks = 0;
   s_relayChecks = s_relayMismatches = 0;
+  s_handoffs = s_handoffBytes = s_handoffJobs = 0;
   s_pairsSameCore = 0;
   s_pairsCrossCore = 0;
   s_goldenFailures = 0;
@@ -319,6 +321,9 @@ VerifyStats GetVerifyStats() {
   v.pairsCrossCore = s_pairsCrossCore.load(std::memory_order_relaxed);
   v.relayChecks = s_relayChecks.load(std::memory_order_relaxed);
   v.relayMismatches = s_relayMismatches.load(std::memory_order_relaxed);
+  v.handoffs = s_handoffs.load(std::memory_order_relaxed);
+  v.handoffBytes = s_handoffBytes.load(std::memory_order_relaxed);
+  v.handoffJobs = s_handoffJobs.load(std::memory_order_relaxed);
   v.goldenChecks = s_goldenChecks.load(std::memory_order_relaxed);
   v.goldenFailures = s_goldenFailures.load(std::memory_order_relaxed);
   v.decompPasses = s_decompPasses.load(std::memory_order_relaxed);
@@ -350,6 +355,13 @@ void CountRelayCheck(bool failed) {
   s_relayChecks.fetch_add(1, std::memory_order_relaxed);
   if (failed) s_relayMismatches.fetch_add(1, std::memory_order_relaxed);
 }
+
+void CountHandoff(uint64_t bytes) {
+  s_handoffs.fetch_add(1, std::memory_order_relaxed);
+  s_handoffBytes.fetch_add(bytes, std::memory_order_relaxed);
+}
+
+void CountHandoffJob() { s_handoffJobs.fetch_add(1, std::memory_order_relaxed); }
 
 void CountDecompPasses(const DecompressJobResult &r) {
   s_decompPasses.fetch_add(r.passes, std::memory_order_relaxed);

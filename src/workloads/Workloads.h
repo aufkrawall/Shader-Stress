@@ -126,6 +126,7 @@ constexpr int JOB_WORKLOAD_DECOMPRESS = 100;
 constexpr int JOB_WORKLOAD_RAM = 101;
 constexpr int JOB_WORKLOAD_IO = 102;
 constexpr int JOB_WORKLOAD_STREAM = 103; // stream slot: decompression + async verified reads
+constexpr int JOB_WORKLOAD_HANDOFF = 104; // frame load: packets passed between cores
 
 JobContext &CurrentJob();
 // Name of a WorkloadType (as for --isa) or JOB_WORKLOAD_* value.

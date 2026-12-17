@@ -146,6 +146,7 @@ void PrintCliHelp() {
       << "  --stop-on-error          End the run at the first error (exit 5); the results show when\n"
       << "                           and under which load it was found.\n"
       << "  --threads <n>            Use at most N worker threads (fastest cores first).\n"
+      << "  --phase <n>              Dynamic mode: repeat only phase N (numbers as in the log).\n"
       << "  --dwell <sec>            Core-cycle time per core (default 60).\n"
       << "  --no-ram                 Never run the RAM tester.\n"
       << "  --no-io                  Never run the storage tester (no temp file writes).\n"
@@ -342,6 +343,11 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
       }
       continue;
     }
+    if (lowered == L"--phase") {
+      if (TakePositiveInt(args, i, L"--phase", 1, DYNAMIC_PHASES, o.run.dynamicPhase, result.errors))
+        o.hasRunTuning = true;
+      continue;
+    }
     if (lowered == L"--dwell") {
       int v = 0;
       if (TakePositiveInt(args, i, L"--dwell", 1, 86400, v, result.errors)) {
@@ -440,7 +446,7 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
       (o.verifyRequested || o.reproRequested || o.forceWizard || o.runRequested || o.hasMode ||
        o.hasIsa || o.selfTestRequested || o.hashRoundtripRequested || o.noAvx512 || o.noAvx2 ||
        o.run.noRam || o.run.noIo || o.run.noDecomp || o.run.ramBytes || o.run.ioReadOnly || o.run.ioDepth ||
-       !o.run.ioDir.empty() || o.run.stopOnError || o.run.testFault != TestFault::None)) {
+       !o.run.ioDir.empty() || o.run.stopOnError || o.run.dynamicPhase || o.run.testFault != TestFault::None)) {
     AddError(result.errors, L"--verify-result only combines with --threads and --quiet.");
   }
   if (o.verifyRequested && o.reproRequested)
@@ -473,6 +479,8 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
     AddError(result.errors, L"--isa simd-mix is a stability load and has no benchmark score.");
   if (o.hasDwell && !(o.hasMode && o.mode == MODE_CORE_CYCLE) && !o.forceWizard)
     AddError(result.errors, L"--dwell only applies to --mode corecycle.");
+  if (o.run.dynamicPhase && (!o.hasMode || o.mode != MODE_DYNAMIC))
+    AddError(result.errors, L"--phase requires --mode dynamic.");
   if (o.run.decompSeed && (!o.hasMode || o.mode != MODE_DECOMPRESS))
     AddError(result.errors, L"--decomp-seed requires --mode decompress.");
   if (o.run.decompCore && (!o.hasMode || o.mode != MODE_DECOMPRESS))

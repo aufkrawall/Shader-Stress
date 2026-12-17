@@ -372,6 +372,7 @@ struct RunOptions {
   bool ioReadOnly = false;      // --io-readonly: no rewrites of the I/O tester file
   int coreCycleDwellSec = CORE_CYCLE_DEFAULT_DWELL_SEC;
   bool powerWindow = false;     // --power-window: no score, no result file
+  int dynamicPhase = 0;         // --phase: repeat only this dynamic phase (1-based), 0 = all
   bool stopOnError = false;     // --stop-on-error: end the run at the first error
   TestFault testFault = TestFault::None; // --test-fault (regression tests only)
 };
@@ -415,7 +416,8 @@ void ApplyWorkloadConfig(int workloadSel);
 // Layout: [offset:13][comps:13][decoder or storage count:13][ramPlace:9][flags:16]
 // (13 bits: up to 4096 worker slots).
 // Bit 0 denotes the mixed-mode stream slot, bits 1–13 hold the RAM worker
-// count, bit 14 denotes an isolated storage pool, and bit 15 denotes a pause.
+// count, bit 14 denotes an isolated storage pool, bits 0 and 14 together the
+// frame load (the count is its members), and bit 15 denotes a pause.
 // Every role occupies one pinned
 // worker slot, in the order compute, decompress, I/O stream, RAM testers (from
 // `offset`). `paused` (dynamic load patterns): running jobs park in place and
@@ -431,16 +433,20 @@ struct WorkAssignment {
   // into the window (the other roles keep their order around them). Dynamic
   // mode moves it on, so every core and every CCD gets to test memory.
   int ramPlace = 0;
+  // Frame load (Handoff.h): members that pass packets to each other, behind the
+  // compute workers; no other roles next to them. `ramPlace` then turns the
+  // whole row of roles by that many slots.
+  int handoff = 0;
   bool paused = false;
 
   static constexpr int RAM_PLACES = 511;
-  int Active() const { return comps + decomp + io + ram; }
+  int Active() const { return comps + decomp + io + ram + handoff; }
   uint64_t Pack() const {
     const bool parallelIo = io > 1;
     return ((uint64_t)(offset & 0x1FFF) << 51) | ((uint64_t)(comps & 0x1FFF) << 38) |
-           ((uint64_t)((parallelIo ? io : decomp) & 0x1FFF) << 25) |
-           ((uint64_t)(ramPlace & RAM_PLACES) << 16) | (io == 1 ? 1u : 0u) |
-           ((uint64_t)(ram & 0x1FFF) << 1) | (parallelIo ? (1u << 14) : 0u) |
+           ((uint64_t)((handoff ? handoff : parallelIo ? io : decomp) & 0x1FFF) << 25) |
+           ((uint64_t)(ramPlace & RAM_PLACES) << 16) | (io == 1 || handoff ? 1u : 0u) |
+           ((uint64_t)(ram & 0x1FFF) << 1) | (parallelIo || handoff ? (1u << 14) : 0u) |
            (paused ? (1u << 15) : 0u);
   }
   static WorkAssignment Unpack(uint64_t v) {
@@ -449,7 +455,8 @@ struct WorkAssignment {
     a.comps = (int)((v >> 38) & 0x1FFF);
     const int sharedCount = (int)((v >> 25) & 0x1FFF);
     a.ramPlace = (int)((v >> 16) & RAM_PLACES);
-    if (v & (1u << 14)) a.io = sharedCount;
+    if ((v & (1u << 14)) && (v & 1u)) a.handoff = sharedCount;
+    else if (v & (1u << 14)) a.io = sharedCount;
     else {
       a.decomp = sharedCount;
       a.io = (int)(v & 1u);
@@ -464,10 +471,12 @@ struct WorkAssignment {
   bool operator!=(const WorkAssignment &o) const { return !(*this == o); }
 };
 
-enum class WorkerRole : int { Idle = 0, Compute = 1, Decompress = 2, Stream = 3, Ram = 4 };
+enum class WorkerRole : int { Idle = 0, Compute = 1, Decompress = 2, Stream = 3, Ram = 4, Handoff = 5 };
 WorkerRole RoleOf(int workerIdx, const WorkAssignment &a);
 // RAM tester index (0..a.ram-1) of a worker with WorkerRole::Ram, else -1.
 int RamTesterIndexOf(int workerIdx, const WorkAssignment &a);
+// Member number (0..a.handoff-1) of a worker with WorkerRole::Handoff, else -1.
+int HandoffMemberOf(int workerIdx, const WorkAssignment &a);
 // Which of the run's `testers` RAM testers that worker drives, else -1. More
 // testers than RAM slots take turns: each `ramPlace` has its own group.
 int RamPoolIndexOf(int workerIdx, const WorkAssignment &a, int testers);

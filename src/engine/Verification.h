@@ -144,6 +144,9 @@ struct VerifyStats {
   uint64_t pairsCrossCore = 0;  // compared pairs run on two different cores
   uint64_t relayChecks = 0;     // single-core jobs repeated on another core (RelayCheck.h)
   uint64_t relayMismatches = 0;
+  uint64_t handoffs = 0;        // packets checked after crossing cores (Handoff.h)
+  uint64_t handoffBytes = 0;
+  uint64_t handoffJobs = 0;     // small jobs repeated by the next core
   uint64_t goldenChecks = 0;
   uint64_t goldenFailures = 0;
   uint64_t decompPasses = 0;
@@ -161,6 +164,8 @@ struct VerifyStats {
 VerifyStats GetVerifyStats();
 void CountGoldenCheck(bool failed);
 void CountRelayCheck(bool failed);
+void CountHandoff(uint64_t bytes);
+void CountHandoffJob();
 struct DecompressJobResult;
 void CountDecompPasses(const DecompressJobResult &result);
 void CountRamVerified(uint64_t bytes);

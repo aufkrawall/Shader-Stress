@@ -23,6 +23,12 @@ bool WorkersStuck();
 [[noreturn]] void ExitWithStuckWorkers(int exitCode);
 void WaitForAssignmentChange(const Worker &worker, uint32_t generation);
 
+// Frame load (Handoff.h): `comps` compute workers that never pause (game and
+// render thread) and plan.members workers passing packets to each other, as far
+// as slots exist. `place` turns the roles around the slots.
+struct HandoffPlan;
+void SetHandoffWork(int comps, const HandoffPlan &plan, int place);
+
 // Interruptible pacing sleep for load patterns; returns false when the
 // current mode loop must exit (stop/quit/mode change).
 bool PatternSleep(int ms, int mode);
@@ -40,6 +46,7 @@ enum DynamicPhase {
   kPhaseSim,
   kPhaseSmtMix,
   kPhasePulseLight,
+  kPhaseFrames,
   kPhaseHotDrop,
   kPhaseBoost,
   kPhaseSweep,
@@ -54,7 +61,8 @@ constexpr int DYNAMIC_PHASE_MS = 8000;
 const wchar_t *DynamicPhaseName(int phase1Based);
 
 // Workload classes of dynamic phases (applied only when the ISA is Auto).
-enum PatternIsa { kIsaHeavy = 0, kIsaSim = 1, kIsaLight = 2 };
+enum PatternIsa { kIsaHeavy = 0, kIsaSim = 1, kIsaLight = 2, kIsaMix = 3 };
+constexpr int kPatternIsaClasses = 4;
 // WorkloadType for a phase class, or -1 when the user selected an ISA
 // explicitly (the selection then applies to every phase).
 int PatternWorkloadFor(int isaClass, int selectedWorkload);
@@ -67,6 +75,8 @@ int DynamicPhaseIsaClass(int phase0, int loop, uint64_t random);
 int SweepIsaClass(uint64_t step, int cores);
 // Roles of window `window` in the light-load phases: alternates compute,
 // decompression and (two threads) one of each, all at near-maximum boost.
+// Load class of window `window` of the frame phase. Pure (unit tested).
+int FrameIsaClass(int window);
 // comps + decomp == threads. Pure (unit tested).
 struct LightLoad {
   int comps = 0, decomp = 0;

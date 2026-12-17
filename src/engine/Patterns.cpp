@@ -6,6 +6,7 @@
 // with randomized parameters per loop. Work running across load steps is
 // paused in place or pulse-gated instead of aborted, so it is still verified.
 #include "engine/Scheduler.h"
+#include "engine/Handoff.h"
 #include "engine/BenchProof.h"
 #include "core/RunJournal.h"
 #include "core/Topology.h"
@@ -27,6 +28,7 @@ const PhaseDef kPhases[DYNAMIC_PHASES] = {
     {L"Compiler sim, all threads"},
     {L"SMT mix: compute + decompress per core"},
     {L"Fast pulses: light ISA, 20 ms -> 250 us"},
+    {L"Game frames: busy threads + tasks passed between cores"},
     {L"Hot drop: all-core heat -> 1-2 boosting cores"},
     {L"Boost from idle: single-core bursts"},
     {L"Single-core sweep"},
@@ -55,20 +57,21 @@ std::wstring DescribeSlot(int slot) {
 }
 
 struct PhaseSnap {
-  uint64_t jobs, aborted, pairs, mismatched, relayed, golden, decomp, ram, io, errors, parks;
+  uint64_t jobs, aborted, pairs, mismatched, relayed, golden, decomp, ram, io, errors, parks, handoffs;
 };
 
 PhaseSnap Snap() {
   const VerifyStats v = GetVerifyStats();
   return {g_App.shaders.load(), v.computeAborted, v.pairsMatched, v.pairsMismatched, v.relayChecks,
           v.goldenChecks, v.decompPasses, v.ramBytesVerified, v.ioBytesVerified,
-          g_App.errors.load(), PatternParkCount()};
+          g_App.errors.load(), PatternParkCount(), v.handoffs};
 }
 
 const wchar_t *IsaClassName(int cls) {
   switch (cls) {
   case kIsaHeavy: return L"heavy";
   case kIsaSim: return L"compiler sim";
+  case kIsaMix: return L"mixed SIMD";
   default: return L"light";
   }
 }
@@ -93,11 +96,11 @@ bool RunBursts(int mode, int onLo, int onHi, int offLo, int offHi, Rand rand, Ke
 void LogLoadSummary(const std::wstring &what, const PhaseSnap &a, double sec, uint64_t startTick) {
   const PhaseSnap b = Snap();
   g_App.Log(what + Fmt(" summary (%.1f s): jobs +%llu, aborted +%llu, pairs +%llu "
-                "(mismatched +%llu), cross-core repeats +%llu, golden +%llu, decomp passes +%llu, parks +%llu, errors +%llu",
+                "(mismatched +%llu), cross-core repeats +%llu, handoffs +%llu, golden +%llu, decomp passes +%llu, parks +%llu, errors +%llu",
                 sec, (unsigned long long)(b.jobs - a.jobs),
                 (unsigned long long)(b.aborted - a.aborted), (unsigned long long)(b.pairs - a.pairs),
                 (unsigned long long)(b.mismatched - a.mismatched),
-                (unsigned long long)(b.relayed - a.relayed),
+                (unsigned long long)(b.relayed - a.relayed), (unsigned long long)(b.handoffs - a.handoffs),
                 (unsigned long long)(b.golden - a.golden), (unsigned long long)(b.decomp - a.decomp),
                 (unsigned long long)(b.parks - a.parks), (unsigned long long)(b.errors - a.errors)) +
             L", RAM +" + FmtBytes(b.ram - a.ram) + L", I/O +" + FmtBytes(b.io - a.io) +
@@ -142,6 +145,7 @@ int PatternWorkloadFor(int isaClass, int selectedWorkload) {
   switch (isaClass) {
   case kIsaHeavy: return ResolveSelectedWorkload(WL_AUTO); // widest supported SIMD
   case kIsaSim: return WL_SCALAR_SIM;
+  case kIsaMix: return NormalizeWorkloadSelection(WL_SIMD_MIX); // SSE2 / NEON without AVX2
   default: return WL_SCALAR;                                // SSE2 / NEON synthetic
   }
 }
@@ -167,6 +171,7 @@ int DynamicPhaseIsaClass(int phase0, int loop, uint64_t random) {
   case kPhaseSim: return kIsaSim;   // all-core realistic compile load
   case kPhaseSmtMix: return alt;    // SMT mix
   case kPhasePulseLight: return kIsaLight; // light-ISA pulses (higher V/F point)
+  case kPhaseFrames: return FrameIsaClass(loop); // first window
   case kPhaseHotDrop: case kPhaseBoost: return LightLoadIsaClass(loop); // first window; changes within the phase
   case kPhaseSweep: return SweepIsaClass((uint64_t)loop, 1); // sweep: sim, heavy, light
   case kPhaseRandom: {              // random mix: 1/2 heavy, 1/3 sim, 1/6 light
@@ -175,6 +180,11 @@ int DynamicPhaseIsaClass(int phase0, int loop, uint64_t random) {
   }
   default: return kIsaHeavy;        // heat, all units, pulses, steps, ramp, square wave
   }
+}
+
+int FrameIsaClass(int window) {
+  static const int kRotate[3] = {kIsaMix, kIsaSim, kIsaLight};
+  return kRotate[(unsigned)window % 3];
 }
 
 int SweepIsaClass(uint64_t step, int cores) {
@@ -224,6 +234,7 @@ void DynamicLoop() {
   std::mt19937_64 rng(seed);
   const int cores = std::max(1, CoreCycleCoreCount());
   const int primaries = SmtPrimarySlots();
+  int frameWindows = 0;   // moves the busy threads of the frame phase to other cores
   uint64_t sweepStep = 0; // core visits of the single-core sweep, across loops
   g_App.loops = 0;
   g_App.Log(Fmt("Dynamic: %d phases x %d s per loop, pattern seed 0x%016llx, %d slots, %d cores, "
@@ -250,7 +261,13 @@ void DynamicLoop() {
                   : GetResolvedISAName(g_App.selectedWorkload.load()) + L" (fixed by user)";
   };
 
-  for (int pIdx = 0; g_App.running && g_App.mode == mode; pIdx = (pIdx + 1) % DYNAMIC_PHASES) {
+  int only = std::clamp(g_RunOpts.dynamicPhase, 0, DYNAMIC_PHASES); // --phase
+  if ((only == kPhaseRam + 1 && g_RunOpts.noRam) || (only == kPhaseFrames + 1 && cpu < 2)) {
+    g_App.Log(L"Dynamic: the phase chosen with --phase cannot run with these options; running all phases");
+    only = 0;
+  }
+  for (int pIdx = only ? only - 1 : 0; g_App.running && g_App.mode == mode;
+       pIdx = only ? only - 1 : (pIdx + 1) % DYNAMIC_PHASES) {
     const int loop = g_App.loops.load();
     g_App.currentPhase = pIdx + 1;
     const auto phaseStart = std::chrono::steady_clock::now();
@@ -326,6 +343,27 @@ void DynamicLoop() {
       const int c = (primaries > 0 && primaries < cpu) ? primaries : std::max(1, cpu / 2);
       SetWork(c, cpu - c, false, false);
       ok = Sleep(dur);
+      break;
+    }
+    case kPhaseFrames: { // frame-paced tasks: partial load, short idles, data from other cores
+      if (cpu < 2) continue; // nobody to hand a packet to
+      Start(FrameIsaClass(loop), L"mixed SIMD, compiler sim and light ISA in turn");
+      for (int window = loop; ok && elapsedMs() < dur; ++window) {
+        static const int kFrameUs[] = {4000, 8333, 16667}; // 250, 120 and 60 frames/s
+        const int busy = cpu >= 4 ? Rand(1, 2) : 0;        // game and render thread
+        HandoffPlan plan;
+        plan.members = cpu - busy;
+        plan.packets = Rand(1, std::min(plan.members, HandoffRing::kMaxPackets));
+        plan.hops = Rand(4, 16);
+        plan.periodUs = kFrameUs[Rand(0, 2)];
+        plan.seed = rng();
+        g_App.Log(Fmt("Dynamic frames: %d busy + %d task threads, %d packets x %d handoffs per %.1f ms frame, ISA class ",
+                      busy, plan.members, plan.packets, plan.hops, plan.periodUs / 1000.0) +
+                  IsaClassName(FrameIsaClass(window)));
+        SetIsa(FrameIsaClass(window));
+        SetHandoffWork(busy, plan, frameWindows++);
+        ok = Sleep(std::min(2000, std::max(0, dur - elapsedMs())));
+      }
       break;
     }
     case kPhaseHotDrop:
@@ -418,7 +456,7 @@ void DynamicLoop() {
     }
     PauseWork(false); // a stop during an off window must not leave jobs parked
     LogLoadSummary(L"Dynamic phase " + std::to_wstring(pIdx + 1), snap, elapsedMs() / 1000.0, phaseTick);
-    if (ok && pIdx == DYNAMIC_PHASES - 1)
+    if (ok && (only || pIdx == DYNAMIC_PHASES - 1))
       g_App.loops++;
   }
   SetPulse(0, 0);

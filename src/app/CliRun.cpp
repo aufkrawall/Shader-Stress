@@ -317,7 +317,8 @@ static std::vector<std::string> BuildDashboardLines() {
   const WorkAssignment wa = WorkAssignment::Unpack(g_App.assignment.load());
   if (wa.ram) ram += " [" + std::to_string(wa.ram) + " worker(s)]";
   L.push_back("Workers: compute " + std::to_string(g_App.activeCompilers.load()) +
-              ", decompress " + std::to_string(g_App.activeDecomp.load()) + " | RAM: " + ram +
+              ", decompress " + std::to_string(g_App.activeDecomp.load()) +
+              (wa.handoff ? ", frame tasks " + std::to_string(wa.handoff) : std::string()) + " | RAM: " + ram +
               " | I/O: " + (g_App.ioActive ? "ACTIVE (stream worker)" : "idle") + " | " +
               std::to_string(wa.Active()) + "/" + std::to_string(g_Workers.size()) + " slots");
   VerifyStats v = GetVerifyStats();
@@ -371,6 +372,9 @@ static void PrintFinalResults(const CliOptions &options) {
   if (v.relayChecks)
     std::cout << "Cross-core checks: " << v.relayChecks
               << " single-core jobs repeated on another core (" << v.relayMismatches << " differed)\n";
+  if (v.handoffs)
+    std::cout << "Core handoffs: " << v.handoffs << " packets checked (" << ToNarrow(FmtBytes(v.handoffBytes))
+              << "), " << v.handoffJobs << " jobs repeated on the next core\n";
   std::cout << "Errors: " << (unsigned long long)g_App.errors.load() << " (CPU " << v.cpuErrors
             << ", RAM " << v.ramErrors << ", I/O " << v.ioErrors << ")\n";
   const std::wstring first = FormatFirstError();

@@ -4,6 +4,7 @@
 #include "engine/Scheduler.h"
 #include "core/RunJournal.h"
 #include "engine/AuxStress.h"
+#include "engine/Handoff.h"
 #include "core/Topology.h"
 #include "engine/BenchProof.h"
 #include "engine/Verification.h"
@@ -41,6 +42,9 @@ void PublishAssignment(const WorkAssignment &a, bool force = false) {
     g_App.ramActive = a.ram > 0;
   }
   s_workCv.notify_all();
+  // Members waiting for a packet see the new generation.
+  if (const auto ring = CurrentHandoffRing()) ring->Wake();
+  if (!a.handoff) SetHandoffRing(nullptr);
 }
 
 // Logs (once per state change) when aux roles do not fit the worker pool.
@@ -84,6 +88,7 @@ WorkerRole RoleOf(int workerIdx, const WorkAssignment &a) {
   if (workerIdx < a.offset) return WorkerRole::Idle;
   int rel = workerIdx - a.offset, ramBefore = 0;
   if (rel >= a.Active()) return WorkerRole::Idle;
+  if (a.handoff) return HandoffMemberOf(workerIdx, a) >= 0 ? WorkerRole::Handoff : WorkerRole::Compute;
   if (RamTesterAt(rel, a, ramBefore) >= 0) return WorkerRole::Ram;
   rel -= ramBefore;
   if (rel < a.comps) return WorkerRole::Compute;
@@ -93,7 +98,15 @@ WorkerRole RoleOf(int workerIdx, const WorkAssignment &a) {
   return rel < a.io ? WorkerRole::Stream : WorkerRole::Idle;
 }
 
+int HandoffMemberOf(int workerIdx, const WorkAssignment &a) {
+  const int rel = workerIdx - a.offset;
+  if (!a.handoff || rel < 0 || rel >= a.Active()) return -1;
+  const int turned = (rel + a.ramPlace) % a.Active() - a.comps;
+  return turned >= 0 ? turned : -1;
+}
+
 int RamTesterIndexOf(int workerIdx, const WorkAssignment &a) {
+  if (a.handoff) return -1;
   int before;
   return RamTesterAt(workerIdx - a.offset, a, before);
 }
@@ -425,6 +438,24 @@ void SetWork(int requestComps, int requestDecomp, bool io, bool ram, int offset,
     g_App.pulseOn = 0;
   }
   PublishAssignment(a, pulse);
+}
+
+void SetHandoffWork(int comps, const HandoffPlan &plan, int place) {
+  std::lock_guard<std::mutex> lock(s_setWorkMtx);
+  const int slots = (int)g_Workers.size();
+  WorkAssignment a;
+  a.handoff = std::min(std::max(2, plan.members), slots);
+  a.comps = std::clamp(comps, 0, slots - a.handoff);
+  a.ramPlace = place % std::min(a.Active(), WorkAssignment::RAM_PLACES + 1);
+  HandoffPlan fitted = plan;
+  fitted.members = a.handoff;
+  const auto old = CurrentHandoffRing();
+  SetHandoffRing(std::make_shared<HandoffRing>(fitted));
+  StartWorkerThreads();
+  g_App.pulsePeriod = 0;
+  g_App.pulseOn = 0;
+  PublishAssignment(a, true);
+  if (old) old->Wake();
 }
 
 // Apply Realistic configuration (StressConfig is informational only)

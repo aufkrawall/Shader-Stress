@@ -560,6 +560,8 @@ void RunWheaSelfTests(void (*check)(bool ok, const char *name, const std::string
 
 // SelfTestFaults.cpp: unfinished runs, stalled workers, known golden values.
 void RunFaultSelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
+// SelfTestHandoff.cpp: frame load with packets passed between cores.
+void RunHandoffSelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
 
 int RunSelfTests() {
   g_pass = g_fail = 0;
@@ -583,6 +585,7 @@ int RunSelfTests() {
   RunDecompSelfTests(CheckFn);
   RunWheaSelfTests(CheckFn);
   RunFaultSelfTests(CheckFn);
+  RunHandoffSelfTests(CheckFn);
   std::cout << "Self-test: " << g_pass << " passed, " << g_fail << " failed"
             << (g_fail == 0 ? " - ALL PASSED" : "") << '\n';
   return g_fail;

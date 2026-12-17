@@ -29,7 +29,9 @@ static void LogVerifySummary() {
                    std::to_wstring(v.pairsSameCore) + L", cross-core " +
                    std::to_wstring(v.pairsCrossCore) + L" | single-core jobs repeated on another core " +
                    std::to_wstring(v.relayChecks) + L" (mismatched " +
-                   std::to_wstring(v.relayMismatches) + L") | golden " +
+                   std::to_wstring(v.relayMismatches) + L") | core handoffs " +
+                   std::to_wstring(v.handoffs) + L" (" + FmtBytes(v.handoffBytes) + L", jobs repeated " +
+                   std::to_wstring(v.handoffJobs) + L") | golden " +
                    std::to_wstring(v.goldenChecks) + L" | decomp passes " +
                    std::to_wstring(v.decompPasses) + L" (fixed corpus checks " +
                    std::to_wstring(v.decompGoldenChecks) + L") | RAM verified " +
