@@ -300,8 +300,8 @@ Intel P/E cores and ARM64, while every result stays verifiable. Principles:
   over physical cores; SMT siblings get decompress/RAM/IO in steady mode). Every role,
   including the RAM tester and I/O stream, is one pinned slot: no oversubscription
   (`PlanWork`, `src/engine/Scheduler.cpp`).
-- Dynamic mode (2026-10-08, `Patterns.cpp`): 14 x 8 s phases ordered heat soak first,
-  then pulses/steps, light-load boost phases while hot, random mixes last. Synchronized
+- Dynamic mode (2026-10-08, `Patterns.cpp`): 15 x 8 s phases ordered heat soak first,
+  then RAM load, pulses/steps, hot drop and boost phases, random mixes last. Synchronized
   pulses (TSC epoch, pause-spin off-window) reach 250 us periods; on/off steps park jobs
   in place (verified, not aborted). Rejected: 100 ms compute<->decompress swaps (aborted
   the compute job at every swap; replaced by the SMT-mix phase).
@@ -310,7 +310,18 @@ Intel P/E cores and ARM64, while every result stays verifiable. Principles:
   got one class per core, 12 cores two). Each visit runs 67% compute, then decompression on
   the same core (`SWEEP_COMPUTE_PCT`); light-load and burst windows alternate compute /
   decompression / one of each (`LightLoadFor`). Pure functions, tested for 1-128 cores.
-- Core-cycle mode: one thread per physical core (max boost; Curve-Optimizer style faults).
+- Core-cycle mode: one thread per physical core (max boost; Curve-Optimizer style faults). On
+  Auto it rotates all load types, constant and in bursts; until 2026-12-17 it ran only the widest
+  SIMD ISA, which lowers the boost clock.
+- Hot drop (2026-12-17): silicon cools within a fraction of a second, so a light-load phase after
+  a 50% duty phase was not hot. Every 1 s window now starts with its own all-core burst.
+- RAM load phase (2026-12-17): 5700X, `--threads 10 --ram-mb 4096`, one loop: 140 GiB verified in
+  8 s with 8 testers (verify ~5.5 GiB/s each, ~44 GiB/s together) against 82 GiB with 2 testers in
+  the all-units phase. Locking 512 MiB took 0.2 s with 2 and ~0.45 s with 6 testers at once.
+- Rejected (2026-12-17, external proposal): same-bank row patterns (needs physical addresses),
+  complementary beats for full bus toggling (per-beat scrambling removes it), holding the ISA in the
+  random mix to save pairs (both halves are issued back to back; a switch costs about one pair).
+  Open, only with evidence: cross-core RAM handoff, streaming copy phase, larger write bursts.
 
 ## Build flags
 

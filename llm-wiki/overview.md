@@ -12,7 +12,7 @@ storage testers run on extra threads. Every job/pass is verified (see
 ## Source map
 
 Sources live under `src/<area>/` and are included as `"<area>/<file>.h"` (`-Isrc`).
-Areas: `core/` (Common, CpuFeatures, Topology, Platform, PowerMeasure, CpuGuard),
+Areas: `core/` (Common, CpuFeatures, Topology, Platform, PowerMeasure, WheaMonitor, CpuGuard),
 `workloads/` (Workloads.h, SynthKernel*, WorkloadRealistic, Huffman, Decompress*), `engine/`
 (Scheduler, Worker, Watchdog, Verification, AuxStress, RamStress, IoStress), `app/` (Cli*,
 ShaderStress, SelfTest, Gui, TerminalUtils), `launcher/` (cli_launcher.c). Other folders:
@@ -38,16 +38,17 @@ ShaderStress, SelfTest, Gui, TerminalUtils), `launcher/` (cli_launcher.c). Other
 | `RelayCheck.h/.cpp` | Cross-core repeats of jobs in single-core phases: bounded table, verdicts ([verification.md](verification.md)) |
 | `Worker.cpp` | Worker thread loop, compute job + pairing + golden checks, decompress job, stream job (decompress + `IoStreamer::Service`), RAM slice dispatch |
 | `Scheduler.h/.cpp` | `SetWork`/`PlanWork`, event-driven role waits, pause/pulse control (`PauseWork`, `SetPulse`, `PulseNow`), aux release, `StartModeWork` |
-| `Patterns.cpp` | `DynamicLoop` (14 phases x 8 s, per-phase ISA and summary), `CoreCycleLoop`, `PatternSleep` |
+| `Patterns.cpp` | `DynamicLoop` (15 phases x 8 s, per-phase ISA and summary), `CoreCycleLoop`, `PatternSleep` |
 | `Topology.h/.cpp` | Logical CPU enumeration, worker order, pinning, `DescribeLp` |
 | `RamStress.cpp` / `RamPatterns.cpp` / `IoStress.cpp` / `AuxStress.h` | Verified RAM tester slices (pass phases, page locking) and pattern kernels (fills, block verify, random chains, inversion, burst), I/O streamer (run on pinned RAM / stream worker slots) |
 | `IoAssets.h/.cpp` / `IoFile.cpp` | Compressed blocks of the storage-only test; pattern contents and folder of the storage test file |
 | `Watchdog.cpp` | Rates, benchmark minutes/hash, max duration, health log every 60 s |
 | `RateMeter.h` | Live jobs/s display: sliding window (benchmark 10 s, other modes 2 s) over 250 ms watchdog samples; heavy-tailed job sizes made 1 s windows swing ~±6% (simulated; benchmark jobs are constant-size since 2026-11-15, per-job cost still varies with the shaders compiled). Scores use benchmark minutes, not this |
 | `Platform.cpp` | Power request + 1 ms timer (Windows), throttling opt-out, FTZ/DAZ, crash handlers |
+| `WheaMonitor.h/.cpp` | Hardware errors reported by Windows (WHEA events): event log reader, parsing, counts ([verification.md](verification.md)) |
 | `PowerMeasure.cpp` | LHM `PowerReader.exe` sampling of package power, effective clock, temperature, Vcore (Windows, admin); reader-line parser + `Power sample` log format |
 | `Cli.h`, `CliArgs.cpp`, `CliRun.cpp`, `CliResult.cpp`, `ShaderStress.cpp` | CLI parsing/help/wizard, commands + dashboard, `--verify-result`, entry points |
-| `SelfTest.cpp` / `SelfTestV5.cpp` / `SelfTestAux.cpp` / `SelfTestPatterns.cpp` / `SelfTestProof.cpp` / `SelfTestBench.cpp` | `--self-test` in-binary unit tests (V5: compiler model goldens/passes/corpus; Aux: slot planner, RAM chains, I/O streamer round trip; Proof: SHA-256 vectors, work proof; Bench: scored window, constant jobs, workload revision fingerprint) |
+| `SelfTest.cpp` / `SelfTestV5.cpp` / `SelfTestAux.cpp` / `SelfTestPatterns.cpp` / `SelfTestProof.cpp` / `SelfTestBench.cpp` / `SelfTestWhea.cpp` | `--self-test` in-binary unit tests (V5: compiler model goldens/passes/corpus; Aux: slot planner, RAM chains, I/O streamer round trip; Proof: SHA-256 vectors, work proof; Bench: scored window, constant jobs, workload revision fingerprint) |
 | `Gui.cpp` | Windows GDI UI |
 | `build.py` | Build orchestration (LLVM MinGW + Zig from `toolchains/`, optional native MSVC), sanitizers, symbols, archives |
 | `scripts/build_options.py` / `build_kernels.py` / `build_msvc.py` | Target table + aliases; non-LTO no-SLP kernel objects; MSVC discovery (manifest, vswhere, vcvarsall) and build |
@@ -55,14 +56,14 @@ ShaderStress, SelfTest, Gui, TerminalUtils), `launcher/` (cli_launcher.c). Other
 | `scripts/power_measure.py` (+ `power_host.py`, `measure.ps1`, `sweep_power.ps1`) | Manual power measurement: UAC self-elevation, baseline snapshots, interleaved A/B + sweeps, paired-delta summaries ([power-optimization.md](power-optimization.md)) |
 | `scripts/kernel_codegen.py` | Static disassembly audit of the synthetic kernels (PDB + llvm-objdump) |
 | `scripts/result_proof.py` | Independent Python reference check of a result file's proof (no recompute) |
-| `tests/run_tests.py` | Test runner (lightweight / `--stress` smoke / `--sanitize`) |
+| `tests/run_tests.py` | Test runner (lightweight / `--stress` smoke / `--sanitize`; `--only <name part>` runs just the matching test functions while working); ends with the total time and the slowest tests |
 
 ## Modes (`RunMode`)
 
-- `MODE_DYNAMIC` (2, default): 14 phases x 8 s (~112 s loop, `DynamicPhaseName`, `src/engine/Patterns.cpp`): heat soak (heavy), all units + RAM/IO, synchronized pulses heavy (20 ms/5 ms/1 ms/250 us, random 30-70% duty), idle->load steps (pause), compiler sim all threads, SMT mix (sim on primaries + decompress on siblings), pulses light ISA, 1-2 threads on random cores and single-core bursts from idle (windows alternate compute and decompression), single-core sweep (per core 67% compute, 33% decompression; ISA changes after each full sweep), random mix, staircase, decompress + RAM/IO, 50 ms whole-system square wave. ISA per phase only when the selection is Auto (`DynamicPhaseIsaClass` + `PatternWorkloadFor`): heavy synthetic SIMD ~64% of compute phases (user priority 2026-10-08), compiler sim ~24%, light ~12%; light-load/single-core phases rotate per loop (sim first). Pattern seed logged; per-phase summary line (jobs, aborted, pairs, golden, parks, errors, RAM/I/O).
+- `MODE_DYNAMIC` (2, default): 15 phases x 8 s (120 s loop, `enum DynamicPhase`, `DynamicPhaseName`, `src/engine/Patterns.cpp`): heat soak (heavy), all units + RAM/IO, RAM load (one tester per fast core, no compute; skipped with `--no-ram`), synchronized pulses heavy (20 ms/5 ms/1 ms/250 us, random 30-70% duty), idle->load steps (pause), compiler sim all threads, SMT mix (sim on primaries + decompress on siblings), pulses light ISA, hot drop (each 1 s window: 200-400 ms heavy on all threads, then at once 1-2 threads on a random core) and single-core bursts from idle (windows alternate compute and decompression, `LightLoadIsaClass` changes the ISA every 3 windows), single-core sweep (per core 67% compute, 33% decompression; ISA changes after each full sweep), random mix, staircase, decompress + RAM/IO, 50 ms whole-system square wave. ISA per phase only when the selection is Auto (`DynamicPhaseIsaClass` + `PatternWorkloadFor`): heavy synthetic SIMD ~61% of compute phases (user priority 2026-10-08), compiler sim ~22%, light ~17%. Jobs are limited to `LIGHT_LOAD_MAX_COMPLEXITY` while <= 2 threads compute (`MaxJobComplexity`). Pattern seed logged; per-phase summary line (jobs, aborted, pairs, golden, parks, errors, RAM/I/O).
 - `MODE_STEADY` (1): `cpu - min(4, cpu/2)` compute + decompress, RAM + IO testers. Aux roles take worker slots first (16 LPs: 9 compute + 4 decompress + 1 I/O stream + 2 RAM).
 - `MODE_BENCHMARK` (0): all workers compute, 180 s (exact steady-clock window), constant 14,000-unit jobs, no RAM/IO; default ISA scalar-sim. Writes `ShaderStress-result.json` (online score, average power, work proof; [online-leaderboard.md](online-leaderboard.md)); `--bench-window` shortens it for tests (incomplete), `--challenge` seeds it.
-- `MODE_CORE_CYCLE` (3): one compute worker on each physical core's primary thread for `--dwell` seconds (default 60), fastest cores first.
+- `MODE_CORE_CYCLE` (3): one worker on each physical core's primary thread for `--dwell` seconds (default 60), fastest cores first. ISA Auto: `CoreCycleWindowFor` plan of 8 windows (sim, light, heavy, decompression; each constant and as 20-150 ms bursts from idle), indexed by visit so every core gets the same plan; an explicit ISA runs alone and constantly. One summary line per visit.
 
 ## Build
 
@@ -105,7 +106,7 @@ ShaderStress, SelfTest, Gui, TerminalUtils), `launcher/` (cli_launcher.c). Other
   accesses must stay in bounds. `TestSynthFarIndices()` covers tuning sizes
   and all vector widths using arithmetic only; default mapping is unchanged.
 - All compute goes through `RunComputeWorkload` (NOINLINE) so golden values, paired jobs and repro share one compiled body.
-- `WorkAssignment` is published as one packed atomic plus `workGen`; workers wait on `s_workCv` (no idle polling). Roles per slot from `offset`: compute, decompress, I/O stream (0/1), RAM testers (0..8); `PlanWork` (pure, self-tested) never assigns more roles than pool slots, keeps >= 1 compute/decompress worker, then stream, then RAM. RAM/I/O state lives in global objects guarded by mutexes; `ReleaseAuxResources` withdraws the roles before taking those locks, and workers re-check their role after locking (no re-allocation for a stale role).
+- `WorkAssignment` is published as one packed atomic plus `workGen`; workers wait on `s_workCv` (no idle polling). Roles per slot from `offset`: compute, decompress, I/O stream (0/1), RAM testers; with `ramPlace` > 0 (dynamic mixed phases) the RAM slots are spread over the window and move on per phase (`RamTesterAt`), the other roles keep their order around them; `PlanWork` (pure, self-tested) never assigns more roles than pool slots, keeps >= 1 compute/decompress worker, then stream, then RAM. RAM/I/O state lives in global objects guarded by mutexes; `ReleaseAuxResources` withdraws the roles before taking those locks, and workers re-check their role after locking (no re-allocation for a stale role).
 - Logical-CPU slot order: fastest perf class first, SMT primaries before siblings.
 - Benchmark/core-cycle modes force RAM/IO off; `--no-*` options always win.
 - Pause/pulse (dynamic only): `WorkAssignment::paused` parks running jobs inside `StopRequested` (`WaitForAssignmentChange`, condition variable) and `WaitForRole` starts none; a pulse pattern (`g_App.pulsePeriod/On/Epoch`, TSC/CNTVCT ticks, common epoch) pause-spins jobs through off-windows. Jobs resume unchanged, so results stay verified. Every `SetWork` clears pulse and pause; `StartModeWork` resets `patternIsaClass` -> benchmark is never affected. The phase stores only its ISA class (`g_App.patternIsaClass`); `PatternWorkloadNow` resolves it against the live selection per job, so a manual ISA change (or back to Auto) applies immediately, not at the next phase. Job admission: `WaitForRole` returns role + generation, `AdmitWork` keeps them, `BeginJob` revalidates (parks while paused, stops on a role change) before work runs. Stop-check granularity: AVX2 synthetic ~13 us, sim per shader function, decompression per pass (~0.2 ms).

@@ -1,5 +1,27 @@
 # Recent Changes Log
 
+## 2026-12-17 — Test runner: `--only`, timings; waiting rule
+
+- A 2-minute suite cost 7 minutes because the agent polled the output for a text the runner never
+  prints. Rule and reference times in AGENTS.md; the runner now prints total time and the slowest
+  tests (127 s in total, 59 s of it the two sanitizer builds and their runs).
+- `_smoke` forced `--isa scalar-sim` even when a test passed its own `--isa`; fixed.
+
+## 2026-12-17 — Detection coverage: Core Cycle, RAM phase, hot drop, WHEA
+
+- Trigger: user-pasted review by another agent, checked against the code; user chose items 1-5.
+- Core Cycle Auto rotation (`CoreCycleWindowFor`), RAM phase + tester pool + moving placement
+  (`RamTesterAt`, `PrepareRamTesters`), hot drop phase, light ISA in every light-load phase, job
+  size limit at 1-2 threads, `RandomVerify` classification, WHEA monitor (`WheaMonitor`). Details:
+  overview.md (modes), verification.md (mechanisms), opt-audit.md (placement and load patterns).
+- `RelayTable::kCapacity` now counts per workload type (512), because one visit runs several.
+- Found on the way: a mode switch during a run kept RAM testers sized for the old mode.
+- Validation (5700X, 10 threads, 4 GiB RAM, one 124 s dynamic loop): 0 errors, 8753 pairs,
+  52 unpaired, hot drop 72 aborted of ~1150 jobs (cut at the drop, by design).
+- Open: time to detection on a known marginal setting (nothing here is measured against one);
+  package power of the new phases; no real WHEA event seen yet; steady mode still keeps its RAM
+  testers on the last slots.
+
 ## 2026-12-17 — Commit author changed to aufkrawall, new commit IDs
 
 - The 160 commits of the local 3.6.0 line were rewritten (author and committer only; files,
