@@ -1,6 +1,7 @@
 // Verification.cpp - Redundant job verification and hardware-error accounting
 #include "engine/Verification.h"
 #include "core/Topology.h"
+#include "core/WheaMonitor.h"
 #include "engine/BenchProof.h"
 #include "engine/RelayCheck.h"
 #include "workloads/Decompress.h"
@@ -218,6 +219,7 @@ void ResetVerification() {
   GlobalPairTable().Reset(seed);
   GlobalJobStream().Reset(seed);
   GlobalRelayTable().Reset();
+  ResetWheaCounts();
   g_App.Log(L"Job stream: run seed " + FmtHex64(seed) +
             (fromChallenge ? L" (from benchmark challenge)" : L""));
   s_goldenChecks = 0;

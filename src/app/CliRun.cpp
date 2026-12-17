@@ -4,6 +4,7 @@
 #include "engine/BenchProof.h"
 #include "engine/Scheduler.h"
 #include "core/Topology.h"
+#include "core/WheaMonitor.h"
 #include "engine/Verification.h"
 #include "workloads/Workloads.h"
 #include <clocale>
@@ -325,6 +326,8 @@ static std::vector<std::string> BuildDashboardLines() {
   L.push_back(err);
   std::wstring cpus = FormatErrorCpus(4);
   if (!cpus.empty()) L.push_back("Error CPUs: " + ToNarrow(cpus));
+  const std::wstring whea = FormatWheaCounts();
+  if (!whea.empty()) L.push_back("Hardware errors reported by Windows (WHEA): " + ToNarrow(whea));
   L.push_back("");
   L.push_back("[Press Ctrl+C to abort]");
   return L;
@@ -361,6 +364,10 @@ static void PrintFinalResults(const CliOptions &options) {
               << " single-core jobs repeated on another core (" << v.relayMismatches << " differed)\n";
   std::cout << "Errors: " << (unsigned long long)g_App.errors.load() << " (CPU " << v.cpuErrors
             << ", RAM " << v.ramErrors << ", I/O " << v.ioErrors << ")\n";
+  const std::wstring whea = FormatWheaCounts();
+  if (!whea.empty())
+    std::cout << "Hardware errors reported by Windows (WHEA): " << ToNarrow(whea)
+              << " - details in ShaderStress.log\n";
   if (options.mode == MODE_DECOMPRESS) {
     auto seconds = [](uint64_t ns) { return ToNarrow(FmtFixed((double)ns / 1e9, 3)); };
     std::cout << "Decompression worker-seconds: corpus " << seconds(v.decompBuildNs)

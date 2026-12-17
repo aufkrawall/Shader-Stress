@@ -85,6 +85,7 @@ ShaderStress.com --repro 12345 1000 --isa avx2
 - `Errors: 0` after a long run means no computation, RAM or storage error was observed. Any non-zero count means the system is unstable at its current settings, even if it did not crash.
 - `Error CPUs:` lists the logical CPUs (and physical cores) blamed for CPU errors. When one core keeps appearing, loosen that core's undervolt/curve setting or clocks.
 - RAM errors point at memory/IMC settings (XMP/EXPO, timings, voltages); I/O errors point at the storage path.
+- `Hardware errors reported by Windows (WHEA)` counts errors the hardware corrected by itself. No result was wrong, but corrected CPU or memory errors mean the setting is at its limit; corrected PCIe errors can also come from a single device or slot.
 - `ShaderStress.log` contains every error with details, a health summary every minute, and the exact job seed so the failing case can be replayed with `--repro`.
 - The CLI exits with code 5 when any error was detected.
 

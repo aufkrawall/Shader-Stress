@@ -95,6 +95,7 @@ The wizard is intentionally limited to interactive terminal sessions.
 - Benchmark runs print the final benchmark hash when available, the online score (all finished jobs over the scored window, jobs/s), the average CPU package power and efficiency (jobs/s per W; power needs admin rights and the sensor) and write `ShaderStress-result.json` (work proof for the planned online leaderboard; no user or host names) to the working directory. Power windows write no result file.
 - `--verify` prints decoded hash contents (SS4: minute rates, online score, average power, efficiency, complete/challenge flags; legacy SS3 codes still decode) and returns a dedicated exit code if validation fails. Hash codes are obfuscated, not signed; the result file's proof is what verifies a run.
 - Final results show the average CPU package power after a 2 s warm-up when the sensor is available (Windows, admin rights); the log also has it per Dynamic phase.
+- On Windows, hardware errors that the system itself reported during the run (WHEA events, for example corrected machine checks) are listed as `Hardware errors reported by Windows (WHEA)`; details are in the log. They do not count as errors and do not affect the exit code.
 - Final results list verified job pairs, jobs repeated on another core (single-core phases only), golden checks, decompression passes, verified RAM/I/O bytes, errors per source (CPU/RAM/I/O) and the logical CPUs blamed for CPU errors.
 
 ## Exit Codes

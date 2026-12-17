@@ -1,0 +1,81 @@
+// SelfTestWhea.cpp - --self-test units for the Windows hardware error reports
+// (WheaMonitor.h): event parsing, log limits and the event log subscription.
+#include "core/WheaMonitor.h"
+#include <string>
+
+using SelfCheckFn = void (*)(bool ok, const char *name, const std::string &detail);
+
+namespace {
+std::wstring EventXml(int id, int level, const std::wstring &data) {
+  return L"<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System>"
+         L"<Provider Name='Microsoft-Windows-WHEA-Logger'/><EventID>" +
+         std::to_wstring(id) + L"</EventID><Version>0</Version><Level>" + std::to_wstring(level) +
+         L"</Level><Computer>EXAMPLE-PC</Computer><Security UserID='S-1-5-19'/></System><EventData>" + data +
+         L"</EventData></Event>";
+}
+} // namespace
+
+void RunWheaSelfTests(SelfCheckFn check) {
+  auto Check = [check](bool ok, const char *name, const std::string &detail = {}) {
+    check(ok, name, detail);
+  };
+  WheaEvent cpu, pcie, memory, info;
+  const bool parsed =
+      ParseWheaEvent(EventXml(19, 3, L"<Data Name='ErrorSource'>1</Data><Data Name='ApicId'>0x6</Data>"
+                                     L"<Data Name='MCABank'>27</Data><Data Name='MciStat'>0x982000000002080b</Data>"
+                                     L"<Data Name='ErrorType'>10</Data><Data Name='RawData'>435045</Data>"),
+                     cpu) &&
+      ParseWheaEvent(EventXml(17, 3, L"<Data Name='Bus'>0x0</Data><Data Name='VendorID'>0x1022</Data>"
+                                     L"<Data Name='CorrectableErrorStatus'>0x1000</Data>"
+                                     L"<Data Name='PrimaryDeviceName'>PCI\\VEN_1022</Data>"),
+                     pcie) &&
+      ParseWheaEvent(EventXml(46, 2, L"<Data Name='PhysicalAddress'>0x1234</Data><Data Name='Bank'>3</Data>"), memory);
+  Check(parsed && cpu.id == 19 && cpu.corrected && cpu.kind == WheaKind::Cpu &&
+            cpu.detail == L"ApicId 0x6, MCABank 27, MciStat 0x982000000002080b, ErrorType 10" &&
+            pcie.kind == WheaKind::Pcie && pcie.detail == L"Bus 0x0, VendorID 0x1022, CorrectableErrorStatus 0x1000" &&
+            memory.kind == WheaKind::Memory && !memory.corrected && memory.detail == L"Bank 3",
+        "whea: CPU, PCIe and memory events are told apart, only listed fields are kept", ToNarrow(cpu.detail));
+  Check(!ParseWheaEvent(EventXml(1, 4, L""), info) && !ParseWheaEvent(L"", info) &&
+            !ParseWheaEvent(L"<Event><EventID>19", info) && !ParseWheaEvent(L"<EventID/><Level>3</Level>", info),
+        "whea: informational and malformed events are ignored");
+  WheaEvent odd;
+  Check(ParseWheaEvent(EventXml(19, 3, L"<Data Name='MCABank'>1\n2 [x]" + std::wstring(200, L'9') + L"</Data>"), odd) &&
+            odd.detail.size() == 48 && odd.detail.find_first_of(L"\n[") == std::wstring::npos,
+        "whea: field text is bounded and stays on one line", ToNarrow(odd.detail));
+
+  WheaLog log;
+  int lines = 0;
+  std::wstring first, last;
+  for (int i = 0; i < 1000; ++i)
+    if (const std::wstring l = log.Add(cpu); !l.empty()) {
+      if (!lines++) first = l;
+      last = l;
+    }
+  for (int i = 0; i < 100; ++i) { // many different errors
+    WheaEvent e = memory;
+    e.detail = std::to_wstring(i);
+    lines += !log.Add(e).empty();
+  }
+  Check(lines == 4 + (int)WheaLog::kMaxDistinct - 1 && log.Corrected() == 1000 && log.Uncorrected() == 100 &&
+            first.find(L"corrected CPU error (event 19, ApicId 0x6") != std::wstring::npos &&
+            first.find(L"times") == std::wstring::npos && last.find(L"1000 times") != std::wstring::npos,
+        "whea: every event is counted, repeats are logged at 1, 10, 100...", std::to_string(lines) + " lines");
+
+#ifdef PLATFORM_WINDOWS
+  // The real path from the subscription to the XML, with events every Windows
+  // has (the WHEA provider normally has none).
+  EventLogReader reader(L"System", L"*", true);
+  if (reader.Available()) {
+    const std::vector<std::wstring> events = reader.Poll(3), more = reader.Poll(3);
+    Check(events.size() == 3 && !more.empty() && events[0].find(L"<EventID") != std::wstring::npos &&
+              more[0] != events[0],
+          "whea: the event log subscription delivers events in portions",
+          std::to_string(events.size()) + " + " + std::to_string(more.size()));
+  } else {
+    Check(!reader.Problem().empty(), "whea: an unreadable event log is reported", ToNarrow(reader.Problem()));
+  }
+  EventLogReader missing(L"ShaderStress-No-Such-Channel", L"*", false);
+  Check(!missing.Available() && !missing.Problem().empty() && missing.Poll().empty(),
+        "whea: a failed subscription only disables the monitor", ToNarrow(missing.Problem()));
+#endif
+}

@@ -1,5 +1,6 @@
 // Watchdog.cpp - Rate accounting, benchmark minutes/hash, duration limit and
 // periodic health/verification logging.
+#include "core/WheaMonitor.h"
 #include "engine/AuxStress.h"
 #include "engine/BenchProof.h"
 #include "engine/RateMeter.h"
@@ -31,6 +32,8 @@ static void LogVerifySummary() {
                    L" passes) | I/O verified " + FmtBytes(v.ioBytesVerified);
   std::wstring cpus = FormatErrorCpus(8);
   if (!cpus.empty()) s += L" | error CPUs: " + cpus;
+  const std::wstring whea = FormatWheaCounts();
+  if (!whea.empty()) s += L" | hardware errors reported by Windows: " + whea;
   g_App.Log(s);
 }
 
@@ -131,8 +134,10 @@ void Watchdog() {
   };
   uint64_t windowGen = 0, cutGen = 0;
   uint32_t minutesLogged = 0;
+  StartWheaMonitor();
 
   while (!g_App.quit) {
+    PollWheaMonitor();
     bool currentRunning = g_App.running;
     uint64_t now = GetTick();
     uint64_t totalShaders = 0;
@@ -273,4 +278,5 @@ void Watchdog() {
 #endif
   }
   finishRunPower(); // duration limit, Ctrl+C or window closed
+  StopWheaMonitor();
 }

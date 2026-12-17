@@ -553,6 +553,9 @@ void RunBenchSelfTests(void (*check)(bool ok, const char *name, const std::strin
 // SelfTestDecomp.cpp: Huffman / LZH codec, decompression dataset and job.
 void RunDecompSelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
 
+// SelfTestWhea.cpp: hardware errors reported by Windows.
+void RunWheaSelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
+
 int RunSelfTests() {
   g_pass = g_fail = 0;
   std::cout << "ShaderStress " << ToNarrow(APP_VERSION) << " self-test (" << ToNarrow(g_Cpu.brand)
@@ -572,6 +575,7 @@ int RunSelfTests() {
   RunProofSelfTests(CheckFn);
   RunBenchSelfTests(CheckFn);
   RunDecompSelfTests(CheckFn);
+  RunWheaSelfTests(CheckFn);
   std::cout << "Self-test: " << g_pass << " passed, " << g_fail << " failed"
             << (g_fail == 0 ? " - ALL PASSED" : "") << '\n';
   return g_fail;

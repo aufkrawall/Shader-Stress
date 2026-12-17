@@ -57,6 +57,7 @@ Target version: 3.6.0 (`VERSION`).
 
 ### New
 
+- **Hardware errors that Windows reports itself (WHEA) are logged and shown** on Windows: corrected CPU, memory and PCIe errors leave every result right, so the checks cannot see them, but they are often the first sign of an unstable fabric, cache or memory setting. The live views and final results show the number, the log has the CPU (APIC ID), bank and status. They do not count as errors and do not change the exit code, because some PCIe devices report them on healthy systems.
 - **Dynamic mode has a RAM phase:** right after the hottest phases, one RAM tester runs on every fast core for 8 seconds, enough to load the memory controller fully. Before, at most 2 testers ran on a 16-thread CPU, always next to other work. One loop now has 15 phases and takes 2 minutes.
 - **Dynamic mode drops from hot all-core load to one or two cores at maximum boost,** about once a second in its light-load phase, like the end of a shader-compile queue. The phase used to start from silicon that had already cooled down.
 - **Core Cycle on Auto now runs every load type on each core:** compiler sim, decompression, light and heavy SIMD, each as constant load and as short bursts from idle. It used to run only the widest SIMD ISA at constant load, which lowers the boost clock and can hide undervolt and Curve Optimizer faults. A chosen ISA still runs alone and constantly. The log has one summary line per core visit.

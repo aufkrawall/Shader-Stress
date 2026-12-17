@@ -849,7 +849,13 @@ def test_smoke_ram_slot(b):
 
 
 def test_smoke_dynamic(b):
-    _smoke(b, "dynamic 3 s (2 threads)", ["--mode", "dynamic", "--duration", "3"])
+    out = _smoke(b, "dynamic 3 s (2 threads)", ["--mode", "dynamic", "--duration", "3"])
+    log = Path(WORK_DIR, "ShaderStress.log").read_text(encoding="utf-8", errors="replace")
+    check(re.search(r"RAM testers: 1 share 64\.0 MiB", log) is not None,
+          "dynamic mode fixes the RAM testers and their memory at the start", out)
+    if sys.platform == "win32":
+        check(re.search(r"WHEA: (watching the Windows log|not available \()", log) is not None,
+              "runs watch the Windows log for hardware errors (or say why not)", log[-1500:])
 
 
 def test_smoke_corecycle(b):

@@ -4,6 +4,7 @@
 #include "engine/BenchProof.h"
 #include "engine/Scheduler.h"
 #include "core/Topology.h"
+#include "core/WheaMonitor.h"
 #include "engine/Verification.h"
 #include <CommCtrl.h>
 #include <shlobj.h>
@@ -344,6 +345,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     std::wstring errCpus = FormatErrorCpus(3);
     if (!errCpus.empty())
       partError += L"\nError CPUs: " + errCpus;
+    const std::wstring whea = FormatWheaCounts();
+    if (!whea.empty()) partError += L"\nReported by Windows (WHEA): " + whea;
     AuxStatus aux = GetAuxStatus();
     std::wstring part3 = L"\nVerified: " + FmtNum(vs.pairsMatched) + L" job pairs, " +
                          FmtNum(vs.goldenChecks) + L" golden, " + FmtNum(vs.decompPasses) +
@@ -373,6 +376,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
     if (g_App.errors > 0)
       SetTextColor(s_memDC, RGB(255, 80, 80));
+    else if (!whea.empty())
+      SetTextColor(s_memDC, RGB(255, 200, 80)); // a warning sign, not a wrong result
     else
       SetTextColor(s_memDC, RGB(80, 255, 80));
     DrawTextW(s_memDC, partError.c_str(), -1, &tr, DT_LEFT | DT_NOCLIP);
