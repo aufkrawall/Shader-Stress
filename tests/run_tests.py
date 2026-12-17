@@ -498,7 +498,7 @@ def test_build_comparisons(b):
               set(build.common_cxx_flags("bin/x64-llvm-v3-nounroll-tuning")) == nounroll,
               "tuning outputs isolated; compiler comparisons preserved")
     completed = subprocess.CompletedProcess([], 0, stdout=b"", stderr=b"")
-    with mock.patch("scripts.build_kernels.subprocess.run", return_value=completed) as run_compile:
+    with mock.patch("scripts.compile_pool.subprocess.run", return_value=completed) as run_compile:
         sources, warnings = build_kernels.compile_kernels(
             ["clang", "-O3", "-flto", "-g", "-fsanitize=undefined"],
             list(build.SRC_COMMON), Path(WORK_DIR), Path(PROJECT_ROOT))
@@ -509,7 +509,7 @@ def test_build_comparisons(b):
               "only synthetic objects isolated; sanitizers/strict FP preserved")
     for profile in ("-fprofile-generate", "-fprofile-use=fixture.profdata"):
         command = ["clang", "-O3", "-flto", "-g", profile]
-        with mock.patch("scripts.build_kernels.subprocess.run", return_value=completed) as run_compile:
+        with mock.patch("scripts.compile_pool.subprocess.run", return_value=completed) as run_compile:
             sources, warnings = build_kernels.compile_kernels(
                 command, list(build.SRC_COMMON), Path(WORK_DIR), Path(PROJECT_ROOT))
             commands = [c.args[0] for c in run_compile.call_args_list]
@@ -531,6 +531,86 @@ def test_build_comparisons(b):
               any("/entry:ShaderStressGuardedEntry" in c for c in commands),
               "MSVC: baseline guard, one /arch:AVX2 for all objects (no AVX-512 COMDAT leak), strict FP")
         check(not result[3], "MSVC comparison build is never packaged")
+
+
+def test_parallel_compile(b):
+    """One clang++ call with every source compiled them one after another: the
+    sanitizer builds took two minutes each on a single core."""
+    sys.path.insert(0, PROJECT_ROOT) if PROJECT_ROOT not in sys.path else None
+    import threading
+    import build
+    from scripts import build_msvc, compile_pool
+    done = lambda command, **_: subprocess.CompletedProcess(command, 0, stdout=b"", stderr=command[-1].encode())
+
+    # Both commands must be running before either may finish (a serial run
+    # breaks the barrier); results keep the order of the commands.
+    barrier = threading.Barrier(min(2, os.cpu_count() or 1))
+
+    def meet(command, **_):
+        barrier.wait(timeout=30)
+        return done(command)
+
+    with mock.patch("scripts.compile_pool.subprocess.run", side_effect=meet):
+        try:
+            names = [r.stderr for r in compile_pool.run_all([["cc", "a"], ["cc", "b"]], PROJECT_ROOT)]
+        except threading.BrokenBarrierError:
+            names = "ran one after another"
+    check(names == [b"a", b"b"], "compile pool runs files in parallel and keeps their order", str(names))
+
+    active, lock = [0], threading.Lock()
+
+    def failing(command, **_):
+        with lock:
+            active[0] += 1
+        try:
+            if command[-1] in ("f1", "f2"):
+                raise subprocess.CalledProcessError(1, command, stderr=command[-1].encode())
+            return done(command)
+        finally:
+            with lock:
+                active[0] -= 1
+
+    with mock.patch("scripts.compile_pool.subprocess.run", side_effect=failing):
+        try:
+            compile_pool.run_all([["cc", n] for n in ("ok", "f1", "f2", *map(str, range(200)))], PROJECT_ROOT)
+            failure = None
+        except subprocess.CalledProcessError as e:
+            failure = e
+    check(failure is not None and failure.stderr in (b"f1", b"f2") and active[0] == 0,
+          "compile pool reports a failed file and leaves no compiler running", repr(failure))
+
+    try:
+        compile_pool.object_names(["src/a/Same.cpp", "src/b/Same.cpp"], ".o")
+        refused = False
+    except ValueError:
+        refused = True
+    check(refused and len(compile_pool.object_names(build.SRC_FILES_WINDOWS, ".o")) == len(build.SRC_FILES_WINDOWS),
+          "two sources that would share one object file are refused")
+
+    # The LLVM target: one compiler per file with the link command's flags.
+    config = ("x86_64-windows-gnu", "bin/test-work/llvm-plan", "x86_64_v3", True, "", False)
+    with mock.patch("subprocess.run", side_effect=done) as calls, \
+         mock.patch.object(build, "set_pe_checksum"), mock.patch.object(build, "build_power_reader"), \
+         mock.patch.object(build, "build_windows_cli_launcher"), \
+         mock.patch.object(build, "build_windows_resource", return_value="plan.res"):
+        result = build.build_windows_target(config)
+        commands = [c.args[0] for c in calls.call_args_list]
+    sources = [[a for a in c if a.endswith(".cpp")] for c in commands]
+    compiles = [c for c in commands if "-c" in c]
+    link = next(c for c in commands if "-c" not in c)
+    main = next(c for c in compiles if "src/workloads/Decompress.cpp" in c)
+    shared = set(build.common_cxx_flags(config[1])) | {"-flto", "-g", "-march=x86-64-v3"}
+    check(result[0] and all(len(s) == ("-c" in c) for s, c in zip(sources, commands)) and
+          sorted(s[0] for s in sources if s) == sorted(build.SRC_FILES_WINDOWS),
+          "LLVM target: every source compiled once, one compiler per file", str(result[3]))
+    check(shared <= set(main) and shared <= set(link) and not compile_pool.LINK_ONLY & set(main) and
+          compile_pool.LINK_ONLY <= set(link) and "plan.res" in link and
+          [Path(a).stem for a in link if a.endswith(".o")] == [Path(s).stem for s in build.SRC_FILES_WINDOWS],
+          "LLVM target: same flags for compile and link, objects linked in source order")
+    check(not os.path.exists(os.path.join(PROJECT_ROOT, config[1], "obj")), "LLVM target: objects removed after linking")
+    msvc = _read("scripts/build_msvc.py")
+    check('"/Z7"' in msvc and '"/Zi"' not in msvc and '"/Fd"' not in msvc,
+          "MSVC: debug info per object (parallel compilers share no compile.pdb)")
 
 
 def test_default_build_is_best_variant(b):
@@ -606,6 +686,7 @@ def test_power_measurement(b):
 
 LIGHTWEIGHT_TESTS = [
     test_build_comparisons,
+    test_parallel_compile,
     test_default_build_is_best_variant,
     test_kernel_codegen,
     test_power_measurement,

@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import sys
 
+from scripts import compile_pool
+
 
 def installation_from_manifest(root):
     manifest = root / "debug-tool-manifest.json"
@@ -87,24 +89,28 @@ def build(config, project):
         build_log = out / "build.log"
         build_log.write_text("", encoding="utf-8")
 
-        def run(command, cwd=project.BASE_DIR):
-            proc = subprocess.run(command, cwd=cwd, env=env, capture_output=True)
+        def record(proc):
             output = (proc.stdout + proc.stderr).decode(errors="replace")
             with build_log.open("a", encoding="utf-8") as log:
                 log.write(output)
-            proc.check_returncode()
             warnings.extend(line for line in output.splitlines() if "warning " in line)
-            return output
 
-        flags = ["/nologo", "/std:c++20", "/O2", "/Ob3", "/Oi", "/MT", "/Zi",
+        def run(command, cwd=project.BASE_DIR):
+            proc = subprocess.run(command, cwd=cwd, env=env, capture_output=True)
+            record(proc)
+            proc.check_returncode()
+
+        # /Z7 keeps debug info in each object: parallel compilers would otherwise
+        # write one shared compile.pdb. The linker builds the same program PDB.
+        flags = ["/nologo", "/std:c++20", "/O2", "/Ob3", "/Oi", "/MT", "/Z7",
                  "/fp:strict", "/GR-", "/GS-", "/EHsc", "/W3", "/utf-8",
                  "/DUNICODE", "/D_UNICODE", "/D_WIN32_WINNT=0x0A00",
-                 "/DDISABLE_SEH", "/D_CRT_SECURE_NO_WARNINGS", "/I" + str(project.SRC_DIR),
-                 "/Fd" + str(out / "compile.pdb")]
+                 "/DDISABLE_SEH", "/D_CRT_SECURE_NO_WARNINGS", "/I" + str(project.SRC_DIR)]
         flags += ["/D" + arg[2:] for arg in project.version_defines(directory) + project.EXTRA_DEFINES]
-        objects = []
-        for source in project.SRC_FILES_WINDOWS:
-            obj = out / (Path(source).stem + ".obj")
+        sources = project.SRC_FILES_WINDOWS
+        objects = [str(out / name) for name in compile_pool.object_names(sources, ".obj")]
+        commands = []
+        for source, obj in zip(sources, objects):
             # Every object shares /arch:AVX2: header inline functions become
             # COMDATs the linker may take from any object, so a file-wide
             # /arch:AVX512 could leak EVEX code into AVX2-only paths. MSVC emits
@@ -115,8 +121,15 @@ def build(config, project):
             elif source.endswith("CpuGuard.cpp"):
                 # Never allow AVX code or LTCG into the pre-CRT CPU guard.
                 extra = ["/GL-", "/DSS_BUILD_V3"]
-            run([tools["cl"], *flags, *extra, "/c", source, "/Fo" + str(obj)])
-            objects.append(str(obj))
+            commands.append([tools["cl"], *flags, *extra, "/c", source, "/Fo" + obj])
+        order = compile_pool.largest_first(sources, project.BASE_DIR)
+        try:
+            results = compile_pool.run_all([commands[i] for i in order], project.BASE_DIR, env)
+        except subprocess.CalledProcessError as error:
+            record(error)
+            raise
+        for _, proc in sorted(zip(order, results), key=lambda item: item[0]):
+            record(proc)
         res = out / "resource.res"
         run([tools["rc"], "/nologo", "/fo", str(res), "resource.rc"], project.RESOURCE_RC.parent)
         exe = out / "ShaderStress.exe"

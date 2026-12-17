@@ -10,12 +10,13 @@ import subprocess
 import shutil
 import multiprocessing
 import hashlib
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 import urllib.request
 from scripts.build_options import (CPU_ARCH_MAP, MINGW_ARCH_MAP,
                                    print_help, select_configs)
-from scripts import build_msvc, build_kernels
+from scripts import build_msvc, build_kernels, compile_pool
 
 # Configuration
 BASE_DIR = Path(__file__).resolve().parent
@@ -391,6 +392,9 @@ def build_windows_target(config):
         cmd += defines
         src_files, kernel_warnings = build_kernels.compile_kernels(
             cmd, src_files, out_path, BASE_DIR, slp="-slp" in out_dir)
+        obj_dir = out_path / "obj"
+        src_files, compile_stderr = compile_pool.compile_sources(cmd, src_files, obj_dir, BASE_DIR)
+        warnings = kernel_warnings + [w for text in compile_stderr for w in collect_warnings(text)]
         cmd += src_files
         # Sanitizer builds use the console subsystem so the runtime's reports
         # reach stderr (a GUI-subsystem process has no std handles at startup).
@@ -403,8 +407,11 @@ def build_windows_target(config):
             cmd.append(f"-Wl,--pdb={pdb_path}")
             if cpu in GUARDED_CPUS:
                 cmd.append(f"-Wl,--entry,{GUARD_ENTRY}")
+        # Only objects are left to link: the compile flags are unused here.
+        cmd.append("-Wno-unused-command-line-argument")
         proc = subprocess.run(cmd, check=True, capture_output=True, cwd=BASE_DIR)
-        warnings = kernel_warnings + collect_warnings(proc.stderr)
+        warnings += collect_warnings(proc.stderr)
+        shutil.rmtree(obj_dir, ignore_errors=True)
 
         if SANITIZER_MODE == "address":
             # The ASan runtime is a DLL that itself links libc++/libunwind.
@@ -750,6 +757,7 @@ def main():
     max_workers = min(len(configs), multiprocessing.cpu_count())
     log(f"Building {len(configs)} targets with {max_workers} parallel jobs...")
     results = []
+    started = time.monotonic()
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         future_to_config = {executor.submit(build_target, c): c for c in configs}
         for future in as_completed(future_to_config):
@@ -760,7 +768,9 @@ def main():
                 result = (False, config[0], config[1], str(e), [])
             results.append(result)
             success, target, out_dir, msg, _ = result
-            log(f"OK {target} -> {out_dir}" if success else f"FAIL {target} -> {out_dir}: {msg}")
+            elapsed = f"{time.monotonic() - started:.0f} s"
+            log(f"OK {target} -> {out_dir} (after {elapsed})" if success
+                else f"FAIL {target} -> {out_dir} (after {elapsed}): {msg}")
 
     warnings = sorted({w for r in results for w in r[4]})
     if warnings:
@@ -768,7 +778,8 @@ def main():
         for w in warnings[:40]:
             print("  " + w)
     successful = sum(1 for r in results if r[0])
-    log(f"Build complete: {successful}/{len(results)} targets succeeded")
+    log(f"Build complete: {successful}/{len(results)} targets succeeded "
+        f"in {time.monotonic() - started:.0f} s")
     if not SANITIZER_MODE and PGO_MODE is None and not EXTRA_DEFINES:
         create_archives(results)
     return 0 if successful == len(results) else 1

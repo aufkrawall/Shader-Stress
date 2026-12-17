@@ -133,6 +133,7 @@ Target version: 3.6.0 (`VERSION`).
 
 ### Improved
 
+- **Building from source is faster:** `build.py` now compiles the files of an LLVM or MSVC target in parallel instead of one after another. On a Ryzen 7 5700X all 14 targets take about 2 minutes instead of 3:18, and a sanitizer build about 25 seconds instead of 2 minutes. The generated code is identical. The log shows when each target finished.
 - **Decompression checks more data per second:** literals and matches are now copied in fixed 16-byte steps, as fast real decoders do, instead of with length-dependent copies. Decoding is about 19% faster in the Zig AVX2 build and 42% faster in the LLVM one (Ryzen 7 5700X, one thread). Decoded data and checksums are unchanged; power effect not measured.
 - **Dynamic mode decompresses at maximum single-core boost.** The light-load, burst and single-core phases now also run the decompression workload on 1-2 threads (a third of each core's visit in the sweep), the situation in which unstable CPUs often fail while unpacking game assets.
 - **Faster random-order RAM inversion:** more lines are fetched ahead, so the write-heavy phase moves more data: 7.2 instead of 4.7 GiB/s per core with the LLVM v3 build (5700X, one thread, idle system). Power effect not measured.

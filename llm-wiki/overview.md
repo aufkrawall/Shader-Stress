@@ -51,6 +51,7 @@ ShaderStress, SelfTest, Gui, TerminalUtils), `launcher/` (cli_launcher.c). Other
 | `Gui.cpp` | Windows GDI UI |
 | `build.py` | Build orchestration (LLVM MinGW + Zig from `toolchains/`, optional native MSVC), sanitizers, symbols, archives |
 | `scripts/build_options.py` / `build_kernels.py` / `build_msvc.py` | Target table + aliases; non-LTO no-SLP kernel objects; MSVC discovery (manifest, vswhere, vcvarsall) and build |
+| `scripts/compile_pool.py` | One compiler-process pool (size = CPU threads) for all LLVM/MSVC targets: one compiler per file, largest first; first failure stops the target |
 | `scripts/power_measure.py` (+ `power_host.py`, `measure.ps1`, `sweep_power.ps1`) | Manual power measurement: UAC self-elevation, baseline snapshots, interleaved A/B + sweeps, paired-delta summaries ([power-optimization.md](power-optimization.md)) |
 | `scripts/kernel_codegen.py` | Static disassembly audit of the synthetic kernels (PDB + llvm-objdump) |
 | `scripts/result_proof.py` | Independent Python reference check of a result file's proof (no recompute) |
@@ -73,6 +74,7 @@ ShaderStress, SelfTest, Gui, TerminalUtils), `launcher/` (cli_launcher.c). Other
   host cannot change unsupported kernels' hot/cold placement. The main command
   retains its profile flags. P008 power changes were within noise; PGO is not
   the default. P012 rejects replacing current LLVM with MSVC on power grounds.
+- Compile parallelism (2026-12-17): LLVM and MSVC targets hand each file to `compile_pool.py`; one `clang++` call with all sources compiles them serially. Objects live in `<out>/obj` until the link is done. MSVC uses `/Z7` (no shared `compile.pdb`). Zig parallelizes and caches on its own. 5700X: 14 targets 198 -> 112-120 s (Zig objects partly cached in both), UBSan 122 -> 22 s, ASan ~135 -> 25 s. `.text` of all LLVM targets, MSVC, UBSan and ASan is byte-identical to the serial build. What remains is compile work plus one single-threaded LTO link per target; splitting LTO would change the code.
 - Symbols: Windows PDB (`-g -gcodeview -Wl,--pdb=`), Linux split `shaderstress.debug`, macOS stripped.
 - Release targets (14): x64 baseline/v3/v4 + ARM64 for Windows (LLVM MinGW), x64/v3/ARM64 Windows (Zig), Linux x64/v3/v4/ARM64, macOS x64/ARM64, plus native MSVC v3 (`bin/x64-msvc-v3`, Windows-only) when VS C++ x64 tools are found.
 - `bin/x64-msvc-v3`: native MSVC comparison build, part of `all`/`windows` when VS C++ x64 tools are found (skipped otherwise and for `--sanitize`/PGO; error when requested explicitly via `msvc`); never archived. Discovery: `debug-tool-manifest.json`, then `vswhere`, then an existing x64 developer shell.

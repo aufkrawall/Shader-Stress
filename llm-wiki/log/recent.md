@@ -1,5 +1,10 @@
 # Recent Changes Log
 
+## 2026-12-17 — build.py compiles files in parallel
+
+- `scripts/compile_pool.py`, used by `build_windows_target`, `build_kernels.py`, `build_msvc.py`;
+  timings and the identical-code check are in overview.md. Tests: `test_parallel_compile`.
+
 ## 2026-12-17 — Decompression: fixed 16-byte copies
 
 - `CopyWide` in `Decompress.cpp`; see opt-audit.md and ledger P081. Decode +19% (Zig v3),
