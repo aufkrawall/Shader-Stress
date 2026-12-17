@@ -6,6 +6,8 @@
   path. `test_no_local_paths_in_programs` scans every default target; it failed on the old
   LLVM and MSVC programs. Instructions unchanged (MSVC: addresses shifted by 64 bytes).
 - Symbol lookup now needs `-y <exe folder>`, see debug-tools.md.
+- Only unreleased 3.6.0 builds were affected (PDB output dates from 2026-10-03; 3.5.4 x64
+  Windows archives scanned: clean), so there is no changelog entry.
 
 ## 2026-12-17 — build.py compiles files in parallel
 

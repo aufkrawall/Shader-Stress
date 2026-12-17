@@ -155,7 +155,7 @@ upgrades; keep in sync with `LLVM_MINGW_DIR` / `ZIG_DIR` in `build.py`).
 
 | Artifact | Location | Notes |
 |---|---|---|
-| Windows symbols | `bin/<target>/ShaderStress.pdb` | CodeView via `-g -gcodeview -Wl,--pdb=` (LLVM MinGW); Zig builds emit their own PDB. Exe is stripped. Since 2026-12-17 every exe stores only the name `ShaderStress.pdb`, not its path (the release exes carried the user folder): pass the exe folder with `-y`. Verified with `cdb -z` on LLVM v3 and MSVC. Add `-sins` (ignore `_NT_SYMBOL_PATH`) to keep the debugger from asking a configured symbol server for project files. |
+| Windows symbols | `bin/<target>/ShaderStress.pdb` | CodeView via `-g -gcodeview -Wl,--pdb=` (LLVM MinGW); Zig builds emit their own PDB. Exe is stripped. Since 2026-12-17 every exe stores only the name `ShaderStress.pdb`, not its path (local LLVM/MSVC builds since 2026-10-03 carried the user folder; the x64 exes of release 3.5.4 were scanned and are clean): pass the exe folder with `-y`. Verified with `cdb -z` on LLVM v3 and MSVC. Add `-sins` (ignore `_NT_SYMBOL_PATH`) to keep the debugger from asking a configured symbol server for project files. |
 | Linux symbols | `bin/linux-*/shaderstress.debug` | Split with `llvm-objcopy --only-keep-debug`; binary carries a `.gnu_debuglink`. |
 | macOS symbols | none | Stripped, no dSYM (coverage gap). |
 | Crash report | `Crash_<date>_<time>_W<worker>/crash_info.txt` + `crash.dmp` in the working directory | Written by `CrashFilter` (`src/core/Platform.cpp`). Compact minidump (no full memory — RAM-test buffers would make it many GiB). Contains exception code, module offset, worker, logical CPU, workload, seed, complexity and a `--repro` line. |
