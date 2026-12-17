@@ -5,7 +5,8 @@
     "x64": {
       "scalar": "0x93b76b8c19837de7",
       "scalar-sim": "0xe595f2d2a7ac91f4",
-      "avx2": "0x658323a86c4d6bbd"
+      "avx2": "0x658323a86c4d6bbd",
+      "simd-mix": "0x5f3469d03e9ec0d7"
     }
   },
   "comparison_builds": {

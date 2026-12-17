@@ -5,6 +5,7 @@
 #include "engine/StallDetector.h"
 #include "engine/Verification.h"
 #include "workloads/Workloads.h"
+#include <cmath>
 #include <string>
 
 using SelfCheckFn = void (*)(bool ok, const char *name, const std::string &detail);
@@ -85,9 +86,9 @@ void TestKnownGoldens(SelfCheckFn check) {
   bool ok = true;
   std::string detail;
   int known = 0;
-  for (int type : {(int)WL_SCALAR, (int)WL_AVX2, (int)WL_SCALAR_SIM}) {
+  for (int type : {(int)WL_SCALAR, (int)WL_AVX2, (int)WL_SCALAR_SIM, (int)WL_SIMD_MIX}) {
     const uint64_t want = KnownGoldenValue(type);
-    if (!want || (type == WL_AVX2 && !(g_Cpu.hasAVX2 && g_Cpu.hasFMA))) continue;
+    if (!want || ((type == WL_AVX2 || type == WL_SIMD_MIX) && !(g_Cpu.hasAVX2 && g_Cpu.hasFMA))) continue;
     const GoldenInput in = GoldenInputFor(type);
     const uint64_t got = RunComputeWorkload((WorkloadType)type, in.seed, in.complexity);
     ++known;
@@ -98,10 +99,50 @@ void TestKnownGoldens(SelfCheckFn check) {
   }
   check(ok, "golden: built-in reference values match this build", detail + std::to_string(known) + " checked");
 }
+
+void TestSimdMix(SelfCheckFn check) {
+  auto Check = [check](bool ok, const char *name, const std::string &detail = {}) { check(ok, name, detail); };
+  const bool usable = g_Cpu.hasAVX2 && g_Cpu.hasFMA;
+  Check(NormalizeWorkloadSelection(WL_SIMD_MIX) == (usable ? WL_SIMD_MIX : WL_SCALAR),
+        "simd-mix: needs AVX2, otherwise the 128-bit kernel runs");
+  if (!usable) return;
+#if defined(__x86_64__) || defined(_M_X64)
+  KernelDiag d;
+  const uint64_t clean = SimdMixKernel(9, 200, &d);
+  Check(clean == SimdMixKernel(9, 200, nullptr) && clean == RunComputeWorkload(WL_SIMD_MIX, 9, 200) &&
+            clean != SimdMixKernel(10, 200, nullptr) && clean != SimdMixKernel(9, 220, nullptr),
+        "simd-mix: deterministic, depends on seed and size");
+  KernelDiag longRun;
+  SimdMixKernel(9, 3000, &longRun);
+  const double drift = std::fabs(longRun.energyOut - longRun.energyIn) / longRun.energyIn;
+  Check(!longRun.nonFinite && longRun.maxAbs > 0.05 && longRun.maxAbs < 16 && drift < 1e-4,
+        "simd-mix: floats stay finite and keep their energy", std::to_string(drift));
+  // One flipped bit must reach the checksum: every bit of the integer half, and
+  // all but the lowest mantissa bits of the floats (those can be rounded away).
+  int lost = 0, flips = 0;
+  std::string where;
+  for (size_t word = 5; word < SYNTH_BUF_DOUBLES; word += 2113)
+    for (int bit : {3, 14, 21, 30, 39, 46, 55, 63}) {
+      if (word < SYNTH_BUF_DOUBLES / 2 && bit % 32 < 14) continue;
+      KernelDiag f;
+      f.flipWord = word;
+      f.flipXor = 1ull << bit;
+      f.flipPass = 2;
+      ++flips;
+      if (SimdMixKernel(9, 40, &f) == SimdMixKernel(9, 40, nullptr)) {
+        ++lost;
+        where = std::to_string(word) + " bit " + std::to_string(bit);
+      }
+    }
+  Check(lost == 0, "simd-mix: a single flipped bit changes the checksum",
+        std::to_string(lost) + " of " + std::to_string(flips) + " lost, last at " + where);
+#endif
+}
 } // namespace
 
 void RunFaultSelfTests(void (*check)(bool ok, const char *name, const std::string &detail)) {
   TestJournal(check);
   TestStallDetector(check);
   TestKnownGoldens(check);
+  TestSimdMix(check);
 }

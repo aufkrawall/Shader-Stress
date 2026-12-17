@@ -62,6 +62,7 @@ std::optional<WorkloadType> ParseIsaValue(const std::wstring &text) {
   const std::wstring lowered = ToLowerCopy(text);
   if (lowered == L"auto") return WL_AUTO;
   if (lowered == L"avx512" || lowered == L"avx-512") return WL_AVX512;
+  if (lowered == L"simd-mix") return WL_SIMD_MIX;
   if (lowered == L"avx2" || lowered == L"avx-2") return WL_AVX2;
   if (lowered == L"scalar" || lowered == L"scalar-synthetic" ||
       lowered == L"scalar_synthetic" || lowered == L"sse2" || lowered == L"neon")
@@ -134,7 +135,8 @@ void PrintCliHelp() {
       << "\nCommands and options:\n"
       << "  --wizard                 Force the interactive CLI wizard.\n"
       << "  --mode <name>            Run without prompts (see Modes).\n"
-      << "  --isa <name>             auto, avx512, avx2, scalar (SSE2/NEON), scalar-sim.\n"
+      << "  --isa <name>             auto, avx512, avx2, scalar (SSE2/NEON), scalar-sim,\n"
+      << "                           simd-mix (float32 + integer SIMD, AVX2 CPUs; no benchmark).\n"
       << "  --duration <sec>         Stop after N seconds.\n"
       << "  --max-duration <sec>     Alias of --duration.\n"
       << "  --power-window <sec>     Benchmark job mix for 1-23 s, compute only; no score/hash.\n"
@@ -258,7 +260,7 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
       auto parsedIsa = ParseIsaValue(args[++i]);
       if (!parsedIsa) {
         AddError(result.errors,
-                 L"Invalid value for --isa. Use auto, avx512, avx2, scalar, or scalar-sim.");
+                 L"Invalid value for --isa. Use auto, avx512, avx2, scalar, scalar-sim, or simd-mix.");
         continue;
       }
       o.workload = *parsedIsa;
@@ -467,6 +469,8 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
     AddError(result.errors,
              L"Benchmark mode always runs for 180 seconds. Remove --duration or set it to 180.");
   }
+  if (o.mode == MODE_BENCHMARK && o.hasMode && o.workload == WL_SIMD_MIX)
+    AddError(result.errors, L"--isa simd-mix is a stability load and has no benchmark score.");
   if (o.hasDwell && !(o.hasMode && o.mode == MODE_CORE_CYCLE) && !o.forceWizard)
     AddError(result.errors, L"--dwell only applies to --mode corecycle.");
   if (o.run.decompSeed && (!o.hasMode || o.mode != MODE_DECOMPRESS))

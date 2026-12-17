@@ -93,6 +93,7 @@ const char *WorkloadCliName(int workload) {
   case WL_AVX2: return "avx2";
   case WL_AVX512: return "avx512";
   case WL_SCALAR_SIM: return "scalar-sim";
+  case WL_SIMD_MIX: return "simd-mix";
   case JOB_WORKLOAD_DECOMPRESS: return "decompress";
   case JOB_WORKLOAD_RAM: return "ram-tester";
   case JOB_WORKLOAD_IO: return "io-tester";
@@ -123,7 +124,7 @@ int FormatJobContext(char *buf, size_t cap) {
                    "During: %s\nThread: worker %d, logical CPU %d\nWorkload: %s\nSeed: %llu\nComplexity: %d\n",
                    RunContextForCrash(), ctx.worker, ctx.lp, wl, (unsigned long long)ctx.seed,
                    ctx.complexity);
-  if (n > 0 && (size_t)n < cap && ctx.workload >= WL_SCALAR && ctx.workload <= WL_SCALAR_SIM) {
+  if (n > 0 && (size_t)n < cap && ctx.workload >= WL_SCALAR && ctx.workload <= WL_SIMD_MIX) {
     n += snprintf(buf + n, cap - (size_t)n, "Repro: --repro %llu %d --isa %s\n",
                   (unsigned long long)ctx.seed, ctx.complexity, wl);
   }

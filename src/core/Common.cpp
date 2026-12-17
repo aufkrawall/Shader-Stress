@@ -144,6 +144,8 @@ WorkloadType NormalizeWorkloadSelection(WorkloadType requested) {
     return WL_SCALAR;
   case WL_AVX2:
     return HasUsableAVX2() ? WL_AVX2 : WL_SCALAR;
+  case WL_SIMD_MIX:
+    return HasUsableAVX2() ? WL_SIMD_MIX : WL_SCALAR;
   default:
     return WL_SCALAR;
   }
@@ -176,6 +178,8 @@ std::wstring GetResolvedISAName(int workloadSel) {
     return L"AVX2";
   case WL_AVX512:
     return L"AVX-512";
+  case WL_SIMD_MIX:
+    return L"Mixed SIMD (float32 + integer)";
   case WL_SCALAR_SIM:
 #ifdef SHADERSTRESS_REALISTIC_V3
     return L"Realistic Compiler Sim V3 (comparison)";
@@ -401,6 +405,7 @@ uint64_t KnownGoldenValue(int type) {
   switch (type) {
   case WL_SCALAR: return defaultKernels ? 0x93b76b8c19837de7ull : 0;
   case WL_AVX2: return defaultKernels ? 0x658323a86c4d6bbdull : 0;
+  case WL_SIMD_MIX: return defaultKernels && SIMD_MIX_BLOCKS == 300 ? 0x5f3469d03e9ec0d7ull : 0;
   case WL_SCALAR_SIM: return REALISTIC_V5_ACTIVE ? 0xe560917093a72630ull : 0;
   default: return 0;
   }
@@ -416,8 +421,8 @@ void InitGoldenValues() {
   // already wrong here would otherwise set a wrong reference for the whole run.
   g_Golden.startupFault.clear();
   std::wstring line;
-  for (int type : {(int)WL_SCALAR, (int)WL_SCALAR_SIM, (int)WL_AVX2, (int)WL_AVX512}) {
-    if ((type == WL_AVX2 && !HasUsableAVX2()) || (type == WL_AVX512 && !HasUsableAVX512())) continue;
+  for (int type : {(int)WL_SCALAR, (int)WL_SCALAR_SIM, (int)WL_AVX2, (int)WL_AVX512, (int)WL_SIMD_MIX}) {
+    if (((type == WL_AVX2 || type == WL_SIMD_MIX) && !HasUsableAVX2()) || (type == WL_AVX512 && !HasUsableAVX512())) continue;
     const GoldenInput in = GoldenInputFor(type);
     const uint64_t got = RunComputeWorkload((WorkloadType)type, in.seed, in.complexity);
     const uint64_t known = KnownGoldenValue(type);

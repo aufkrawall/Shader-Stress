@@ -309,6 +309,8 @@ NOINLINE uint64_t RunComputeWorkload(WorkloadType type, uint64_t seed, int compl
     return RunHyperStress_AVX512(seed, complexity, cfg);
   case WL_AVX2:
     return RunHyperStress_AVX2(seed, complexity, cfg);
+  case WL_SIMD_MIX:
+    return SimdMixKernel(seed, complexity, nullptr);
   case WL_SCALAR_SIM:
 #ifdef SHADERSTRESS_REALISTIC_V3
     return RunRealisticCompilerSim_V3(seed, complexity, cfg);
@@ -352,6 +354,7 @@ NOINLINE void RunPerfStats() {
       {"scalar", WL_SCALAR, SynthKernel128, true},
       {"avx2", WL_AVX2, SynthKernelAVX2, has2},
       {"avx512", WL_AVX512, SynthKernelAVX512, has512},
+      {"simd-mix", WL_SIMD_MIX, SimdMixKernel, has2},
   };
   const char *unit = "TSC cycles";
 #else

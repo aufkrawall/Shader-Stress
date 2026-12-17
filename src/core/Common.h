@@ -401,6 +401,7 @@ enum WorkloadType {
   WL_AVX2 = 2,          // Synthetic AVX2/FMA power kernel
   WL_AVX512 = 3,        // Synthetic AVX-512 power kernel
   WL_SCALAR_SIM = 4,    // Realistic compiler simulation (original)
+  WL_SIMD_MIX = 5,      // float32 + integer SIMD (AVX2; SimdMix.cpp), no benchmark workload
 };
 
 std::wstring GetResolvedISAName(int workloadSel);
@@ -638,7 +639,7 @@ void StartPowerMeasurement();
 void ShutdownPowerMeasurement();
 
 struct GoldenValues {
-  uint64_t values[5] = {}; // indexed by WorkloadType (0=auto unused, 1-4)
+  uint64_t values[6] = {}; // indexed by WorkloadType (0=auto unused, 1-5)
   std::wstring startupFault; // start-up results that differed from the known ones
   std::atomic<bool> initialized{false};
 };

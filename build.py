@@ -81,7 +81,7 @@ SRC_COMMON = [
     "src/core/Common.cpp", "src/core/CpuFeatures.cpp", "src/core/Topology.cpp",
     "src/core/Platform.cpp", "src/core/PowerMeasure.cpp", "src/core/CpuGuard.cpp", "src/core/WheaMonitor.cpp", "src/core/RunJournal.cpp",
     "src/core/Sha256.cpp", "src/core/Json.cpp", "src/core/BenchHash.cpp",
-    "src/workloads/SynthKernels.cpp", "src/workloads/SynthKernelsX86.cpp",
+    "src/workloads/SynthKernels.cpp", "src/workloads/SynthKernelsX86.cpp", "src/workloads/SimdMix.cpp",
     "src/workloads/WorkloadRealistic.cpp", "src/workloads/WorkloadRealisticV5.cpp",
     "src/workloads/WorkloadRealisticV5Corpus.cpp", "src/workloads/WorkloadRealisticV5Encode.cpp",
     "src/workloads/WorkloadRealisticV5Front.cpp",

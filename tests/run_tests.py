@@ -190,6 +190,7 @@ INVALID_ARGS = [
     (["--io-readonly"], 2, None, "--io-readonly without action"),
     (["--repro", "1", "10", "--io-readonly"], 2, None, "--repro + --io-readonly"),
     (["--mode", "benchmark", "--duration", "60"], 2, None, "benchmark with custom duration"),
+    (["--mode", "benchmark", "--isa", "simd-mix"], 2, "no benchmark score", "simd-mix has no benchmark"),
     (["--power-window", "23"], 2, None, "power window needs explicit benchmark mode"),
     (["--mode", "steady", "--power-window", "23"], 2, None, "power window rejects steady mode"),
     (["--mode", "benchmark", "--power-window", "24"], 2, None, "power window above 23 s"),
@@ -509,7 +510,7 @@ def test_build_comparisons(b):
             ["clang", "-O3", "-flto", "-g", "-fsanitize=undefined"],
             list(build.SRC_COMMON), Path(WORK_DIR), Path(PROJECT_ROOT))
         commands = [c.args[0] for c in run_compile.call_args_list]
-        check(len(commands) == 2 and all("-fno-slp-vectorize" in c and "-flto" not in c and
+        check(len(commands) == len(build_kernels.KERNEL_SOURCES) == 3 and all("-fno-slp-vectorize" in c and "-flto" not in c and
               "-ffp-contract=off" in c and "-fsanitize=undefined" in c for c in commands) and
               "src/workloads/WorkloadRealistic.cpp" in sources and not warnings,
               "only synthetic objects isolated; sanitizers/strict FP preserved")
@@ -519,7 +520,7 @@ def test_build_comparisons(b):
             sources, warnings = build_kernels.compile_kernels(
                 command, list(build.SRC_COMMON), Path(WORK_DIR), Path(PROJECT_ROOT))
             commands = [c.args[0] for c in run_compile.call_args_list]
-            check(len(commands) == 2 and all(profile not in c and "-g" in c and
+            check(len(commands) == len(build_kernels.KERNEL_SOURCES) == 3 and all(profile not in c and "-g" in c and
                   "-O3" in c and "-ffp-contract=off" in c and "-fno-lto" in c for c in commands) and
                   profile in command and "src/workloads/WorkloadRealistic.cpp" in sources and
                   not warnings, "PGO stays on main/realistic code, native kernels unchanged: " + profile)
@@ -776,7 +777,7 @@ def _repro(b, isa, complexity=100):
 
 
 def test_repro_all_isas(b):
-    for isa in ("scalar", "scalar-sim", "avx2", "avx512"):
+    for isa in ("scalar", "scalar-sim", "avx2", "avx512", "simd-mix"):
         ret, out, err = _repro(b, isa)
         check(ret == 0 and "re-run matches" in out and "Result: 0x" in out,
               f"--repro {isa} (run twice, compare)", out + err)
@@ -1161,7 +1162,7 @@ def test_smoke_power_window_writes_no_result(b):
 
 def golden_checksums(b):
     result = {}
-    for isa in ("scalar", "scalar-sim", "avx2"):
+    for isa in ("scalar", "scalar-sim", "avx2", "simd-mix"):
         ret, out, _ = _repro(b, isa, 1000)
         m = re.search(r"Result: (0x[0-9a-f]{16})", out)
         result[isa] = m.group(1) if ret == 0 and m else f"fail:{ret}"
@@ -1257,7 +1258,7 @@ def run_sanitized_suite(b, label):
     check(ret == 0 and "ALL PASSED" in out, f"{label}: --self-test", out[-1500:] + err[-1500:])
     ret, out, err = run(b, ["--hash-roundtrip"])
     check(ret == 0 and "roundtrip OK" in out, f"{label}: --hash-roundtrip", err)
-    for isa in ("scalar", "scalar-sim", "avx2"):
+    for isa in ("scalar", "scalar-sim", "avx2", "simd-mix"):
         ret, out, err = run(b, ["--repro", "7", "20", "--isa", isa, "--quiet"], timeout=300)
         check(ret == 0, f"{label}: --repro {isa}", out + err)
 

@@ -61,6 +61,10 @@ struct KernelDiag {
   uint64_t nonFinite = 0;   // count of inf/NaN values after the run
   uint64_t blocks = 0;      // radix-4 blocks executed
   bool aborted = false;     // stopped early by quit/preemption
+  // Fault injection (self-test, SimdMixKernel): `flipXor` is applied to buffer
+  // word `flipWord` before pass `flipPass`; 0 = off.
+  uint64_t flipXor = 0, flipPass = 0;
+  size_t flipWord = 0;
 };
 
 // Fixed radix-4 blocks per complexity unit. Rounds/buffer/compiler changes alter
@@ -74,6 +78,9 @@ struct KernelDiag {
 #ifndef SYNTH_BLOCKS_AVX512
 #define SYNTH_BLOCKS_AVX512 200
 #endif
+#ifndef SIMD_MIX_BLOCKS
+#define SIMD_MIX_BLOCKS 300     // blocks per complexity unit, for jobs about as long as avx2
+#endif
 #ifndef SYNTH_BLOCKS_GENERIC
 #define SYNTH_BLOCKS_GENERIC 300
 #endif
@@ -81,6 +88,10 @@ struct KernelDiag {
 uint64_t SynthKernel128(uint64_t seed, int complexity, KernelDiag *diag);
 uint64_t SynthKernelAVX2(uint64_t seed, int complexity, KernelDiag *diag);
 uint64_t SynthKernelAVX512(uint64_t seed, int complexity, KernelDiag *diag);
+
+// Mixed SIMD kernel (SimdMix.cpp): single precision, integer and shuffle
+// instructions. AVX2 only; elsewhere the 128-bit kernel runs instead.
+uint64_t SimdMixKernel(uint64_t seed, int complexity, KernelDiag *diag);
 
 // Shared (ISA-independent) helpers used by every kernel.
 double *GetSynthBuffer();

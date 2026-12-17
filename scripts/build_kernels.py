@@ -6,6 +6,7 @@ from scripts import compile_pool
 KERNEL_SOURCES = (
     "src/workloads/SynthKernels.cpp",
     "src/workloads/SynthKernelsX86.cpp",
+    "src/workloads/SimdMix.cpp",
 )
 
 

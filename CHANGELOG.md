@@ -60,6 +60,7 @@ Target version: 3.6.0 (`VERSION`).
 
 ### New
 
+- **Mixed SIMD load (`--isa simd-mix`, AVX2 CPUs):** single-precision vectors together with integer SIMD (shuffles, blends, packing, shifts, 16/32-bit multiplies, conversions, divides, square roots), which the double-precision power kernels do not use but game engines do. It is a stability load without a benchmark score; results are bit-identical across builds and checked like all other jobs.
 - **A freeze or sudden restart during a test is reported at the next start:** the program says that the last run was never stopped, how long it ran, and which load and CPU were active at the last entry. Its log is kept as `ShaderStress-previous.log`. While a test runs, a 512-byte file (`ShaderStress-running.txt`) next to the log is updated whenever the load changes; stopping the test removes it.
 - **A crash now explains itself:** the GUI shows a message instead of just disappearing, and the report names the load, the logical CPU and the job, with a note on what a crashed worker usually means (unstable CPU or RAM). On Windows the CLI exits with code 6.
 - **Workers that never finish a job are detected.** A hardware fault can turn a loop endless; nothing compared its result then, and the program could not be stopped. After 30 seconds without progress this counts as a CPU error naming the core and the job, and the program still ends normally.
