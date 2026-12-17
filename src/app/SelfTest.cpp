@@ -332,6 +332,23 @@ void TestPairing() {
         "complexity: dynamic distribution",
         "min " + std::to_string(lo) + " max " + std::to_string(hi) + " spikes " +
             std::to_string(big));
+  // Regression: with one compute thread, a spike job could take the whole
+  // visit of a core and end aborted. Pairs keep one size under a limit.
+  JobStream stream;
+  stream.Reset(123);
+  const int cap = MaxJobComplexity(MODE_DYNAMIC, 1);
+  bool capped = cap == LIGHT_LOAD_MAX_COMPLEXITY && MaxJobComplexity(MODE_DYNAMIC, 2) == cap &&
+                MaxJobComplexity(MODE_DYNAMIC, 3) == MAX_JOB_COMPLEXITY &&
+                MaxJobComplexity(MODE_BENCHMARK, 1) == MAX_JOB_COMPLEXITY;
+  int limited = 0;
+  for (int i = 0; i < 4096; ++i) {
+    const JobSpec a = stream.Take(MODE_DYNAMIC, cap), b = stream.Take(MODE_DYNAMIC, cap);
+    const int full = ComplexityForPair(a.pairId, a.run, MODE_DYNAMIC);
+    capped &= a.pairId == b.pairId && a.complexity == b.complexity && a.complexity == std::min(full, cap);
+    limited += full > cap;
+  }
+  Check(capped && limited > 32 && stream.Take(MODE_BENCHMARK).complexity == BENCH_JOB_COMPLEXITY,
+        "complexity: spike jobs are limited while 1-2 threads compute", std::to_string(limited) + " limited");
   Check(ComplexityForPair(77, 5, MODE_DYNAMIC) == ComplexityForPair(77, 5, MODE_DYNAMIC) &&
             SeedForPair(77, 5) == SeedForPair(77, 5) && SeedForPair(77, 5) != SeedForPair(78, 5),
         "pair: seed/complexity derived from pair id");

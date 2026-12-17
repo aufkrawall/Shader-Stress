@@ -51,10 +51,13 @@ constexpr int RAM_RANDOM_CHAINS = 16;
 // Dependent random reads (latency/row-switch stress) over p[0..n), each value
 // verified. RAM_RANDOM_CHAINS chains are interleaved: within a chain the next
 // address depends on the value just read, chains are independent so the core
-// keeps several DRAM misses in flight. Exactly `steps` reads in total.
+// keeps several DRAM misses in flight. Exactly `steps` reads in total. A wrong
+// word is evicted, re-read and classified like in VerifyPattern (`rescan` as
+// there), so a bad transfer is told from a stored fault.
 size_t RandomVerify(const uint64_t *p, size_t n, uint64_t base, uint64_t seed,
                     uint64_t invert, uint64_t steps, uint64_t walkSeed,
-                    PatternError *records, size_t maxRecords, size_t *recorded);
+                    PatternError *records, size_t maxRecords, size_t *recorded,
+                    const uint64_t *rescan = nullptr);
 // Random reads per full RAM pass over `words` words.
 uint64_t RamRandomStepsFor(uint64_t words);
 

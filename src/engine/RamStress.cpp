@@ -297,6 +297,7 @@ bool RunStep(RamTester &t, uint64_t *p, uint64_t seed, uint64_t invert) {
     t.errors += RandomVerify(p, t.words, t.baseIndex, seed, invert, n,
                              Mix64(seed ^ 0x57414C4B) + t.progress, t.records, kMaxRecords,
                              &t.recorded);
+    CountRamVerified(n * sizeof(uint64_t));
     t.progress += n;
     break;
   }

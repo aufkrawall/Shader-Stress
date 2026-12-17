@@ -6,6 +6,7 @@
 // core decides which of them is wrong.
 #pragma once
 #include "core/Common.h"
+#include "engine/Verification.h"
 
 // A job whose result is known from at least two executions.
 struct RelayEntry {
@@ -34,7 +35,7 @@ public:
   static constexpr size_t kCapacity = 1024; // oldest dropped beyond that
   // Dynamic-mode spike jobs (up to 500k) are not kept: repeating one would
   // take a large part of the next core's time slot.
-  static constexpr int kMaxComplexity = 20000;
+  static constexpr int kMaxComplexity = LIGHT_LOAD_MAX_COMPLEXITY;
 
   void Reset();
   // Keeps a job pair that matched, computed on logical CPUs lpA and lpB (of

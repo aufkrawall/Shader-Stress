@@ -141,7 +141,8 @@ void RunComputeJob(int idx, Worker &w, int lp) {
   if (!JobAdmitted()) return;
   const int mode = g_App.mode.load(std::memory_order_relaxed);
   const WorkloadType type = mode == MODE_COMPILE ? WL_SCALAR_SIM : ActiveComputeWorkload();
-  const JobSpec spec = NextComputeJob(mode);
+  const JobSpec spec = NextComputeJob(
+      mode, MaxJobComplexity(mode, g_App.activeCompilers.load(std::memory_order_relaxed)));
 
   BeginJob(type, spec.seed, spec.complexity);
   const uint64_t result = RunComputeWorkload(type, spec.seed, spec.complexity);

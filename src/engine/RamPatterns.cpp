@@ -115,9 +115,11 @@ size_t VerifyPattern(const uint64_t *p, size_t n, uint64_t base, uint64_t seed,
 
 size_t RandomVerify(const uint64_t *p, size_t n, uint64_t base, uint64_t seed,
                     uint64_t invert, uint64_t steps, uint64_t walkSeed,
-                    PatternError *records, size_t maxRecords, size_t *recorded) {
+                    PatternError *records, size_t maxRecords, size_t *recorded,
+                    const uint64_t *rescan) {
   if (n == 0) return 0;
-  size_t bad = 0;
+  if (!rescan) rescan = p;
+  ErrorSink sink{records, maxRecords, recorded};
   uint64_t x[RAM_RANDOM_CHAINS];
   for (int c = 0; c < RAM_RANDOM_CHAINS; ++c)
     x[c] = Mix64(walkSeed + (uint64_t)c * GOLDEN_RATIO) | 1u;
@@ -126,9 +128,8 @@ size_t RandomVerify(const uint64_t *p, size_t n, uint64_t base, uint64_t seed,
     uint64_t got = p[idx];
     uint64_t exp = PatternWord(base + idx, seed) ^ invert;
     if (got != exp) [[unlikely]] {
-      if (records && recorded && *recorded < maxRecords)
-        records[(*recorded)++] = PatternError{base + idx, exp, got};
-      ++bad;
+      const uint64_t diff = got ^ exp;
+      ClassifyMismatch(rescan + idx, 1, base + idx, seed, invert, &diff, sink);
     }
     // Next address of this chain depends on the loaded value -> serialized
     // DRAM accesses per chain; the chains overlap each other.
@@ -138,7 +139,7 @@ size_t RandomVerify(const uint64_t *p, size_t n, uint64_t base, uint64_t seed,
   for (; s + RAM_RANDOM_CHAINS <= steps; s += RAM_RANDOM_CHAINS)
     for (int c = 0; c < RAM_RANDOM_CHAINS; ++c) step(c);
   for (int c = 0; s < steps; ++s, ++c) step(c);
-  return bad;
+  return sink.bad;
 }
 
 // 16 chains read ~11x faster than one (5700X: 133 vs 12 M reads/s); 8x the old

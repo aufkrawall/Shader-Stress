@@ -6,6 +6,8 @@ Target version: 3.6.0 (`VERSION`).
 
 ### Fixed
 
+- **Dynamic mode: oversized jobs could use up a core's turn in the single-core phases.** Job sizes vary like real shaders, and a rare very large one could outlast the time a core gets and end unchecked. Jobs are now limited in size while only one or two threads compute, so every core finishes several checked jobs per turn (a simulation of the job mix puts the compute time lost this way at 2-4% instead of 8-14%).
+- **RAM: errors found by the random reads were always reported as stored errors.** They are now read a second time from memory like in the other phases, so a one-time read error is reported as transient. The verified amount also includes these reads.
 - **Storage reads ran one at a time on Windows** despite a queue depth of 16, because the handle that creates the test file kept it in the system cache. Dynamic and Steady mode now reach about 2350 instead of 850 MiB/s on an NVMe drive (970 EVO, one storage worker). The log shows how many reads completed ahead of an older one, which stays 0 if reads are serialized.
 - **The fixed decompression reference was only checked in the decode-only mode.** Every worker now starts with the reference corpus and repeats it every 16 datasets in Dynamic and Steady mode too, so a decoder that is wrong in a repeatable way is compared with a known result.
 - **Storage reads paused while decompression data was rebuilt.** For about 15-18 ms every few hundred milliseconds nothing refilled the read queue, and a load pause could not stop the rebuild either. Reads are now serviced and pauses honored between rebuild steps.

@@ -18,6 +18,12 @@ struct JobSpec {
 // Deterministic complexity for a pair: benchmark BENCH_JOB_COMPLEXITY,
 // steady / core-cycle 12000, dynamic heavy-tailed.
 int ComplexityForPair(uint64_t pairId, uint64_t runSeed, int mode);
+// Largest job while only one or two cores compute (short visits per core).
+constexpr int LIGHT_LOAD_MAX_COMPLEXITY = 20000;
+// Upper limit for a job taken now: dynamic mode's spike jobs (up to 500k, close
+// to a second) would outlast a core's visit in the single-core phases and end
+// aborted, unverified. Unlimited everywhere else. Pure (unit tested).
+int MaxJobComplexity(int mode, int activeComputeWorkers);
 // Seed for a pair.
 uint64_t SeedForPair(uint64_t pairId, uint64_t runSeed);
 
@@ -38,7 +44,7 @@ public:
   void Reset(uint64_t runSeed); // sequence 0, no window
   // Benchmark window `generation` (> 0) ends at deadlineNs; call before its jobs start.
   void BeginWindow(uint64_t generation, int64_t deadlineNs);
-  JobSpec Take(int mode);
+  JobSpec Take(int mode, int maxComplexity = MAX_JOB_COMPLEXITY);
   uint64_t Issued();
   uint64_t RunSeed();
   // Number of sequence numbers whose job started before the deadline of
@@ -57,7 +63,7 @@ private:
 JobStream &GlobalJobStream();
 
 // Takes the next job from the global compute stream.
-JobSpec NextComputeJob(int mode);
+JobSpec NextComputeJob(int mode, int maxComplexity = MAX_JOB_COMPLEXITY);
 // Sequence numbers handed out since the last ResetVerification.
 uint64_t IssuedComputeJobs();
 

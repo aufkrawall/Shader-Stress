@@ -139,6 +139,18 @@ void TestRandomChains(SelfCheckFn check) {
   size_t hits = RandomVerify(buf.data(), buf.size(), 0, 9, 0, 65536, 77, rec, 2, &n);
   Check(hits > 0 && n > 0 && rec[0].index == 3001 && (rec[0].expected ^ rec[0].actual) == (1ull << 40),
         "ram: interleaved chains locate a flipped word", std::to_string(hits));
+  // Regression: random reads reported every mismatch as stored, without the
+  // re-read of the other phases. `clean` is the memory, `buf` the first read.
+  std::vector<uint64_t> clean(buf.size());
+  FillPattern(clean.data(), clean.size(), 0, 9, 0);
+  n = 0;
+  hits = RandomVerify(buf.data(), buf.size(), 0, 9, 0, 65536, 77, rec, 2, &n, clean.data());
+  Check(hits > 0 && n > 0 && rec[0].transient && rec[0].index == 3001 &&
+            rec[0].transientMask == (1ull << 40) && rec[0].actual == buf[3001],
+        "ram: random reads tell a one-time read error from a stored fault", std::to_string(hits));
+  n = 0;
+  RandomVerify(buf.data(), buf.size(), 0, 9, 0, 65536, 77, rec, 2, &n);
+  Check(n > 0 && !rec[0].transient, "ram: random reads report a stored fault as stored");
   Check(RamRandomStepsFor(1ull << 30) == (1ull << 25) && RamRandomStepsFor(1024) == 4096,
         "ram: random reads per pass (words/32, min 4096)");
 }
@@ -608,6 +620,15 @@ void TestRamInterruptedPass(SelfCheckFn check) {
   Check(errorsNow() - before2 == 1 && GetAuxStatus().ramPasses >= 1,
         "ram: finishing the pass does not double-count reported errors",
         std::to_string(errorsNow() - before2));
+  // Every phase counts what it checked: with streaming stores a pass reads the
+  // memory back 4 times in order (verify, invert, complement, burst) plus the
+  // random reads, which used to be missing.
+  const uint64_t words = (16ull << 20) / 8, verifiedBefore = GetVerifyStats().ramBytesVerified;
+  RunRamTesterSlice(0, 0, 1);
+  const uint64_t verified = GetVerifyStats().ramBytesVerified - verifiedBefore;
+  const uint64_t expected = ((RamHasStreamingStores() ? 4 : 3) * words + RamRandomStepsFor(words)) * 8;
+  Check(verified == expected, "ram: verified bytes include the random reads",
+        std::to_string(verified) + " of " + std::to_string(expected));
   // A whole odd pass (descending streaming fill, random reads first, inversion,
   // complement, burst) on the real tester stays clean.
   const uint64_t passesBefore = GetAuxStatus().ramPasses, before3 = errorsNow();

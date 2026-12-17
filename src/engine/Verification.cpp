@@ -37,6 +37,11 @@ int ComplexityForPair(uint64_t pairId, uint64_t runSeed, int mode) {
   return complexity;
 }
 
+int MaxJobComplexity(int mode, int activeComputeWorkers) {
+  return mode == MODE_DYNAMIC && activeComputeWorkers <= 2 ? LIGHT_LOAD_MAX_COMPLEXITY
+                                                            : MAX_JOB_COMPLEXITY;
+}
+
 uint64_t SeedForPair(uint64_t pairId, uint64_t runSeed) {
   return runSeed + pairId * GOLDEN_RATIO;
 }
@@ -63,7 +68,7 @@ void JobStream::BeginWindow(uint64_t generation, int64_t deadlineNs) {
   windowJobs_ = kNoWindowJobs;
 }
 
-JobSpec JobStream::Take(int mode) {
+JobSpec JobStream::Take(int mode, int maxComplexity) {
   JobSpec s;
   {
     std::lock_guard<std::mutex> lk(mtx_);
@@ -74,7 +79,9 @@ JobSpec JobStream::Take(int mode) {
   }
   s.pairId = s.seq >> 1;
   s.seed = SeedForPair(s.pairId, s.run);
-  s.complexity = ComplexityForPair(s.pairId, s.run, mode);
+  // Halves of a pair taken under different limits differ in complexity and are
+  // counted as unpaired, never compared.
+  s.complexity = std::min(ComplexityForPair(s.pairId, s.run, mode), maxComplexity);
   return s;
 }
 
@@ -100,7 +107,9 @@ JobStream &GlobalJobStream() {
   return stream;
 }
 
-JobSpec NextComputeJob(int mode) { return GlobalJobStream().Take(mode); }
+JobSpec NextComputeJob(int mode, int maxComplexity) {
+  return GlobalJobStream().Take(mode, maxComplexity);
+}
 
 uint64_t IssuedComputeJobs() { return GlobalJobStream().Issued(); }
 
