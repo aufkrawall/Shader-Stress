@@ -405,6 +405,18 @@ void TestRelayChecks(SelfCheckFn check) {
   Check(oldestGone && t.Size() == 1 && t.Take(WL_AVX2, 1, e) && e.seed == 7,
         "relay: bounded per workload, the oldest job of that workload is dropped");
 
+  // Regression: a core with > kCapacity jobs in one visit evicted unsettled
+  // disputes before a third core could decide them.
+  t.Reset();
+  t.Store(kType, 777, 12000, truth(777), 0, 0, 0, 0);
+  const bool disputed = t.Take(kType, 1, e) &&
+                        t.Settle(e, 1, 10, truth(777) ^ 0x10, truth(777) ^ 0x10) == RelayVerdict::Disputed;
+  for (uint64_t s = 0; s < RelayTable::kCapacity + 64; ++s) t.Store(kType, 2000 + s, 12000, 1, 1, 10, 1, 10);
+  const bool kept = t.Take(kType, 2, e) && e.disputed && e.seed == 777 &&
+                    t.Settle(e, 2, 20, truth(777), truth(777)) == RelayVerdict::SuspectOther;
+  Check(disputed && kept && t.Size() == RelayTable::kCapacity - 1,
+        "relay: unsettled disputes survive later stores until a third core decides them");
+
   const uint64_t cpuErrors = GetVerifyStats().cpuErrors;
   AddHardwareErrors(ErrorSource::Cpu, -1, 1);
   const bool unknown = FormatErrorCpus(64).find(L"CPU ?") != std::wstring::npos;

@@ -326,6 +326,10 @@ void ReleaseAuxResources() {
   g_App.Log(L"RAM/I/O testers released");
 }
 
+bool ModeUsesRam(int mode, bool noRam) {
+  return mode == MODE_RAM || (!noRam && (mode == MODE_DYNAMIC || mode == MODE_STEADY));
+}
+
 // RAM testers of the starting mode: their number and the memory they share are
 // fixed before any of them allocates. Testers of the previous mode (a switch
 // during a run) were sized for another plan and are released.
@@ -340,7 +344,7 @@ static void PrepareRamTesters(int mode, int slots) {
     AuxStatusSetRam(0, 0, 0);
     g_App.Log(L"RAM testers released for the new mode");
   }
-  if (mode == MODE_BENCHMARK || mode == MODE_CORE_CYCLE || g_RunOpts.noRam) return;
+  if (!ModeUsesRam(mode, g_RunOpts.noRam)) return;
   const uint64_t bytes = ComputeRamTestBytes();
   const int mixed = RamThreadCountFor(slots);
   const int testers = mode == MODE_RAM       ? slots

@@ -16,6 +16,9 @@ void WaitForAssignmentChange(const Worker &worker, uint32_t generation);
 // current mode loop must exit (stop/quit/mode change).
 bool PatternSleep(int ms, int mode);
 
+// True when `mode` can schedule RAM testers under the current `noRam` flag.
+// Pure (unit tested).
+bool ModeUsesRam(int mode, bool noRam);
 // Dynamic phases in loop order (0-based; logs and displays count from 1).
 enum DynamicPhase {
   kPhaseHeat,

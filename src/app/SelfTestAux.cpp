@@ -172,6 +172,12 @@ void TestSlotPlanner(SelfCheckFn check) {
   Check(pinned.Active() == 1 && RoleOf(6, pinned) == WorkerRole::Idle &&
             RoleOf(7, pinned) == WorkerRole::Decompress && RoleOf(8, pinned) == WorkerRole::Idle,
         "slots: explicit decode core still selects exactly one worker", Describe(pinned));
+  Check(ModeUsesRam(MODE_DYNAMIC, false) && ModeUsesRam(MODE_STEADY, false) && ModeUsesRam(MODE_RAM, false) &&
+            ModeUsesRam(MODE_RAM, true) && !ModeUsesRam(MODE_DYNAMIC, true) && !ModeUsesRam(MODE_STEADY, true) &&
+            !ModeUsesRam(MODE_BENCHMARK, false) && !ModeUsesRam(MODE_CORE_CYCLE, false) &&
+            !ModeUsesRam(MODE_DECOMPRESS, false) && !ModeUsesRam(MODE_COMPILE, false) &&
+            !ModeUsesRam(MODE_STORAGE, false),
+        "slots: only modes that schedule RAM testers configure a RAM pool");
 }
 
 void TestRandomChains(SelfCheckFn check) {

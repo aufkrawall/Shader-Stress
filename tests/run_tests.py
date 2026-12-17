@@ -823,6 +823,7 @@ def test_smoke_decompress_only(b):
     log = Path(WORK_DIR, "ShaderStress.log").read_text(encoding="utf-8", errors="replace")
     fixed = re.search(r"decode \d+\.\d+, verify \d+\.\d+ \((\d+) fixed corpus checks\)", out)
     check(re.search(r"Worker -> CPU order: \d+ \d+\s", log) and
+          "RAM testers:" not in log and
           re.search(r"Verified: 0 job pairs, 0 golden checks, [1-9]\d* decompression passes, RAM 0 B, I/O 0 B", out) and
           fixed is not None and int(fixed.group(1)) >= 2,
           "decode-only mode schedules verified decoders with no compute or auxiliary work",
@@ -837,7 +838,7 @@ def test_smoke_storage_only(b):
     out = _smoke(b, "storage-only 2 s with two workers", ["--mode", "storage", "--duration", "2"])
     log = Path(WORK_DIR, "ShaderStress.log").read_text(encoding="utf-8", errors="replace")
     stops = re.findall(r"compressed blocks unpacked ([1-9]\d*) .*?stored wrong 0, unpacked wrong 0\)", log)
-    check(len(stops) == 2 and "I/O 0 B" not in out and
+    check(len(stops) == 2 and "I/O 0 B" not in out and "RAM testers:" not in log and
           re.search(r"Verified: 0 job pairs, 0 golden checks, [1-9]\d* decompression passes", out) is not None,
           "storage-only workers unpack and check compressed blocks read from the drive",
           out[-400:] + "\n".join(l for l in log.splitlines() if "stopped after" in l)[-1200:])
