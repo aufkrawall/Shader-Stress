@@ -133,7 +133,6 @@ int DynamicPhaseIsaClass(int phase0, int loop, uint64_t random) {
   // there a heavy ISA lowers boost clocks and raises voltage, which hides
   // undervolt / Curve Optimizer faults that the compiler sim (~24%) and the
   // light ISA (~12%) expose at maximum boost.
-  static const int kRotate3[3] = {kIsaSim, kIsaHeavy, kIsaLight};
   const int alt = (loop & 1) ? kIsaSim : kIsaHeavy;   // heavy on the first loop
   const int altSim = (loop & 1) ? kIsaHeavy : kIsaSim; // sim on the first loop
   switch (phase0) {
@@ -141,13 +140,31 @@ int DynamicPhaseIsaClass(int phase0, int loop, uint64_t random) {
   case 5: return alt;               // SMT mix
   case 6: return kIsaLight;         // light-ISA pulses (higher V/F point)
   case 7: case 8: return altSim;    // 1-2 threads / bursts: sim first
-  case 9: return kRotate3[loop % 3]; // sweep: sim, heavy, light
+  case 9: return SweepIsaClass((uint64_t)loop, 1); // sweep: sim, heavy, light
   case 10: {                        // random mix: 1/2 heavy, 1/3 sim, 1/6 light
     const int r = (int)(random % 6);
     return r < 3 ? kIsaHeavy : (r < 5 ? kIsaSim : kIsaLight);
   }
   default: return kIsaHeavy;        // heat, all units, pulses, steps, ramp, square wave
   }
+}
+
+int SweepIsaClass(uint64_t step, int cores) {
+  static const int kRotate3[3] = {kIsaSim, kIsaHeavy, kIsaLight};
+  return kRotate3[(step / (uint64_t)std::max(1, cores)) % 3];
+}
+
+LightLoad LightLoadFor(int window, int threads) {
+  LightLoad l;
+  switch (window % 3) {
+  case 0: l.comps = threads; break;
+  case 1: l.decomp = threads; break;
+  default: // one thread: compute again (2/3 of the windows)
+    l.decomp = threads / 2;
+    l.comps = threads - l.decomp;
+    break;
+  }
+  return l;
 }
 
 const wchar_t *DynamicPhaseName(int phase1Based) {
@@ -164,7 +181,7 @@ void DynamicLoop() {
   std::mt19937_64 rng(seed);
   const int cores = std::max(1, CoreCycleCoreCount());
   const int primaries = SmtPrimarySlots();
-  int sweepRank = 0;
+  uint64_t sweepStep = 0; // core visits of the single-core sweep, across loops
   g_App.loops = 0;
   g_App.Log(Fmt("Dynamic: %d phases x %d s per loop, pattern seed 0x%016llx, %d slots, %d cores, "
                 "%d SMT-primary slots, ISA %s",
@@ -259,26 +276,45 @@ void DynamicLoop() {
     }
     case 7: // light load: highest boost bins on 1-2 cores, others idle
       Start(DynamicPhaseIsaClass(pIdx, loop, rng()));
-      while (ok && elapsedMs() < dur) {
-        SetWork(Rand(1, 2), 0, false, false, RandomCoreSlot());
+      for (int window = loop; ok && elapsedMs() < dur; ++window) {
+        const LightLoad l = LightLoadFor(window, Rand(1, 2));
+        SetWork(l.comps, l.decomp, false, false, RandomCoreSlot());
         ok = Sleep(1000);
       }
       break;
     case 8: // a single core waking from idle into max boost, again and again
       Start(DynamicPhaseIsaClass(pIdx, loop, rng()));
-      while (ok && elapsedMs() < dur) {
-        SetWork(1, 0, false, false, RandomCoreSlot());
+      for (int window = loop; ok && elapsedMs() < dur; ++window) {
+        const LightLoad l = LightLoadFor(window, 1);
+        SetWork(l.comps, l.decomp, false, false, RandomCoreSlot());
         OnOff(20, 150, 20, 150, std::min(dur, elapsedMs() + 1000));
       }
       break;
     case 9: { // per-core boost: continues where the previous loop stopped
-      Start(DynamicPhaseIsaClass(pIdx, loop, rng()));
+      Start(SweepIsaClass(sweepStep, cores));
       const int dwell = std::max(1000, dur / cores);
+      const int computeMs = dwell * SWEEP_COMPUTE_PCT / 100;
+      const int firstRank = (int)(sweepStep % (uint64_t)cores);
+      uint64_t visits = 0;
       while (ok && elapsedMs() < dur) {
-        SetWork(1, 0, false, false, SlotForReachableCore(sweepRank % cores));
-        ok = Sleep(dwell);
-        sweepRank = (sweepRank + 1) % cores;
+        // The ISA changes only where a sweep over all cores is complete, which
+        // may be in the middle of a phase.
+        SetIsa(SweepIsaClass(sweepStep, cores));
+        const int slot = SlotForReachableCore((int)(sweepStep % (uint64_t)cores));
+        SetWork(1, 0, false, false, slot);
+        ok = Sleep(computeMs);
+        if (!ok) break;
+        SetWork(0, 1, false, false, slot); // asset decode at the same boost clock
+        ok = Sleep(dwell - computeMs);
+        ++sweepStep;
+        ++visits;
       }
+      g_App.Log(Fmt("Dynamic sweep: cores %d-%d of %d (%llu visits of %d ms, %d%% compute), sweep %llu, "
+                    "next ISA class ",
+                    firstRank + 1, visits ? (int)((sweepStep - 1) % (uint64_t)cores) + 1 : firstRank + 1,
+                    cores, (unsigned long long)visits, dwell, SWEEP_COMPUTE_PCT,
+                    (unsigned long long)(sweepStep / (uint64_t)cores) + 1) +
+                IsaClassName(SweepIsaClass(sweepStep, cores)));
       break;
     }
     case 10: // random combinations of roles, ISA, thread count and aux units

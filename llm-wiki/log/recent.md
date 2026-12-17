@@ -1,5 +1,10 @@
 # Recent Changes Log
 
+## 2026-12-17 — Dynamic single-core phases: ISA rotation, decompression
+
+- Sweep ISA aliasing fixed (`SweepIsaClass`); decompression added to phases 8-10.
+- Open: whether this finds marginal cores faster is unmeasured (needs known-bad settings).
+
 ## 2026-12-17 — RAM verify speed, cache-evicting retry, L3-sized verify gap
 
 - Regression found while reviewing an external audit: `ededc55` halved `VerifyPattern`

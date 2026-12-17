@@ -277,6 +277,11 @@ Intel P/E cores and ARM64, while every result stays verifiable. Principles:
   pulses (TSC epoch, pause-spin off-window) reach 250 us periods; on/off steps park jobs
   in place (verified, not aborted). Rejected: 100 ms compute<->decompress swaps (aborted
   the compute job at every swap; replaced by the SMT-mix phase).
+- Single-core phases (2026-12-17): `SweepIsaClass` changes the sweep's ISA after each full
+  sweep over all cores (by loop, it aliased with the 8-cores-per-loop position: 24/48 cores
+  got one class per core, 12 cores two). Each visit runs 67% compute, then decompression on
+  the same core (`SWEEP_COMPUTE_PCT`); light-load and burst windows alternate compute /
+  decompression / one of each (`LightLoadFor`). Pure functions, tested for 1-128 cores.
 - Core-cycle mode: one thread per physical core (max boost; Curve-Optimizer style faults).
 
 ## Build flags

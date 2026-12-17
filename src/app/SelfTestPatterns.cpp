@@ -7,6 +7,7 @@
 #include <future>
 #include <string>
 #include <thread>
+#include <vector>
 
 using SelfCheckFn = void (*)(bool ok, const char *name, const std::string &detail);
 
@@ -245,6 +246,44 @@ void TestPhasePlan(SelfCheckFn check) {
   Check(lightPhasesRotate && DynamicPhaseIsaClass(7, 0, 0) == kIsaSim &&
             DynamicPhaseIsaClass(0, 0, 0) == kIsaHeavy,
         "patterns: light-load phases rotate ISA per loop (compiler sim first)");
+
+  // Regression: the sweep picked its ISA by loop while its core position moved
+  // on by 8 cores per loop. Both repeat together at 12, 24 or 48 cores, so a
+  // 24-core CPU ran one ISA class per core forever (12 cores: two of three).
+  bool everyClass = true, oneSweepOneClass = true;
+  std::string badCores;
+  for (int cores = 1; cores <= 128; ++cores) {
+    std::vector<int> seen((size_t)cores, 0);
+    for (uint64_t step = 0; step < 3 * (uint64_t)cores; ++step) {
+      seen[(size_t)(step % (uint64_t)cores)] |= 1 << SweepIsaClass(step, cores);
+      oneSweepOneClass &= SweepIsaClass(step, cores) ==
+                          SweepIsaClass(step - step % (uint64_t)cores, cores);
+    }
+    for (int s : seen)
+      if (s != 7) {
+        everyClass = false;
+        badCores = std::to_string(cores) + " cores";
+      }
+  }
+  Check(everyClass && oneSweepOneClass && SweepIsaClass(0, 8) == kIsaSim,
+        "patterns: three full sweeps run every ISA class on every core (1-128 cores)", badCores);
+
+  // Light-load phases also decode at 1-2 threads (near-maximum boost).
+  bool plan = true;
+  int compsOf[3] = {}, decompOf[3] = {};
+  for (int window = 0; window < 12; ++window)
+    for (int threads : {1, 2}) {
+      const LightLoad l = LightLoadFor(window, threads);
+      plan &= l.comps >= 0 && l.decomp >= 0 && l.comps + l.decomp == threads;
+      compsOf[threads] += l.comps > 0;
+      decompOf[threads] += l.decomp > 0;
+      const WorkAssignment a = PlanWork(16, 0, l.comps, l.decomp, false, false, 5, false);
+      plan &= a.Active() == threads && a.offset == 5 && a.comps == l.comps && a.decomp == l.decomp;
+    }
+  Check(plan && compsOf[1] == 8 && decompOf[1] == 4 && compsOf[2] == 8 && decompOf[2] == 8,
+        "patterns: light-load windows alternate compute, decompression and one of each",
+        std::to_string(compsOf[1]) + "/" + std::to_string(decompOf[1]) + " " +
+            std::to_string(compsOf[2]) + "/" + std::to_string(decompOf[2]));
 }
 } // namespace
 

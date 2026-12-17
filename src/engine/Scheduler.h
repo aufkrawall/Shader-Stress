@@ -28,6 +28,20 @@ int PatternWorkloadFor(int isaClass, int selectedWorkload);
 // PatternIsa class of dynamic phase `phase0` (0-based) in loop `loop`;
 // `random` picks the class in the random-mix phase. Pure (unit tested).
 int DynamicPhaseIsaClass(int phase0, int loop, uint64_t random);
+// PatternIsa class of visit `step` (counted across loops) of the single-core
+// sweep: one class per complete sweep over all `cores`, then the next class,
+// so every core gets every class whatever the core count. Pure (unit tested).
+int SweepIsaClass(uint64_t step, int cores);
+// Roles of window `window` in the light-load phases: alternates compute,
+// decompression and (two threads) one of each, all at near-maximum boost.
+// comps + decomp == threads. Pure (unit tested).
+struct LightLoad {
+  int comps = 0, decomp = 0;
+};
+LightLoad LightLoadFor(int window, int threads);
+// Share of each core's visit in the sweep that runs compute jobs; the rest
+// decompresses on the same core.
+constexpr int SWEEP_COMPUTE_PCT = 67;
 // Dynamic phase workload for the current selection, -1 = the selection applies.
 int PatternWorkloadNow();
 // Workload of compute jobs right now (dynamic override or the selection).

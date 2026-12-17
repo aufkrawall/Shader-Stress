@@ -6,6 +6,7 @@ Target version: 3.6.0 (`VERSION`).
 
 ### Fixed
 
+- **Dynamic mode: the single-core sweep never ran every instruction set on every core** on CPUs with 12, 24 or 48 cores. The sweep position and the instruction-set choice repeated together, so each core of a 24-core CPU only ever got one of the three load types (12 cores: two). The load type now changes after each complete sweep over all cores.
 - **RAM verification ran at less than half speed** in the AVX2 (v3) builds since the retry-evidence change: the check loop stopped using vector instructions. It is back to about 26 GiB/s per core from 11-12 (Ryzen 7 5700X, one thread, Zig and LLVM builds) with the same evidence per bad word.
 - **RAM error retries could be answered by a CPU cache.** After a mismatch the affected memory is now evicted from all cache levels before the second read (x64), so "transient" versus "stored" describes the memory itself. The random-order inversion phase classifies a bad line the same way before overwriting it.
 - **RAM: early verification could read from the cache on CPUs with a large L3** (for example stacked-cache models): the check followed the fill by a fixed 32 MiB. The distance now is at least the size of the largest L3.
@@ -125,6 +126,7 @@ Target version: 3.6.0 (`VERSION`).
 
 ### Improved
 
+- **Dynamic mode decompresses at maximum single-core boost.** The light-load, burst and single-core phases now also run the decompression workload on 1-2 threads (a third of each core's visit in the sweep), the situation in which unstable CPUs often fail while unpacking game assets.
 - **Faster random-order RAM inversion:** more lines are fetched ahead, so the write-heavy phase moves more data: 7.2 instead of 4.7 GiB/s per core with the LLVM v3 build (5700X, one thread, idle system). Power effect not measured.
 - **Decompression and RAM hot loops** use wider copies for eligible LZ matches and fetch upcoming cache lines during random-order RAM inversion. The checks still verify the same decoded bytes and RAM patterns.
 - **RAM coverage starts during the initial fill** on large ascending passes, and the incomplete-pass report includes unique bytes checked against the initial pattern.
