@@ -372,7 +372,8 @@ void DynamicLoop() {
       while (ok && elapsedMs() < dur) {
         SetIsa(DynamicPhaseIsaClass(pIdx, loop, rng()));
         const int c = Rand(0, cpu);
-        SetWork(c, Rand(0, cpu - c), (rng() & 1) != 0, (rng() & 2) != 0);
+        const bool useRam = (rng() & 2) != 0;
+        SetWork(c, Rand(0, cpu - c), (rng() & 1) != 0, useRam, 0, useRam ? NextRamPlan() : RamPlan{});
         ok = Sleep(Rand(300, 700));
       }
       break;

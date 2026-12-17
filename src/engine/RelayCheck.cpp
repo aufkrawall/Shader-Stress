@@ -10,8 +10,14 @@ void RelayTable::Reset() {
 void RelayTable::PutBack(const RelayEntry &e) {
   std::lock_guard<std::mutex> lk(mtx_);
   auto sameType = [&](const RelayEntry &x) { return x.type == e.type; };
-  if ((size_t)std::count_if(entries_.begin(), entries_.end(), sameType) >= kCapacity)
-    entries_.erase(std::find_if(entries_.begin(), entries_.end(), sameType));
+  if ((size_t)std::count_if(entries_.begin(), entries_.end(), sameType) >= kCapacity) {
+    // Keep unsettled disputes until a third core decides them: evict the oldest
+    // non-disputed job of this type first, falling back only when all are disputed.
+    auto victim = std::find_if(entries_.begin(), entries_.end(),
+                               [&](const RelayEntry &x) { return x.type == e.type && !x.disputed; });
+    if (victim == entries_.end()) victim = std::find_if(entries_.begin(), entries_.end(), sameType);
+    entries_.erase(victim);
+  }
   entries_.push_back(e);
 }
 
