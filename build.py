@@ -393,28 +393,30 @@ def build_windows_target(config):
         src_files, kernel_warnings = build_kernels.compile_kernels(
             cmd, src_files, out_path, BASE_DIR, slp="-slp" in out_dir)
         obj_dir = out_path / "obj"
-        src_files, compile_stderr = compile_pool.compile_sources(cmd, src_files, obj_dir, BASE_DIR)
-        warnings = kernel_warnings + [w for text in compile_stderr for w in collect_warnings(text)]
-        cmd += src_files
-        # Sanitizer builds use the console subsystem so the runtime's reports
-        # reach stderr (a GUI-subsystem process has no std handles at startup).
-        subsystem = "console" if SANITIZER_MODE else "windows"
-        cmd += ["-o", str(exe_path),
-                f"-Wl,--subsystem,{subsystem}", "-Wl,--gc-sections",
-                "-luser32", "-lgdi32", "-ldwmapi", "-lshcore", "-lshell32",
-                "-lole32", "-loleaut32", "-ldbghelp", "-lwinmm"]
-        if not SANITIZER_MODE:
-            cmd.append(f"-Wl,--pdb={pdb_path}")
-            # The exe names its PDB; the full path would publish the local user
-            # folder. Debuggers need the exe's folder as symbol path (cdb -y).
-            cmd.append(f"-Wl,--Xlink=-pdbaltpath:{pdb_path.name}")
-            if cpu in GUARDED_CPUS:
-                cmd.append(f"-Wl,--entry,{GUARD_ENTRY}")
-        # Only objects are left to link: the compile flags are unused here.
-        cmd.append("-Wno-unused-command-line-argument")
-        proc = subprocess.run(cmd, check=True, capture_output=True, cwd=BASE_DIR)
-        warnings += collect_warnings(proc.stderr)
-        shutil.rmtree(obj_dir, ignore_errors=True)
+        try:
+            src_files, compile_stderr = compile_pool.compile_sources(cmd, src_files, obj_dir, BASE_DIR)
+            warnings = kernel_warnings + [w for text in compile_stderr for w in collect_warnings(text)]
+            cmd += src_files
+            # Sanitizer builds use the console subsystem so the runtime's reports
+            # reach stderr (a GUI-subsystem process has no std handles at startup).
+            subsystem = "console" if SANITIZER_MODE else "windows"
+            cmd += ["-o", str(exe_path),
+                    f"-Wl,--subsystem,{subsystem}", "-Wl,--gc-sections",
+                    "-luser32", "-lgdi32", "-ldwmapi", "-lshcore", "-lshell32",
+                    "-lole32", "-loleaut32", "-ldbghelp", "-lwinmm"]
+            if not SANITIZER_MODE:
+                cmd.append(f"-Wl,--pdb={pdb_path}")
+                # The exe names its PDB; the full path would publish the local user
+                # folder. Debuggers need the exe's folder as symbol path (cdb -y).
+                cmd.append(f"-Wl,--Xlink=-pdbaltpath:{pdb_path.name}")
+                if cpu in GUARDED_CPUS:
+                    cmd.append(f"-Wl,--entry,{GUARD_ENTRY}")
+            # Only objects are left to link: the compile flags are unused here.
+            cmd.append("-Wno-unused-command-line-argument")
+            proc = subprocess.run(cmd, check=True, capture_output=True, cwd=BASE_DIR)
+            warnings += collect_warnings(proc.stderr)
+        finally:
+            shutil.rmtree(obj_dir, ignore_errors=True)
 
         if SANITIZER_MODE == "address":
             # The ASan runtime is a DLL that itself links libc++/libunwind.
