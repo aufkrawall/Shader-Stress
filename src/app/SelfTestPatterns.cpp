@@ -236,19 +236,21 @@ void TestPhasePlan(SelfCheckFn check) {
       ++share[DynamicPhaseIsaClass(ph, loop, (uint64_t)(loop * 7 + ph))];
       ++total;
     }
-  for (int ph : {kPhaseLightLoad, kPhaseBoost, kPhaseSweep}) {
-    bool seen[3] = {};
-    for (int loop = 0; loop < 3; ++loop) seen[DynamicPhaseIsaClass(ph, loop, 0)] = true;
-    lightPhasesRotate = lightPhasesRotate && seen[kIsaSim] && seen[kIsaHeavy] &&
-                        (ph != kPhaseSweep || seen[kIsaLight]);
+  // Regression: hot drop and single-core bursts never ran the light ISA. Their
+  // eight 1 s windows start at the loop number and must cover every class.
+  for (int loop = 0; loop < 18; ++loop) {
+    int seen = 0;
+    for (int window = loop; window < loop + DYNAMIC_PHASE_MS / 1000; ++window)
+      if (LightLoadFor(window, 1).comps) seen |= 1 << LightLoadIsaClass(window);
+    lightPhasesRotate &= seen == 7;
   }
   Check(share[kIsaHeavy] * 100 >= total * 55 && share[kIsaHeavy] > share[kIsaSim] &&
             share[kIsaSim] > share[kIsaLight] && share[kIsaLight] > 0,
         "patterns: heavy ISA has the largest share, then compiler sim, then light",
         std::to_string(share[0]) + "/" + std::to_string(share[1]) + "/" + std::to_string(share[2]));
-  Check(lightPhasesRotate && DynamicPhaseIsaClass(kPhaseLightLoad, 0, 0) == kIsaSim &&
+  Check(lightPhasesRotate && DynamicPhaseIsaClass(kPhaseHotDrop, 0, 0) == kIsaSim &&
             DynamicPhaseIsaClass(kPhaseHeat, 0, 0) == kIsaHeavy,
-        "patterns: light-load phases rotate ISA per loop (compiler sim first)");
+        "patterns: light-load phases run every ISA class within one phase (compiler sim first)");
 
   // Regression: the sweep picked its ISA by loop while its core position moved
   // on by 8 cores per loop. Both repeat together at 12, 24 or 48 cores, so a

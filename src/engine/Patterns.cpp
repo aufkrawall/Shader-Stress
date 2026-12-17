@@ -26,7 +26,7 @@ const PhaseDef kPhases[DYNAMIC_PHASES] = {
     {L"Compiler sim, all threads"},
     {L"SMT mix: compute + decompress per core"},
     {L"Fast pulses: light ISA, 20 ms -> 250 us"},
-    {L"Light load: 1-2 threads, random cores"},
+    {L"Hot drop: all-core heat -> 1-2 boosting cores"},
     {L"Boost from idle: single-core bursts"},
     {L"Single-core sweep"},
     {L"Random mix: threads, roles, ISA, RAM/IO"},
@@ -150,17 +150,16 @@ WorkloadType ActiveComputeWorkload() {
 
 int DynamicPhaseIsaClass(int phase0, int loop, uint64_t random) {
   // Heavy SIMD (most current, heat and droop) gets the largest share of
-  // compute time (~64%). Light-load / single-core phases rotate per loop:
-  // there a heavy ISA lowers boost clocks and raises voltage, which hides
-  // undervolt / Curve Optimizer faults that the compiler sim (~24%) and the
-  // light ISA (~12%) expose at maximum boost.
+  // compute time (~61%). Light-load / single-core phases rotate through all
+  // classes: there a heavy ISA lowers boost clocks and raises voltage, which
+  // hides undervolt / Curve Optimizer faults that the compiler sim (~22%) and
+  // the light ISA (~17%) expose at maximum boost.
   const int alt = (loop & 1) ? kIsaSim : kIsaHeavy;   // heavy on the first loop
-  const int altSim = (loop & 1) ? kIsaHeavy : kIsaSim; // sim on the first loop
   switch (phase0) {
   case kPhaseSim: return kIsaSim;   // all-core realistic compile load
   case kPhaseSmtMix: return alt;    // SMT mix
   case kPhasePulseLight: return kIsaLight; // light-ISA pulses (higher V/F point)
-  case kPhaseLightLoad: case kPhaseBoost: return altSim; // 1-2 threads / bursts: sim first
+  case kPhaseHotDrop: case kPhaseBoost: return LightLoadIsaClass(loop); // first window; changes within the phase
   case kPhaseSweep: return SweepIsaClass((uint64_t)loop, 1); // sweep: sim, heavy, light
   case kPhaseRandom: {              // random mix: 1/2 heavy, 1/3 sim, 1/6 light
     const int r = (int)(random % 6);
@@ -187,6 +186,8 @@ int CoreCycleWindowsPerVisit(int dwellMs) {
   const int plans = std::max(1, (dwellMs + CORE_CYCLE_WINDOWS * 8000 - 1) / (CORE_CYCLE_WINDOWS * 8000));
   return std::clamp(dwellMs / 1000, 1, plans * CORE_CYCLE_WINDOWS);
 }
+
+int LightLoadIsaClass(int window) { return SweepIsaClass((uint64_t)std::max(0, window), 3); }
 
 LightLoad LightLoadFor(int window, int threads) {
   LightLoad l;
@@ -229,6 +230,7 @@ void DynamicLoop() {
   auto NextRamPlan = [&] {
     return RamPlan{false, 1 + ramPhases++ % std::min(cpu, WorkAssignment::RAM_PLACES)};
   };
+  const wchar_t *const kLightLoads = L"compiler sim, heavy, light ISA and decompression in turn";
   int isaClass = kIsaHeavy;
   auto SetIsa = [&](int cls) {
     isaClass = cls;
@@ -312,17 +314,27 @@ void DynamicLoop() {
       ok = Sleep(dur);
       break;
     }
-    case kPhaseLightLoad: // light load: highest boost bins on 1-2 cores, others idle
-      Start(DynamicPhaseIsaClass(pIdx, loop, rng()));
+    case kPhaseHotDrop:
+      // The end of a shader-compile queue: all cores at full heat, then at once
+      // only 1-2 of them, which jump to the highest boost bins while the
+      // silicon is still hot and the voltage recovers from the load release.
+      Start(kIsaHeavy, kLightLoads);
       for (int window = loop; ok && elapsedMs() < dur; ++window) {
+        const int endMs = elapsedMs() + 1000;
+        SetIsa(kIsaHeavy);
+        SetWork(cpu, 0, false, false);
+        ok = Sleep(Rand(200, 400));
+        if (!ok) break;
         const LightLoad l = LightLoadFor(window, Rand(1, 2));
+        SetIsa(LightLoadIsaClass(window));
         SetWork(l.comps, l.decomp, false, false, RandomCoreSlot());
-        ok = Sleep(1000);
+        ok = Sleep(std::max(0, endMs - elapsedMs()));
       }
       break;
     case kPhaseBoost: // a single core waking from idle into max boost, again and again
-      Start(DynamicPhaseIsaClass(pIdx, loop, rng()));
+      Start(DynamicPhaseIsaClass(pIdx, loop, rng()), kLightLoads);
       for (int window = loop; ok && elapsedMs() < dur; ++window) {
+        SetIsa(LightLoadIsaClass(window));
         const LightLoad l = LightLoadFor(window, 1);
         SetWork(l.comps, l.decomp, false, false, RandomCoreSlot());
         OnOff(20, 150, 20, 150, std::min(dur, elapsedMs() + 1000));

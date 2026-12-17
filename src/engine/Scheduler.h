@@ -26,7 +26,7 @@ enum DynamicPhase {
   kPhaseSim,
   kPhaseSmtMix,
   kPhasePulseLight,
-  kPhaseLightLoad,
+  kPhaseHotDrop,
   kPhaseBoost,
   kPhaseSweep,
   kPhaseRandom,
@@ -58,6 +58,9 @@ struct LightLoad {
   int comps = 0, decomp = 0;
 };
 LightLoad LightLoadFor(int window, int threads);
+// PatternIsa class of compute jobs in that window: changes every three windows,
+// so one phase of eight runs all three classes. Pure (unit tested).
+int LightLoadIsaClass(int window);
 // Share of each core's visit in the sweep that runs compute jobs; the rest
 // decompresses on the same core.
 constexpr int SWEEP_COMPUTE_PCT = 67;
