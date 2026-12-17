@@ -6,6 +6,7 @@ Target version: 3.6.0 (`VERSION`).
 
 ### Fixed
 
+- **Windows programs built with LLVM or MSVC contained the full path of the build folder**, as the location of their debug symbols. They now store only the symbol file's name. Debuggers need the program's folder as symbol path (`cdb -y <folder>`).
 - **Storage reads ran one at a time on Windows** despite a queue depth of 16, because the handle that creates the test file kept it in the system cache. Dynamic and Steady mode now reach about 2350 instead of 850 MiB/s on an NVMe drive (970 EVO, one storage worker). The log shows how many reads completed ahead of an older one, which stays 0 if reads are serialized.
 - **The fixed decompression reference was only checked in the decode-only mode.** Every worker now starts with the reference corpus and repeats it every 16 datasets in Dynamic and Steady mode too, so a decoder that is wrong in a repeatable way is compared with a known result.
 - **Storage reads paused while decompression data was rebuilt.** For about 15-18 ms every few hundred milliseconds nothing refilled the read queue, and a load pause could not stop the rebuild either. Reads are now serviced and pauses honored between rebuild steps.

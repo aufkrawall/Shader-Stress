@@ -1,5 +1,12 @@
 # Recent Changes Log
 
+## 2026-12-17 — No build path in Windows programs
+
+- LLVM: `-Wl,--Xlink=-pdbaltpath:ShaderStress.pdb`; MSVC: `/pdbaltpath:`. Zig never stored a
+  path. `test_no_local_paths_in_programs` scans every default target; it failed on the old
+  LLVM and MSVC programs. Instructions unchanged (MSVC: addresses shifted by 64 bytes).
+- Symbol lookup now needs `-y <exe folder>`, see debug-tools.md.
+
 ## 2026-12-17 — build.py compiles files in parallel
 
 - `scripts/compile_pool.py`, used by `build_windows_target`, `build_kernels.py`, `build_msvc.py`;

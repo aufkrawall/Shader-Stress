@@ -528,7 +528,8 @@ def test_build_comparisons(b):
         check(result[0] and "/GL-" in guard and not any(c.startswith("/arch:") for c in guard) and
               "/arch:AVX2" in wide and "/GL-" in wide and "/fp:strict" in wide and
               not any("/arch:AVX512" in c for c in commands) and
-              any("/entry:ShaderStressGuardedEntry" in c for c in commands),
+              any("/entry:ShaderStressGuardedEntry" in c and "/pdbaltpath:ShaderStress.pdb" in c
+                  for c in commands),
               "MSVC: baseline guard, one /arch:AVX2 for all objects (no AVX-512 COMDAT leak), strict FP")
         check(not result[3], "MSVC comparison build is never packaged")
 
@@ -608,9 +609,43 @@ def test_parallel_compile(b):
           [Path(a).stem for a in link if a.endswith(".o")] == [Path(s).stem for s in build.SRC_FILES_WINDOWS],
           "LLVM target: same flags for compile and link, objects linked in source order")
     check(not os.path.exists(os.path.join(PROJECT_ROOT, config[1], "obj")), "LLVM target: objects removed after linking")
+    check("-Wl,--Xlink=-pdbaltpath:ShaderStress.pdb" in link, "LLVM target: the exe stores only the PDB's file name")
     msvc = _read("scripts/build_msvc.py")
     check('"/Z7"' in msvc and '"/Zi"' not in msvc and '"/Fd"' not in msvc,
           "MSVC: debug info per object (parallel compilers share no compile.pdb)")
+
+
+def local_paths_in(data):
+    """Number of local folder paths (this checkout or any Windows user folder) in a program."""
+    data = data.lower()
+    found = 0
+    for encoding in ("ascii", "utf-16-le"):
+        users = [f":{slash}users{slash}".encode(encoding) for slash in "\\/"]
+        root = [PROJECT_ROOT.lower().replace("\\", slash).encode(encoding, "replace") for slash in "\\/"]
+        found += sum(data.count(needle) for needle in {*users, *root})
+    return found
+
+
+def test_no_local_paths_in_programs(b):
+    """The LLVM exes in the release archives named their PDB by its full path,
+    including the Windows user name."""
+    sys.path.insert(0, PROJECT_ROOT) if PROJECT_ROOT not in sys.path else None
+    from scripts.build_options import select_configs
+    check(local_paths_in(b"\0C:/Users/x/a.pdb\0") == 1 and local_paths_in("D:\\USERS\\x".encode("utf-16-le")) == 1 and
+          local_paths_in(PROJECT_ROOT.encode(errors="replace")) >= 1 and local_paths_in(b"ShaderStress.pdb") == 0,
+          "local path scan finds user folders and this checkout")
+    names = ("ShaderStress.exe", "ShaderStress.com", "shaderstress", "lhm/PowerReader.exe")
+    scanned, bad = 0, []
+    for config in select_configs(["all"]):
+        # Directory listing: "shaderstress" must not match ShaderStress.com on Windows.
+        folder = Path(PROJECT_ROOT, config[1])
+        for program in (folder / n for n in names):
+            if program.parent.is_dir() and program.name in os.listdir(program.parent):
+                scanned += 1
+                if local_paths_in(program.read_bytes()):
+                    bad.append(f"{folder.name}/{program.name}")
+    check(scanned > 0 and not bad, "built programs contain no local user or project path",
+          f"{scanned} scanned; " + ", ".join(bad))
 
 
 def test_default_build_is_best_variant(b):
@@ -687,6 +722,7 @@ def test_power_measurement(b):
 LIGHTWEIGHT_TESTS = [
     test_build_comparisons,
     test_parallel_compile,
+    test_no_local_paths_in_programs,
     test_default_build_is_best_variant,
     test_kernel_codegen,
     test_power_measurement,

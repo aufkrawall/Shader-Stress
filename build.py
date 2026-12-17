@@ -405,6 +405,9 @@ def build_windows_target(config):
                 "-lole32", "-loleaut32", "-ldbghelp", "-lwinmm"]
         if not SANITIZER_MODE:
             cmd.append(f"-Wl,--pdb={pdb_path}")
+            # The exe names its PDB; the full path would publish the local user
+            # folder. Debuggers need the exe's folder as symbol path (cdb -y).
+            cmd.append(f"-Wl,--Xlink=-pdbaltpath:{pdb_path.name}")
             if cpu in GUARDED_CPUS:
                 cmd.append(f"-Wl,--entry,{GUARD_ENTRY}")
         # Only objects are left to link: the compile flags are unused here.

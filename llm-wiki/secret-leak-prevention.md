@@ -93,6 +93,7 @@ Optional second scanner: `trufflehog git file://. --max-depth=1 --no-verificatio
 - Logs: `ShaderStress.log`, `build_output.log`, `test_*.log`, any `*.log`
 - Crash reports: `Crash_*/crash.dmp`, `Crash_*/crash_info.txt` (stacks, memory, CPU brand)
 - Debug symbols: `bin/**/ShaderStress.pdb`, `bin/**/shaderstress.debug` (private symbols)
+- Programs: release exes must contain no local path (`test_no_local_paths_in_programs`); sanitizer builds do contain them and are never packaged
 - Build output and archives: `bin/`, `dist/`
 - Local tool evidence: `tool-paths.env`, `debug-tool-manifest.json`,
   `debug-tool-warnings.txt`, `debug-tool-availability.md` (contain computer/user names)

@@ -136,6 +136,7 @@ def build(config, project):
         run([tools["link"], "/nologo", *objects, str(res), "/out:" + str(exe),
              "/subsystem:windows", "/entry:ShaderStressGuardedEntry", "/LTCG",
              "/debug:full", "/pdb:" + str(out / "ShaderStress.pdb"),
+             "/pdbaltpath:ShaderStress.pdb",  # no local path in the exe
              "/opt:ref", "/opt:icf", "/incremental:no",
              "kernel32.lib", "user32.lib", "gdi32.lib", "dwmapi.lib", "shcore.lib",
              "shell32.lib", "ole32.lib", "oleaut32.lib", "dbghelp.lib", "winmm.lib",
