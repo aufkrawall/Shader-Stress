@@ -649,6 +649,7 @@ enum class WorkerState {
 struct alignas(64) Worker {
   std::atomic<bool> terminate{false};
   std::atomic<uint64_t> localShaders{0};
+  uint64_t streamJobs = 0; // job-stream jobs finished (golden cadence; worker thread only)
   std::atomic<uint64_t> lastTick{0};
   std::atomic<WorkerState> state{WorkerState::Idle};
   std::atomic<int> lp{-1};   // logical CPU this worker is pinned to (-1 = unpinned)

@@ -266,6 +266,8 @@ def test_invariant_paired_verification(b):
     check("GlobalPairTable().Submit" in worker and "ResolveMismatch" in worker and
           "g_Golden.values[type]" in worker and "RunDecompressJob" in worker,
           "every compute job paired + golden checks + verified decompression")
+    check("RelayActive(mode)" in worker and "mode != MODE_BENCHMARK" in worker,
+          "cross-core repeats of single-core phases never run in the benchmark")
 
 
 def test_invariant_event_driven_scheduler(b):
@@ -716,6 +718,9 @@ def test_smoke_corecycle(b):
                                                   "--duration", "3"])
     check(re.search(r"[1-9]\d* golden checks", out) is not None,
           "corecycle runs frequent golden checks", out)
+    check(re.search(r"Cross-core checks: [1-9]\d* single-core jobs repeated on another core \(0 differed\)",
+                    out) is not None,
+          "corecycle repeats each core's jobs on the next core", out)
 
 
 def test_smoke_no_ram_no_io(b):

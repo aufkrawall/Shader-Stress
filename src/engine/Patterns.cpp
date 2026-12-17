@@ -45,12 +45,12 @@ int SlotForReachableCore(int rank) {
 }
 
 struct PhaseSnap {
-  uint64_t jobs, aborted, pairs, mismatched, golden, decomp, ram, io, errors, parks;
+  uint64_t jobs, aborted, pairs, mismatched, relayed, golden, decomp, ram, io, errors, parks;
 };
 
 PhaseSnap Snap() {
   const VerifyStats v = GetVerifyStats();
-  return {g_App.shaders.load(), v.computeAborted, v.pairsMatched, v.pairsMismatched,
+  return {g_App.shaders.load(), v.computeAborted, v.pairsMatched, v.pairsMismatched, v.relayChecks,
           v.goldenChecks, v.decompPasses, v.ramBytesVerified, v.ioBytesVerified,
           g_App.errors.load(), PatternParkCount()};
 }
@@ -67,10 +67,11 @@ const wchar_t *IsaClassName(int cls) {
 void LogPhaseSummary(int phase, const PhaseSnap &a, double sec) {
   const PhaseSnap b = Snap();
   g_App.Log(Fmt("Dynamic phase %d summary (%.1f s): jobs +%llu, aborted +%llu, pairs +%llu "
-                "(mismatched +%llu), golden +%llu, decomp passes +%llu, parks +%llu, errors +%llu",
+                "(mismatched +%llu), cross-core repeats +%llu, golden +%llu, decomp passes +%llu, parks +%llu, errors +%llu",
                 phase, sec, (unsigned long long)(b.jobs - a.jobs),
                 (unsigned long long)(b.aborted - a.aborted), (unsigned long long)(b.pairs - a.pairs),
                 (unsigned long long)(b.mismatched - a.mismatched),
+                (unsigned long long)(b.relayed - a.relayed),
                 (unsigned long long)(b.golden - a.golden), (unsigned long long)(b.decomp - a.decomp),
                 (unsigned long long)(b.parks - a.parks), (unsigned long long)(b.errors - a.errors)) +
             L", RAM +" + FmtBytes(b.ram - a.ram) + L", I/O +" + FmtBytes(b.io - a.io));

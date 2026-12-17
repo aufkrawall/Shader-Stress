@@ -21,7 +21,9 @@ static void LogVerifySummary() {
                    L", aborted jobs " +
                    std::to_wstring(v.computeAborted) + L" | pair placement same-core " +
                    std::to_wstring(v.pairsSameCore) + L", cross-core " +
-                   std::to_wstring(v.pairsCrossCore) + L" | golden " +
+                   std::to_wstring(v.pairsCrossCore) + L" | single-core jobs repeated on another core " +
+                   std::to_wstring(v.relayChecks) + L" (mismatched " +
+                   std::to_wstring(v.relayMismatches) + L") | golden " +
                    std::to_wstring(v.goldenChecks) + L" | decomp passes " +
                    std::to_wstring(v.decompPasses) + L" | RAM verified " +
                    FmtBytes(v.ramBytesVerified) + L" (" + std::to_wstring(a.ramPasses) +

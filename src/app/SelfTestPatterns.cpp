@@ -2,7 +2,10 @@
 // place (jobs resume instead of being discarded), synchronized pulse gating,
 // per-phase ISA choice and golden intervals. Helper threads are sequenced with
 // futures only (no sleeps, no timing assumptions); never starts stress workers.
+#include "core/Topology.h"
+#include "engine/RelayCheck.h"
 #include "engine/Scheduler.h"
+#include "engine/Verification.h"
 #include "workloads/Workloads.h"
 #include <future>
 #include <string>
@@ -285,9 +288,108 @@ void TestPhasePlan(SelfCheckFn check) {
         std::to_string(compsOf[1]) + "/" + std::to_string(decompOf[1]) + " " +
             std::to_string(compsOf[2]) + "/" + std::to_string(decompOf[2]));
 }
+
+// Cross-core checks of single-core phases (RelayCheck.h). "Cores" are plain
+// functions here: wrong ones flip a bit in every result they compute.
+void TestRelayChecks(SelfCheckFn check) {
+  auto Check = [check](bool ok, const char *name, const std::string &detail = {}) {
+    check(ok, name, detail);
+  };
+  constexpr uint32_t kType = WL_SCALAR_SIM;
+  auto truth = [](uint64_t seed) { return Mix64(seed); };
+  // One core's turn: repeats what it is offered, then leaves 4 own jobs.
+  // `bad` = this core is wrong in the same way every time.
+  struct Turn {
+    int agree = 0, self = 0, disputed = 0, first = 0, other = 0;
+    int suspectLp = -1; // core blamed by a decided dispute
+  };
+  uint64_t nextSeed = 1;
+  auto run = [&](RelayTable &t, int core, bool bad) {
+    Turn r;
+    auto compute = [&](uint64_t seed) { return truth(seed) ^ (bad ? 0x10ull : 0ull); };
+    RelayEntry e;
+    while (t.Take(kType, core, e)) {
+      const uint64_t mine = compute(e.seed);
+      const uint64_t again = RelayTable::NeedsRerun(e, mine) ? compute(e.seed) : mine;
+      switch (t.Settle(e, core, core * 10, mine, again)) {
+      case RelayVerdict::Agree: ++r.agree; break;
+      case RelayVerdict::SuspectSelf: ++r.self; break;
+      case RelayVerdict::Disputed: ++r.disputed; break;
+      case RelayVerdict::SuspectFirst: ++r.first; r.suspectLp = e.lp; break;
+      case RelayVerdict::SuspectOther: ++r.other; r.suspectLp = e.otherLp; break;
+      }
+    }
+    for (int i = 0; i < 4; ++i, ++nextSeed)
+      t.Store(kType, nextSeed, 12000, compute(nextSeed), core, core * 10, core, core * 10);
+    return r;
+  };
+
+  // Regression: in single-core phases both halves of a pair ran on the same
+  // core, so this fault matched itself in every pair.
+  PairTable pairs;
+  JobSpec spec;
+  spec.pairId = 1;
+  pairs.Submit(kType, spec, truth(1) ^ 0x10, 0, 10, nullptr);
+  const bool blind = pairs.Submit(kType, spec, truth(1) ^ 0x10, 0, 10, nullptr) == PairOutcome::Match;
+  RelayTable t;
+  run(t, 0, false);
+  const Turn wrongSecond = run(t, 1, true);
+  const Turn third = run(t, 2, false);
+  Check(blind && wrongSecond.disputed == 4 && wrongSecond.agree == 0 && third.other == 4 &&
+            third.suspectLp == 10 && third.first == 0,
+        "relay: a core that is always wrong is found by the next core, the third core names it",
+        std::to_string(wrongSecond.disputed) + " disputed, " + std::to_string(third.other) + " decided");
+
+  t.Reset();
+  run(t, 0, true); // the faulty core comes first
+  const Turn healthy = run(t, 1, false);
+  const Turn judge = run(t, 2, false);
+  Check(healthy.disputed == 4 && judge.first == 4 && judge.suspectLp == 0 && judge.other == 0,
+        "relay: the faulty core is named also when it ran first", std::to_string(judge.first) + " decided");
+
+  t.Reset();
+  run(t, 0, false);
+  const Turn confirm = run(t, 1, false);
+  const Turn outvoted = run(t, 2, true);
+  Check(confirm.agree == 4 && outvoted.self == 4 && outvoted.disputed == 4,
+        "relay: two agreeing cores outvote a third at once (one-core results stay undecided)",
+        std::to_string(outvoted.self) + " self, " + std::to_string(outvoted.disputed) + " disputed");
+
+  // A one-time error: the second run on the same core is right again.
+  t.Reset();
+  t.Store(kType, 5, 12000, truth(5), 0, 0, 0, 0);
+  RelayEntry e;
+  const bool offered = t.Take(kType, 1, e) && RelayTable::NeedsRerun(e, 1);
+  const bool self = offered && t.Settle(e, 1, 10, 1, truth(5)) == RelayVerdict::SuspectSelf;
+  RelayEntry again;
+  Check(self && !t.Take(kType, 1, again) && t.Take(kType, 2, again) && !again.disputed,
+        "relay: a one-time error blames the repeating core, the job goes to another core");
+
+  t.Reset();
+  t.Store(kType, 1, 12000, 1, 0, 0, 0, 0);
+  t.Store(kType, 2, RelayTable::kMaxComplexity + 1, 1, 0, 0, 0, 0); // spike job
+  t.Store(kType, 3, 12000, 1, -1, -1, -1, -1);                      // placement unknown
+  t.Store(kType, 4, 12000, 1, 0, 0, 1, 10);                         // the pair spanned two cores
+  Check(t.Size() == 2 && !t.Take(kType, 0, e) && !t.Take(WL_AVX2, 1, e) && !t.Take(kType, -1, e) &&
+            t.Take(kType, 1, e) && e.seed == 1 && !t.Take(kType, 1, e) && t.Take(kType, 2, e) && e.seed == 4,
+        "relay: only jobs of the same workload from other cores are repeated");
+  for (uint64_t s = 0; s <= RelayTable::kCapacity; ++s) t.Store(kType, 100 + s, 1, 1, 0, 0, 0, 0);
+  bool oldestGone = t.Size() == RelayTable::kCapacity;
+  while (t.Take(kType, 1, e)) oldestGone &= e.seed != 100;
+  Check(oldestGone && t.Size() == 0, "relay: table is bounded, the oldest job is dropped");
+
+  const uint64_t cpuErrors = GetVerifyStats().cpuErrors;
+  AddHardwareErrors(ErrorSource::Cpu, -1, 1);
+  const bool unknown = FormatErrorCpus(64).find(L"CPU ?") != std::wstring::npos;
+  AttributeCpuError(GetTopology().cpus[0].lp);
+  Check(unknown && FormatErrorCpus(64).find(L"CPU ?") == std::wstring::npos &&
+            GetVerifyStats().cpuErrors == cpuErrors + 1,
+        "relay: a decided dispute moves its error to the faulty CPU without counting it twice");
+}
 } // namespace
 
 void RunPatternSelfTests(SelfCheckFn check) {
   TestPauseAndPulse(check);
   TestPhasePlan(check);
+  TestRelayChecks(check);
 }

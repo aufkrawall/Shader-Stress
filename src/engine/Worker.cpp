@@ -3,6 +3,7 @@
 // Every role runs on its own pinned worker (one per logical CPU).
 #include "engine/AuxStress.h"
 #include "engine/BenchProof.h"
+#include "engine/RelayCheck.h"
 #include "workloads/Decompress.h"
 #include "engine/Scheduler.h"
 #include "core/Topology.h"
@@ -20,10 +21,10 @@ std::wstring IsaCliName(WorkloadType t) {
   }
 }
 
-std::wstring JobLabel(WorkloadType type, const JobSpec &spec) {
-  return L"[" + GetResolvedISAName(type) + L"] seed " + std::to_wstring(spec.seed) +
-         L" complexity " + std::to_wstring(spec.complexity) + L" (repro: --repro " +
-         std::to_wstring(spec.seed) + L" " + std::to_wstring(spec.complexity) +
+std::wstring JobLabel(WorkloadType type, uint64_t seed, int complexity) {
+  return L"[" + GetResolvedISAName(type) + L"] seed " + std::to_wstring(seed) +
+         L" complexity " + std::to_wstring(complexity) + L" (repro: --repro " +
+         std::to_wstring(seed) + L" " + std::to_wstring(complexity) +
          L" --isa " + IsaCliName(type) + L")";
 }
 
@@ -34,7 +35,7 @@ void ResolveMismatch(WorkloadType type, const JobSpec &spec, uint64_t mine, int 
   BeginJob(type, spec.seed, spec.complexity);
   uint64_t third = RunComputeWorkload(type, spec.seed, spec.complexity);
   const bool aborted = CurrentJob().stopped || g_App.quit.load();
-  std::wstring base = L"result mismatch " + JobLabel(type, spec) + L": " +
+  std::wstring base = L"result mismatch " + JobLabel(type, spec.seed, spec.complexity) + L": " +
                       DescribeLp(lp) + L" -> " + FmtHex64(mine) + L", " +
                       DescribeLp(peer.lp) + L" -> " + FmtHex64(peer.result);
   if (aborted) {
@@ -55,12 +56,68 @@ void ResolveMismatch(WorkloadType type, const JobSpec &spec, uint64_t mine, int 
   }
 }
 
+// One compute worker at a time: pairs run on one core and only agree with
+// themselves. Never in the benchmark (its job sequence is the score).
+bool RelayActive(int mode) {
+  return mode != MODE_BENCHMARK && g_App.activeCompilers.load(std::memory_order_relaxed) == 1;
+}
+
+// Repeats one job that another core finished earlier and compares the results
+// (RelayCheck.h). Returns false when the job was interrupted.
+bool RunRelayCheck(Worker &w, WorkloadType type, int lp) {
+  const int core = CoreOfLp(lp);
+  RelayEntry e;
+  if (!GlobalRelayTable().Take((uint32_t)type, core, e)) return true;
+  auto interrupted = [] { return CurrentJob().stopped || g_App.quit.load(std::memory_order_relaxed); };
+  BeginJob(type, e.seed, e.complexity);
+  const uint64_t mine = RunComputeWorkload(type, e.seed, e.complexity);
+  if (interrupted()) {
+    GlobalRelayTable().PutBack(e);
+    return false;
+  }
+  w.localShaders.fetch_add(1, std::memory_order_relaxed);
+  uint64_t again = mine;
+  bool cut = false;
+  if (RelayTable::NeedsRerun(e, mine)) {
+    BeginJob(type, e.seed, e.complexity);
+    again = RunComputeWorkload(type, e.seed, e.complexity);
+    cut = interrupted();
+    if (cut) again = mine; // undecided: the next core settles it
+  }
+  const RelayVerdict verdict = GlobalRelayTable().Settle(e, core, lp, mine, again);
+  const bool decided = verdict == RelayVerdict::SuspectFirst || verdict == RelayVerdict::SuspectOther;
+  CountRelayCheck(verdict != RelayVerdict::Agree && !decided);
+  if (verdict == RelayVerdict::Agree) return true;
+
+  std::wstring msg = L"cross-core mismatch " + JobLabel(type, e.seed, e.complexity) + L": " +
+                     DescribeLp(e.lp) + L" -> " + FmtHex64(e.result) + L", ";
+  if (e.otherCore >= 0)
+    msg += DescribeLp(e.otherLp) + L" -> " + FmtHex64(e.disputed ? e.otherResult : e.result) + L", ";
+  msg += DescribeLp(lp) + L" -> " + FmtHex64(mine);
+  if (decided) { // the error itself was counted when the dispute was found
+    const int suspect = verdict == RelayVerdict::SuspectFirst ? e.lp : e.otherLp;
+    AttributeCpuError(suspect);
+    g_App.Log(L"CPU ERROR (decided): " + msg + L"; two cores agree -> suspect " + DescribeLp(suspect));
+  } else if (verdict == RelayVerdict::Disputed) {
+    ReportHardwareError(ErrorSource::Cpu, -1,
+                        msg + (cut ? L"; re-check interrupted" : L"; both cores reproduce their own result") +
+                            L", one of the two is wrong: the next core decides");
+  } else {
+    ReportHardwareError(ErrorSource::Cpu, lp,
+                        msg + (cut ? std::wstring(L"; re-check interrupted")
+                                   : L"; re-check on " + DescribeLp(lp) + L" gave " + FmtHex64(again)) +
+                            (e.otherCore >= 0 && !e.disputed ? L", two other cores agree" : L"") +
+                            L" -> suspect " + DescribeLp(lp));
+  }
+  return !cut;
+}
+
 } // namespace
 
 uint64_t GoldenInterval(int mode, int activeComputeWorkers, int type) {
   uint64_t jobs;
   switch (mode) {
-  case MODE_CORE_CYCLE: jobs = 8; break; // single thread: no cross-core partner
+  case MODE_CORE_CYCLE: jobs = 8; break; // single thread: pairs share a core
   case MODE_BENCHMARK: jobs = 64; break;
   case MODE_DYNAMIC:
     // 1-2 compute threads (light-load / single-core phases): pairs mostly run
@@ -93,7 +150,8 @@ void RunComputeJob(int idx, Worker &w, int lp) {
     return; // partial result: neither counted nor verified
   }
 
-  const uint64_t count = w.localShaders.fetch_add(1, std::memory_order_relaxed) + 1;
+  w.localShaders.fetch_add(1, std::memory_order_relaxed);
+  const uint64_t count = ++w.streamJobs; // golden cadence: cross-core repeats do not shift it
   if (mode == MODE_BENCHMARK) // every counted benchmark job enters the work proof
     ProofRecord(spec.run, (uint32_t)type, spec.seq, result);
 
@@ -104,6 +162,11 @@ void RunComputeJob(int idx, Worker &w, int lp) {
     CountPairPlacement(lp, peer.lp);
   if (outcome == PairOutcome::Mismatch)
     ResolveMismatch(type, spec, result, lp, peer);
+  if (outcome == PairOutcome::Match && RelayActive(mode)) {
+    GlobalRelayTable().Store((uint32_t)type, spec.seed, spec.complexity, result, CoreOfLp(peer.lp),
+                             peer.lp, CoreOfLp(lp), lp);
+    if (!RunRelayCheck(w, type, lp)) return;
+  }
 
   // Periodic golden-value check: catches faults that hit every core the same
   // way (and single-thread modes where pairs run on one core).

@@ -353,6 +353,9 @@ static void PrintFinalResults(const CliOptions &options) {
             << " golden checks, " << v.decompPasses << " decompression passes, RAM "
             << ToNarrow(FmtBytes(v.ramBytesVerified)) << ", I/O "
             << ToNarrow(FmtBytes(v.ioBytesVerified)) << "\n";
+  if (v.relayChecks)
+    std::cout << "Cross-core checks: " << v.relayChecks
+              << " single-core jobs repeated on another core (" << v.relayMismatches << " differed)\n";
   std::cout << "Errors: " << (unsigned long long)g_App.errors.load() << " (CPU " << v.cpuErrors
             << ", RAM " << v.ramErrors << ", I/O " << v.ioErrors << ")\n";
   if (options.mode == MODE_DECOMPRESS) {

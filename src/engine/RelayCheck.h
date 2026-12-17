@@ -1,0 +1,62 @@
+// RelayCheck.h - Cross-core checks while one compute worker runs at a time
+// (core cycling, single-core phases of dynamic mode). Both halves of a job
+// pair then run on the same core, so a core that is wrong in the same way
+// every time agrees with itself. Finished pairs are therefore kept and
+// repeated by the next core; where two cores disagree reproducibly, a third
+// core decides which of them is wrong.
+#pragma once
+#include "core/Common.h"
+
+// A job whose result is known from at least two executions.
+struct RelayEntry {
+  uint32_t type = 0; // resolved WorkloadType
+  uint64_t seed = 0;
+  int complexity = 0;
+  uint64_t result = 0;
+  int core = -1, lp = -1; // physical core / logical CPU that computed `result`
+  // Second core: computed the same result, or (disputed) `otherResult`.
+  int otherCore = -1, otherLp = -1;
+  bool disputed = false;
+  uint64_t otherResult = 0;
+  int skipCore = -1; // last core that repeated it without settling it
+};
+
+enum class RelayVerdict {
+  Agree,        // same result as the stored one
+  SuspectSelf,  // this core is not reproducible, or two cores agree against it
+  Disputed,     // two cores, each reproducing its own result: undecided
+  SuspectFirst, // decided here: the dispute's first core was wrong
+  SuspectOther, // decided here: the dispute's second core was wrong
+};
+
+class RelayTable {
+public:
+  static constexpr size_t kCapacity = 1024; // oldest dropped beyond that
+  // Dynamic-mode spike jobs (up to 500k) are not kept: repeating one would
+  // take a large part of the next core's time slot.
+  static constexpr int kMaxComplexity = 20000;
+
+  void Reset();
+  // Keeps a job pair that matched, computed on logical CPUs lpA and lpB (of
+  // physical cores coreA and coreB; < 0 = unknown placement, not kept).
+  void Store(uint32_t type, uint64_t seed, int complexity, uint64_t result, int coreA, int lpA,
+             int coreB, int lpB);
+  // Removes and returns a job of `type` that `core` has not computed yet:
+  // open disputes first, then the newest. False if there is none.
+  bool Take(uint32_t type, int core, RelayEntry &out);
+  void PutBack(const RelayEntry &e); // the repetition was interrupted
+  size_t Size();
+
+  // True when `mine` needs a second execution on this core before Settle.
+  static bool NeedsRerun(const RelayEntry &e, uint64_t mine);
+  // Judges the repetition of `e` on (core, lp): first result `mine`, second
+  // result `again` (pass `mine` when no rerun was needed or it was
+  // interrupted) and keeps the entry where another core can still use it.
+  RelayVerdict Settle(const RelayEntry &e, int core, int lp, uint64_t mine, uint64_t again);
+
+private:
+  std::mutex mtx_;
+  std::deque<RelayEntry> entries_; // oldest first
+};
+
+RelayTable &GlobalRelayTable();

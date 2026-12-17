@@ -1,5 +1,10 @@
 # Recent Changes Log
 
+## 2026-12-17 — Cross-core repeats in single-core phases
+
+- `RelayCheck.h/.cpp`: see verification.md. Golden cadence now uses `Worker::streamJobs`, so
+  repeats (which count in `localShaders`) do not shift it.
+
 ## 2026-12-17 — Dynamic single-core phases: ISA rotation, decompression
 
 - Sweep ISA aliasing fixed (`SweepIsaClass`); decompression added to phases 8-10.

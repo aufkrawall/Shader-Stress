@@ -2,11 +2,13 @@
 #include "engine/Verification.h"
 #include "core/Topology.h"
 #include "engine/BenchProof.h"
+#include "engine/RelayCheck.h"
 #include "workloads/Decompress.h"
 #include <map>
 
 namespace {
 std::atomic<uint64_t> s_goldenChecks{0}, s_goldenFailures{0};
+std::atomic<uint64_t> s_relayChecks{0}, s_relayMismatches{0};
 std::atomic<uint64_t> s_pairsSameCore{0}, s_pairsCrossCore{0};
 std::atomic<uint64_t> s_decompPasses{0}, s_decompFailures{0};
 std::atomic<uint64_t> s_decompGolden{0};
@@ -206,9 +208,11 @@ void ResetVerification() {
   ProofRecorderReset(seed);
   GlobalPairTable().Reset(seed);
   GlobalJobStream().Reset(seed);
+  GlobalRelayTable().Reset();
   g_App.Log(L"Job stream: run seed " + FmtHex64(seed) +
             (fromChallenge ? L" (from benchmark challenge)" : L""));
   s_goldenChecks = 0;
+  s_relayChecks = s_relayMismatches = 0;
   s_pairsSameCore = 0;
   s_pairsCrossCore = 0;
   s_goldenFailures = 0;
@@ -249,6 +253,13 @@ void AddHardwareErrors(ErrorSource src, int lp, uint64_t count) {
   }
 }
 
+void AttributeCpuError(int lp) {
+  std::lock_guard<std::mutex> lk(s_lpErrMtx);
+  const auto unknown = s_lpErrors.find(-1);
+  if (unknown != s_lpErrors.end() && --unknown->second == 0) s_lpErrors.erase(unknown);
+  ++s_lpErrors[lp];
+}
+
 void ReportHardwareError(ErrorSource src, int lp, const std::wstring &detail) {
   AddHardwareErrors(src, lp, 1);
   const wchar_t *tag = src == ErrorSource::Cpu ? L"CPU" : src == ErrorSource::Ram ? L"RAM" : L"I/O";
@@ -265,6 +276,8 @@ VerifyStats GetVerifyStats() {
   v.pairsEvicted = t.Evicted();
   v.pairsSameCore = s_pairsSameCore.load(std::memory_order_relaxed);
   v.pairsCrossCore = s_pairsCrossCore.load(std::memory_order_relaxed);
+  v.relayChecks = s_relayChecks.load(std::memory_order_relaxed);
+  v.relayMismatches = s_relayMismatches.load(std::memory_order_relaxed);
   v.goldenChecks = s_goldenChecks.load(std::memory_order_relaxed);
   v.goldenFailures = s_goldenFailures.load(std::memory_order_relaxed);
   v.decompPasses = s_decompPasses.load(std::memory_order_relaxed);
@@ -289,6 +302,11 @@ void CountGoldenCheck(bool failed) {
   s_goldenChecks.fetch_add(1, std::memory_order_relaxed);
   if (failed)
     s_goldenFailures.fetch_add(1, std::memory_order_relaxed);
+}
+
+void CountRelayCheck(bool failed) {
+  s_relayChecks.fetch_add(1, std::memory_order_relaxed);
+  if (failed) s_relayMismatches.fetch_add(1, std::memory_order_relaxed);
 }
 
 void CountDecompPasses(const DecompressJobResult &r) {

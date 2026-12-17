@@ -124,6 +124,9 @@ enum class ErrorSource { Cpu, Ram, Io };
 void ReportHardwareError(ErrorSource src, int lp, const std::wstring &detail);
 // Adds `count` errors without logging (bulk counts after detailed reports).
 void AddHardwareErrors(ErrorSource src, int lp, uint64_t count);
+// Moves one CPU error counted without a known culprit (lp -1) to `lp` once a
+// later check decided it. Totals stay unchanged.
+void AttributeCpuError(int lp);
 
 struct VerifyStats {
   uint64_t pairsMatched = 0;
@@ -133,6 +136,8 @@ struct VerifyStats {
   uint64_t pairsEvicted = 0;    // pending results dropped by age (table full)
   uint64_t pairsSameCore = 0;   // compared pairs whose runs shared a physical core
   uint64_t pairsCrossCore = 0;  // compared pairs run on two different cores
+  uint64_t relayChecks = 0;     // single-core jobs repeated on another core (RelayCheck.h)
+  uint64_t relayMismatches = 0;
   uint64_t goldenChecks = 0;
   uint64_t goldenFailures = 0;
   uint64_t decompPasses = 0;
@@ -148,6 +153,7 @@ struct VerifyStats {
 };
 VerifyStats GetVerifyStats();
 void CountGoldenCheck(bool failed);
+void CountRelayCheck(bool failed);
 struct DecompressJobResult;
 void CountDecompPasses(const DecompressJobResult &result);
 void CountRamVerified(uint64_t bytes);

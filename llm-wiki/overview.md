@@ -35,6 +35,7 @@ ShaderStress, SelfTest, Gui, TerminalUtils), `launcher/` (cli_launcher.c). Other
 | `BenchProof.h/.cpp` | Benchmark job recorder, cut at the scored window, average power, `ShaderStress-result.json` |
 | `Json.h/.cpp` | Minimal strict JSON reader/writer (result files; numbers kept as text) |
 | `Verification.h/.cpp` | Job stream (pair ids), `PairTable`, error accounting per source/CPU, stats |
+| `RelayCheck.h/.cpp` | Cross-core repeats of jobs in single-core phases: bounded table, verdicts ([verification.md](verification.md)) |
 | `Worker.cpp` | Worker thread loop, compute job + pairing + golden checks, decompress job, stream job (decompress + `IoStreamer::Service`), RAM slice dispatch |
 | `Scheduler.h/.cpp` | `SetWork`/`PlanWork`, event-driven role waits, pause/pulse control (`PauseWork`, `SetPulse`, `PulseNow`), aux release, `StartModeWork` |
 | `Patterns.cpp` | `DynamicLoop` (14 phases x 8 s, per-phase ISA and summary), `CoreCycleLoop`, `PatternSleep` |
