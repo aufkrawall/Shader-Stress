@@ -327,8 +327,8 @@ void WorkerThread(int idx) {
     case WorkerRole::Ram: {
       const WorkAssignment assignment = WorkAssignment::Unpack(g_App.assignment.load());
       const bool isolated = g_App.mode == MODE_RAM;
-      const int count = isolated ? assignment.ram : RamThreadCountFor((int)g_Workers.size());
-      if (!RunRamTesterSlice(idx, RamTesterIndexOf(idx, assignment), count)) {
+      const int count = RamPoolTesters();
+      if (!RunRamTesterSlice(idx, RamPoolIndexOf(idx, assignment, count), count)) {
         if (isolated) WaitForAssignmentChange(w, gen);
         else RunComputeJob(idx, w, lp);
       }

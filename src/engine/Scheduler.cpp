@@ -52,24 +52,54 @@ void LogAuxShortage(int slots, bool io, int ramWanted, const WorkAssignment &a) 
             std::to_wstring(a.ram) + L"/" + std::to_wstring(ramWanted) +
             L" (aux roles never oversubscribe logical CPUs)");
 }
+// Index of the RAM tester on slot `rel` of the active window, -1 if another
+// role has it; `before` = RAM testers on lower slots.
+int RamTesterAt(int rel, const WorkAssignment &a, int &before) {
+  before = 0;
+  const int slots = a.Active();
+  if (a.ram <= 0 || rel < 0 || rel >= slots) return -1;
+  if (!a.ramPlace) {
+    const int first = slots - a.ram;
+    return rel >= first ? rel - first : -1;
+  }
+  // One slot more than an even spread: in the usual order (one slot per core,
+  // then the SMT siblings) two testers would otherwise share a core.
+  int step = slots / a.ram + 1;
+  if ((int64_t)(a.ram - 1) * step >= slots) step = slots / a.ram;
+  int tester = -1;
+  for (int k = 0; k < a.ram; ++k) {
+    const int at = (int)(((int64_t)a.ramPlace - 1 + (int64_t)k * step) % slots);
+    if (at == rel) tester = k;
+    before += at < rel;
+  }
+  return tester;
+}
 } // namespace
 
 WorkerRole RoleOf(int workerIdx, const WorkAssignment &a) {
   if (workerIdx < a.offset) return WorkerRole::Idle;
-  int rel = workerIdx - a.offset;
+  int rel = workerIdx - a.offset, ramBefore = 0;
+  if (rel >= a.Active()) return WorkerRole::Idle;
+  if (RamTesterAt(rel, a, ramBefore) >= 0) return WorkerRole::Ram;
+  rel -= ramBefore;
   if (rel < a.comps) return WorkerRole::Compute;
   rel -= a.comps;
   if (rel < a.decomp) return WorkerRole::Decompress;
   rel -= a.decomp;
-  if (rel < a.io) return WorkerRole::Stream;
-  rel -= a.io;
-  if (rel < a.ram) return WorkerRole::Ram;
-  return WorkerRole::Idle;
+  return rel < a.io ? WorkerRole::Stream : WorkerRole::Idle;
 }
 
 int RamTesterIndexOf(int workerIdx, const WorkAssignment &a) {
-  if (RoleOf(workerIdx, a) != WorkerRole::Ram) return -1;
-  return workerIdx - a.offset - a.comps - a.decomp - a.io;
+  int before;
+  return RamTesterAt(workerIdx - a.offset, a, before);
+}
+
+int RamPoolIndexOf(int workerIdx, const WorkAssignment &a, int testers) {
+  const int k = RamTesterIndexOf(workerIdx, a);
+  if (k < 0 || testers <= 0) return -1;
+  // The next place also takes the next testers, so all their memory is used.
+  const int64_t first = a.ramPlace ? (int64_t)(a.ramPlace - 1) * a.ram : 0;
+  return (int)((first + k) % testers);
 }
 
 WorkAssignment PlanWork(int slots, int ramWanted, int comps, int decomp, bool io, bool ram,
@@ -286,7 +316,7 @@ void ReleaseAuxResources() {
   WorkAssignment a = WorkAssignment::Unpack(g_App.assignment.load());
   if (a.io || a.ram) {
     a.io = false;
-    a.ram = 0;
+    a.ram = a.ramPlace = 0;
     PublishAssignment(a);
   }
   const bool ram = ReleaseRamTesters(); // waits for a running slice to stop
@@ -296,7 +326,30 @@ void ReleaseAuxResources() {
   g_App.Log(L"RAM/I/O testers released");
 }
 
-void SetWork(int requestComps, int requestDecomp, bool io, bool ram, int offset) {
+// RAM testers of the starting mode: their number and the memory they share are
+// fixed before any of them allocates. Testers of the previous mode (a switch
+// during a run) were sized for another plan and are released.
+static void PrepareRamTesters(int mode, int slots) {
+  std::lock_guard<std::mutex> lk(s_setWorkMtx);
+  WorkAssignment a = WorkAssignment::Unpack(g_App.assignment.load());
+  if (a.ram) {
+    a.ram = a.ramPlace = 0;
+    PublishAssignment(a);
+  }
+  if (ReleaseRamTesters()) {
+    AuxStatusSetRam(0, 0, 0);
+    g_App.Log(L"RAM testers released for the new mode");
+  }
+  if (mode == MODE_BENCHMARK || mode == MODE_CORE_CYCLE || g_RunOpts.noRam) return;
+  const uint64_t bytes = ComputeRamTestBytes();
+  const int mixed = RamThreadCountFor(slots);
+  const int testers = mode == MODE_RAM       ? slots
+                      : mode == MODE_DYNAMIC ? RamPoolTestersFor(std::min(slots, SmtPrimarySlots()), mixed, bytes)
+                                             : mixed;
+  ConfigureRamPool(bytes, testers);
+}
+
+void SetWork(int requestComps, int requestDecomp, bool io, bool ram, int offset, RamPlan plan) {
   std::lock_guard<std::mutex> lock(s_setWorkMtx);
 
   // Benchmark integrity: no RAM/IO noise. User opt-outs always win.
@@ -308,9 +361,10 @@ void SetWork(int requestComps, int requestDecomp, bool io, bool ram, int offset)
   if (g_RunOpts.noRam) ram = false;
 
   const int cpuTotal = (int)g_Workers.size();
-  const int ramWanted = ram ? RamThreadCountFor(cpuTotal) : 0;
-  const WorkAssignment a = PlanWork(cpuTotal, ramWanted, requestComps, requestDecomp, io, ram,
-                                    offset, g_RunOpts.noDecomp);
+  const int ramWanted = !ram ? 0 : plan.all ? RamPoolTesters() : RamThreadCountFor(cpuTotal);
+  WorkAssignment a = PlanWork(cpuTotal, ramWanted, requestComps, requestDecomp, io, ram,
+                              offset, g_RunOpts.noDecomp);
+  if (a.ram) a.ramPlace = plan.place;
   LogAuxShortage(cpuTotal, io, ramWanted, a);
   StartWorkerThreads();
   // Every new assignment ends a pulse pattern (and a pause: PlanWork is unpaused).
@@ -347,6 +401,7 @@ void StartModeWork() {
     g_DynThread->t.join();
   g_App.patternIsaClass = -1; // dynamic-mode ISA override never leaks into other modes
   const int cpu = (int)g_Workers.size();
+  PrepareRamTesters(g_App.mode.load(), cpu);
   switch (g_App.mode.load()) {
   case MODE_DYNAMIC:
     g_DynThread = std::make_unique<ThreadWrapper>();
@@ -368,7 +423,6 @@ void StartModeWork() {
     std::lock_guard<std::mutex> lock(s_setWorkMtx);
     const auto mode = (RunMode)g_App.mode.load();
     const int core = g_RunOpts.decompCore ? WorkerSlotForCoreRank(g_RunOpts.decompCore - 1) : -1;
-    if (mode == MODE_RAM) SnapshotIsolatedRamBudget();
     const WorkAssignment a = PlanIsolatedWork(mode, cpu, core);
     StartWorkerThreads();
     g_App.pulsePeriod = 0;

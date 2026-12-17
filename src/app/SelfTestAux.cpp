@@ -47,6 +47,61 @@ void TestSlotPlanner(SelfCheckFn check) {
             RamTesterIndexOf(4, a) == -1 && RamTesterIndexOf(7, a) == -1,
         "slots: RAM tester index per slot");
 
+  // Spread RAM testers (dynamic mode): every slot keeps exactly one role, the
+  // role counts stay those of the request and testers do not share a core
+  // (slot order of an SMT CPU: one slot per core, then the siblings).
+  bool spread = a.Pack() != 0;
+  std::string badSpread;
+  for (int slots : {1, 2, 3, 4, 8, 12, 16, 24, 32, 64, 256, 4096})
+    for (int ram = 1; ram <= std::min(slots, 12); ++ram)
+      for (int place : {1, 2, slots / 2 + 1, slots}) {
+        if (place > WorkAssignment::RAM_PLACES) continue;
+        WorkAssignment p;
+        p.ram = ram;
+        p.io = ram < slots ? 1 : 0;
+        p.decomp = (slots - ram - p.io) / 3;
+        p.comps = slots - ram - p.io - p.decomp;
+        p.ramPlace = place;
+        int count[5] = {};
+        uint64_t testers = 0;
+        bool shared = false;
+        std::vector<int> cores;
+        for (int i = 0; i < slots; ++i) {
+          const WorkerRole r = RoleOf(i, p);
+          ++count[(int)r];
+          const int k = RamTesterIndexOf(i, p);
+          spread &= (k >= 0) == (r == WorkerRole::Ram);
+          if (k < 0) continue;
+          testers |= 1ull << k;
+          const int core = i % std::max(1, slots / 2);
+          shared |= std::find(cores.begin(), cores.end(), core) != cores.end();
+          cores.push_back(core);
+        }
+        const bool good = WorkAssignment::Unpack(p.Pack()) == p && count[(int)WorkerRole::Compute] == p.comps &&
+                          count[(int)WorkerRole::Decompress] == p.decomp && count[(int)WorkerRole::Stream] == p.io &&
+                          count[(int)WorkerRole::Ram] == ram && testers == (1ull << ram) - 1 &&
+                          RoleOf(slots, p) == WorkerRole::Idle &&
+                          !(shared && slots >= 8 && slots % 2 == 0 && ram == RamThreadCountFor(slots));
+        if (!good) badSpread = Describe(p) + " place " + std::to_string(place);
+        spread &= good;
+      }
+  Check(spread, "slots: spread RAM testers leave every slot one role, on different cores", badSpread);
+  // Regression: testers always sat on the last slots (E-cores, the second CCD).
+  bool everySlot = true, everyTester = true;
+  for (int slots : {8, 16, 24, 32}) {
+    WorkAssignment p;
+    p.ram = RamThreadCountFor(slots);
+    p.comps = slots - p.ram;
+    const int pool = std::max(p.ram, slots / 2);
+    std::vector<int> hit((size_t)slots, 0), used((size_t)pool, 0);
+    for (p.ramPlace = 1; p.ramPlace <= slots; ++p.ramPlace)
+      for (int i = 0; i < slots; ++i)
+        if (const int t = RamPoolIndexOf(i, p, pool); t >= 0) ++hit[(size_t)i], ++used[(size_t)t];
+    for (int h : hit) everySlot &= h == p.ram;
+    for (int u : used) everyTester &= u > 0;
+  }
+  Check(everySlot && everyTester, "slots: the RAM testers move over every core and use all their memory");
+
   // 16 logical CPUs, steady request: aux roles take slots, nothing oversubscribed.
   WorkAssignment s = PlanWork(16, 2, 12, 4, true, true, 0, false);
   Check(s.comps == 9 && s.decomp == 4 && s.io && s.ram == 2 && s.Active() == 16,
@@ -304,6 +359,15 @@ void TestRamWritePhases(SelfCheckFn check) {
   Check(RamThreadCountFor(4) == 1 && RamThreadCountFor(8) == 2 && RamThreadCountFor(23) == 2 &&
             RamThreadCountFor(24) == 3 && RamThreadCountFor(32) == 4 && RamThreadCountFor(128) == 4,
         "ram: tester slots scale with the CPU (2 from 8, 3 from 24, 4 from 32 logical CPUs)");
+  constexpr uint64_t GiB = 1ull << 30;
+  Check(RamPoolTestersFor(8, 2, 16 * GiB) == 8 && RamPoolTestersFor(16, 4, 16 * GiB) == 16 &&
+            RamPoolTestersFor(8, 2, 256ull << 20) == 4 && RamPoolTestersFor(8, 2, 64ull << 20) == 2 &&
+            RamPoolTestersFor(1, 1, 0) == 1 && RamPoolTestersFor(5000, 4, 900 * GiB) == RAM_MAX_TESTERS,
+        "ram: one tester per fast core, fewer when the test size is small");
+  const WorkAssignment ramPhase = PlanWork(16, 8, 0, 0, false, true, 0, false);
+  Check(ramPhase.ram == 8 && ramPhase.Active() == 8 && RoleOf(7, ramPhase) == WorkerRole::Ram &&
+            RoleOf(8, ramPhase) == WorkerRole::Idle,
+        "slots: the RAM phase runs one tester on every core", Describe(ramPhase));
   WorkAssignment big = PlanWork(32, RamThreadCountFor(32), 28, 4, true, true, 0, false);
   Check(big.ram == 4 && big.io && big.Active() == 32, "slots: 32 CPUs steady run 4 RAM testers",
         Describe(big));
@@ -639,6 +703,25 @@ void TestRamInterruptedPass(SelfCheckFn check) {
         std::to_string(GetAuxStatus().ramPasses - passesBefore) + " passes");
   ReleaseRamTesters();
   AuxStatusReset();
+
+  // Regression: every tester measured free memory itself, so later ones got
+  // less (4 testers: 54% instead of 70%). The size is fixed before the first
+  // allocation; changing the limit in between stands for shrinking memory.
+  g_RunOpts.ramBytes = 64ull << 20;
+  ConfigureRamPool(ComputeRamTestBytes(), 2);
+  WorkAssignment two;
+  two.ram = 2;
+  g_App.assignment = two.Pack();
+  const bool first = RunRamTesterSlice(0, 0, 2, 1);
+  g_RunOpts.ramBytes = 32ull << 20;
+  const bool second = RunRamTesterSlice(1, 1, 2, 1);
+  const uint64_t held = GetAuxStatus().ramBytes;
+  Check(first && second && held == 64ull << 20, "ram: all testers get the same share of the memory",
+        std::to_string(held >> 20) + " MiB held");
+  ReleaseRamTesters();
+  AuxStatusReset();
+  ConfigureRamPool(0, 1);
+  g_App.assignment = a.Pack();
 
   // Enough 8 MiB chunks to exceed the verification gap of this CPU's L3 with
   // one chunk left: the next step must check chunk zero while that last chunk

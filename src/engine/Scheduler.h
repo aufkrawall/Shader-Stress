@@ -16,7 +16,26 @@ void WaitForAssignmentChange(const Worker &worker, uint32_t generation);
 // current mode loop must exit (stop/quit/mode change).
 bool PatternSleep(int ms, int mode);
 
-constexpr int DYNAMIC_PHASES = 14;
+// Dynamic phases in loop order (0-based; logs and displays count from 1).
+enum DynamicPhase {
+  kPhaseHeat,
+  kPhaseAllUnits,
+  kPhaseRam,
+  kPhasePulseHeavy,
+  kPhaseLoadSteps,
+  kPhaseSim,
+  kPhaseSmtMix,
+  kPhasePulseLight,
+  kPhaseLightLoad,
+  kPhaseBoost,
+  kPhaseSweep,
+  kPhaseRandom,
+  kPhaseRamp,
+  kPhaseDecomp,
+  kPhaseSquare,
+  kDynamicPhaseCount
+};
+constexpr int DYNAMIC_PHASES = kDynamicPhaseCount;
 constexpr int DYNAMIC_PHASE_MS = 8000;
 const wchar_t *DynamicPhaseName(int phase1Based);
 

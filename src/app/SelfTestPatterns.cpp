@@ -232,22 +232,22 @@ void TestPhasePlan(SelfCheckFn check) {
   bool lightPhasesRotate = true;
   for (int loop = 0; loop < 6; ++loop)
     for (int ph = 0; ph < DYNAMIC_PHASES; ++ph) {
-      if (ph == 12) continue; // decompress + RAM/IO: no compute workers
+      if (ph == kPhaseDecomp || ph == kPhaseRam) continue; // no compute workers
       ++share[DynamicPhaseIsaClass(ph, loop, (uint64_t)(loop * 7 + ph))];
       ++total;
     }
-  for (int ph : {7, 8, 9}) {
+  for (int ph : {kPhaseLightLoad, kPhaseBoost, kPhaseSweep}) {
     bool seen[3] = {};
     for (int loop = 0; loop < 3; ++loop) seen[DynamicPhaseIsaClass(ph, loop, 0)] = true;
     lightPhasesRotate = lightPhasesRotate && seen[kIsaSim] && seen[kIsaHeavy] &&
-                        (ph != 9 || seen[kIsaLight]);
+                        (ph != kPhaseSweep || seen[kIsaLight]);
   }
   Check(share[kIsaHeavy] * 100 >= total * 55 && share[kIsaHeavy] > share[kIsaSim] &&
             share[kIsaSim] > share[kIsaLight] && share[kIsaLight] > 0,
         "patterns: heavy ISA has the largest share, then compiler sim, then light",
         std::to_string(share[0]) + "/" + std::to_string(share[1]) + "/" + std::to_string(share[2]));
-  Check(lightPhasesRotate && DynamicPhaseIsaClass(7, 0, 0) == kIsaSim &&
-            DynamicPhaseIsaClass(0, 0, 0) == kIsaHeavy,
+  Check(lightPhasesRotate && DynamicPhaseIsaClass(kPhaseLightLoad, 0, 0) == kIsaSim &&
+            DynamicPhaseIsaClass(kPhaseHeat, 0, 0) == kIsaHeavy,
         "patterns: light-load phases rotate ISA per loop (compiler sim first)");
 
   // Regression: the sweep picked its ISA by loop while its core position moved

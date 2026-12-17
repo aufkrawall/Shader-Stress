@@ -52,23 +52,36 @@ constexpr size_t kMaxRecords = 8;
 #ifdef PLATFORM_WINDOWS
 std::mutex s_lockMtx; // working-set quota changes of concurrent testers
 #endif
-bool LockTesterMemory(void *p, size_t bytes, std::wstring &how) {
 #ifdef PLATFORM_WINDOWS
+void LowerWorkingSetQuota(size_t bytes) {
   std::lock_guard<std::mutex> lk(s_lockMtx);
   HANDLE proc = GetCurrentProcess();
   SIZE_T mn = 0, mx = 0;
-  if (!GetProcessWorkingSetSize(proc, &mn, &mx)) {
-    how = L"not locked (working-set query failed, error " + std::to_wstring(GetLastError()) + L")";
-    return false;
+  if (GetProcessWorkingSetSize(proc, &mn, &mx) && mn > bytes && mx > bytes)
+    SetProcessWorkingSetSize(proc, mn - bytes, mx - bytes);
+}
+#endif
+bool LockTesterMemory(void *p, size_t bytes, std::wstring &how) {
+#ifdef PLATFORM_WINDOWS
+  {
+    std::lock_guard<std::mutex> lk(s_lockMtx);
+    HANDLE proc = GetCurrentProcess();
+    SIZE_T mn = 0, mx = 0;
+    if (!GetProcessWorkingSetSize(proc, &mn, &mx)) {
+      how = L"not locked (working-set query failed, error " + std::to_wstring(GetLastError()) + L")";
+      return false;
+    }
+    if (!SetProcessWorkingSetSize(proc, mn + bytes, mx + bytes)) {
+      how = L"not locked (working-set quota not raised, error " + std::to_wstring(GetLastError()) +
+            L")";
+      return false;
+    }
   }
-  if (!SetProcessWorkingSetSize(proc, mn + bytes, mx + bytes)) {
-    how = L"not locked (working-set quota not raised, error " + std::to_wstring(GetLastError()) +
-          L")";
-    return false;
-  }
+  // Outside the mutex: locking zeroes every page, which the testers of the
+  // all-core RAM phase do at the same time.
   if (!VirtualLock(p, bytes)) {
     const DWORD err = GetLastError();
-    SetProcessWorkingSetSize(proc, mn, mx);
+    LowerWorkingSetQuota(bytes);
     how = L"not locked (VirtualLock error " + std::to_wstring(err) + L")";
     return false;
   }
@@ -86,12 +99,8 @@ bool LockTesterMemory(void *p, size_t bytes, std::wstring &how) {
 
 void UnlockTesterMemory(void *p, size_t bytes) {
 #ifdef PLATFORM_WINDOWS
-  std::lock_guard<std::mutex> lk(s_lockMtx);
   VirtualUnlock(p, bytes);
-  HANDLE proc = GetCurrentProcess();
-  SIZE_T mn = 0, mx = 0;
-  if (GetProcessWorkingSetSize(proc, &mn, &mx) && mn > bytes && mx > bytes)
-    SetProcessWorkingSetSize(proc, mn - bytes, mx - bytes);
+  LowerWorkingSetQuota(bytes);
 #else
   munlock(p, bytes);
 #endif
@@ -148,7 +157,8 @@ struct RamTester {
 
 std::mutex s_testersMtx;
 std::vector<std::unique_ptr<RamTester>> s_testers;
-std::atomic<uint64_t> s_isolatedRamBytes{0};
+std::atomic<uint64_t> s_poolBytes{0}; // all testers together (ConfigureRamPool)
+std::atomic<int> s_poolTesters{1};
 
 RamTester *GetRamTester(int idx, bool create) {
   std::lock_guard<std::mutex> lock(s_testersMtx);
@@ -160,14 +170,15 @@ RamTester *GetRamTester(int idx, bool create) {
 }
 
 bool Allocate(RamTester &t, int idx, int count) {
-  const bool isolated = g_App.mode == MODE_RAM;
-  const uint64_t total = isolated ? s_isolatedRamBytes.load() : ComputeRamTestBytes();
+  const uint64_t budget = s_poolBytes.load();
+  const uint64_t total = budget ? budget : ComputeRamTestBytes();
   uint64_t share = (total / (uint64_t)std::max(1, count)) & ~(uint64_t)4095;
   if (share < (16u << 20)) {
     g_App.Log(L"RAM tester " + std::to_wstring(idx) + L": not enough free memory (" +
               FmtBytes(share) + L"), coverage incomplete");
     return false;
   }
+  const auto started = std::chrono::steady_clock::now();
   t.mem = ScopedMem((size_t)share);
   if (!t.mem) {
     g_App.Log(L"RAM tester " + std::to_wstring(idx) + L": allocation of " + FmtBytes(share) +
@@ -187,7 +198,11 @@ bool Allocate(RamTester &t, int idx, int count) {
   t.ResetPass();
   AuxStatusSetRam(count, share, 0);
   g_App.Log(L"RAM tester " + std::to_wstring(idx) + L"/" + std::to_wstring(count) +
-            L": allocated " + FmtBytes(share) + L", " + lockHow + L" (pinned worker slot, " +
+            L": allocated " + FmtBytes(share) + L" in " +
+            std::to_wstring(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now() - started)
+                                .count()) +
+            L" ms, " + lockHow + L" (pinned worker slot, " +
             std::to_wstring(RAM_RANDOM_CHAINS) + L" random-read chains, inversion stride " +
             std::to_wstring(t.invertStep) + L" of " + std::to_wstring(t.lines) + L" lines, early verify " +
             FmtBytes(t.earlyGap * sizeof(uint64_t)) + L" behind the fill (largest L3 " +
@@ -347,9 +362,20 @@ AuxStatus GetAuxStatus() {
   return s_status;
 }
 
-void SnapshotIsolatedRamBudget() {
-  s_isolatedRamBytes = ComputeRamTestBytes();
+int RamPoolTestersFor(int fastCores, int mixed, uint64_t bytes) {
+  const int bySize = (int)std::min<uint64_t>(bytes / RAM_POOL_MIN_SHARE, RAM_MAX_TESTERS);
+  return std::max({1, mixed, std::min(fastCores, bySize)});
 }
+
+void ConfigureRamPool(uint64_t bytes, int testers) {
+  s_poolBytes = bytes;
+  s_poolTesters = std::max(1, testers);
+  if (bytes)
+    g_App.Log(L"RAM testers: " + std::to_wstring(std::max(1, testers)) + L" share " + FmtBytes(bytes) +
+              L" (fixed at the start of the run)");
+}
+
+int RamPoolTesters() { return s_poolTesters.load(); }
 
 void AuxStatusSetRam(int threads, uint64_t bytesDelta, uint64_t passesDelta) {
   std::lock_guard<std::mutex> lk(s_statusMtx);
@@ -376,7 +402,7 @@ bool RunRamTesterSlice(int workerIdx, int testerIdx, int testerCount, uint64_t m
   // ReleaseAuxResources withdraws the role before taking this lock: never
   // (re)allocate for a stale role.
   const WorkAssignment a = WorkAssignment::Unpack(g_App.assignment.load(std::memory_order_acquire));
-  if (RoleOf(workerIdx, a) != WorkerRole::Ram || RamTesterIndexOf(workerIdx, a) != testerIdx)
+  if (RamPoolIndexOf(workerIdx, a, testerCount) != testerIdx)
     return true;
   if (t.unavailable) return false;
   if (!t.mem && !Allocate(t, testerIdx, testerCount)) {

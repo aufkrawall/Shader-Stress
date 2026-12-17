@@ -7,6 +7,8 @@ Target version: 3.6.0 (`VERSION`).
 ### Fixed
 
 - **Dynamic mode: oversized jobs could use up a core's turn in the single-core phases.** Job sizes vary like real shaders, and a rare very large one could outlast the time a core gets and end unchecked. Jobs are now limited in size while only one or two threads compute, so every core finishes several checked jobs per turn (a simulation of the job mix puts the compute time lost this way at 2-4% instead of 8-14%).
+- **RAM testers got less memory the later they started.** Each measured the free memory itself after the earlier ones had taken theirs, so Steady mode on a 32-thread CPU tested about 54% instead of 70% of it. The size is now fixed once at the start of a run, also when the mode is switched during a run.
+- **Dynamic mode only tested RAM from the last cores:** the E-cores on hybrid CPUs and, on typical two-CCD CPUs, only the second CCD. The testers now sit on different cores in each phase and reach all of them.
 - **RAM: errors found by the random reads were always reported as stored errors.** They are now read a second time from memory like in the other phases, so a one-time read error is reported as transient. The verified amount also includes these reads.
 - **Storage reads ran one at a time on Windows** despite a queue depth of 16, because the handle that creates the test file kept it in the system cache. Dynamic and Steady mode now reach about 2350 instead of 850 MiB/s on an NVMe drive (970 EVO, one storage worker). The log shows how many reads completed ahead of an older one, which stays 0 if reads are serialized.
 - **The fixed decompression reference was only checked in the decode-only mode.** Every worker now starts with the reference corpus and repeats it every 16 datasets in Dynamic and Steady mode too, so a decoder that is wrong in a repeatable way is compared with a known result.
@@ -55,6 +57,7 @@ Target version: 3.6.0 (`VERSION`).
 
 ### New
 
+- **Dynamic mode has a RAM phase:** right after the hottest phases, one RAM tester runs on every fast core for 8 seconds, enough to load the memory controller fully. Before, at most 2 testers ran on a 16-thread CPU, always next to other work. One loop now has 15 phases and takes 2 minutes.
 - **Core Cycle on Auto now runs every load type on each core:** compiler sim, decompression, light and heavy SIMD, each as constant load and as short bursts from idle. It used to run only the widest SIMD ISA at constant load, which lowers the boost clock and can hide undervolt and Curve Optimizer faults. A chosen ISA still runs alone and constantly. The log has one summary line per core visit.
 - **The storage-only test now streams compressed data like a game.** Workers read compressed blocks from the drive, check them as stored and unpack them straight from the transfer buffer; a wrong result is reported as a storage, RAM or CPU fault depending on where the data went bad. Raw pattern reads, the full-file sweep and rewrites continue beside it. CPU load rises from about 4% to 30% at full drive speed (about 2.4 GiB/s on a 970 EVO, Ryzen 7 5700X, 16 workers); the drive remains the limit, so a slower drive means less load. Package power not measured.
 - **`--mode storage`** runs the storage-only test from the command line (default 15 s).

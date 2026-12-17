@@ -104,14 +104,24 @@ size_t VerifyIoChunk(const uint64_t *p, uint64_t firstBlock, size_t blocks, uint
 // ---------------------------------------------------------------------------
 // RAM testers (WorkerRole::Ram)
 // ---------------------------------------------------------------------------
-constexpr int RAM_MAX_TESTERS = 8;
-// Number of RAM tester slots for a given worker pool size (1; 2 from 8
-// logical CPUs, 3 from 24, 4 from 32).
+constexpr int RAM_MAX_TESTERS = 1024;
+// Number of RAM tester slots next to other work for a given worker pool size
+// (1; 2 from 8 logical CPUs, 3 from 24, 4 from 32).
 int RamThreadCountFor(int logicalCpus);
 // Bytes the RAM testers would allocate in total right now (0 = unavailable):
 // --ram-mb, else 70% of free memory (capped at 16 GiB in dynamic mode only).
 uint64_t ComputeRamTestBytes();
-void SnapshotIsolatedRamBudget();
+// Least memory per tester of the all-core RAM phase. Smaller test sizes use
+// fewer testers, so each still has more than it finds in its own caches.
+constexpr uint64_t RAM_POOL_MIN_SHARE = 64ull << 20;
+// Dynamic mode: testers that share the test memory, one per fast core (all of
+// them run in the RAM phase, `mixed` at a time elsewhere). Pure (unit tested).
+int RamPoolTestersFor(int fastCores, int mixed, uint64_t bytes);
+// Fixes the memory and number of testers for a run, before the first one
+// allocates: free memory shrinks with every tester, so measuring it per tester
+// gave the later ones less. 0 bytes = measure at allocation (self-test).
+void ConfigureRamPool(uint64_t bytes, int testers);
+int RamPoolTesters(); // at least 1
 // Runs RAM tester `testerIdx` (of `testerCount`) on the calling pinned worker
 // until its current pass completes or the worker's role changes. Interrupted
 // passes resume where they stopped (on whichever worker holds the role next).

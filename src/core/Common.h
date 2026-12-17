@@ -405,7 +405,8 @@ WorkloadType ResolveSelectedWorkload(int workloadSel);
 void ApplyWorkloadConfig(int workloadSel);
 
 // Packed work assignment so readers always observe a consistent snapshot.
-// Layout: [offset:16][comps:16][decoder or storage count:16][flags:16].
+// Layout: [offset:13][comps:13][decoder or storage count:13][ramPlace:9][flags:16]
+// (13 bits: up to 4096 worker slots).
 // Bit 0 denotes the mixed-mode stream slot, bits 1–13 hold the RAM worker
 // count, bit 14 denotes an isolated storage pool, and bit 15 denotes a pause.
 // Every role occupies one pinned
@@ -418,21 +419,29 @@ struct WorkAssignment {
   int decomp = 0;
   int io = 0;      // one in mixed modes, or all workers in isolated storage mode
   int ram = 0;
+  // Where the RAM testers sit among the active slots: 0 = behind all other
+  // roles, 1..RAM_PLACES = spread evenly, the first one `ramPlace - 1` slots
+  // into the window (the other roles keep their order around them). Dynamic
+  // mode moves it on, so every core and every CCD gets to test memory.
+  int ramPlace = 0;
   bool paused = false;
 
+  static constexpr int RAM_PLACES = 511;
   int Active() const { return comps + decomp + io + ram; }
   uint64_t Pack() const {
     const bool parallelIo = io > 1;
-    return ((uint64_t)(uint16_t)offset << 48) | ((uint64_t)(uint16_t)comps << 32) |
-           ((uint64_t)(uint16_t)(parallelIo ? io : decomp) << 16) | (io == 1 ? 1u : 0u) |
+    return ((uint64_t)(offset & 0x1FFF) << 51) | ((uint64_t)(comps & 0x1FFF) << 38) |
+           ((uint64_t)((parallelIo ? io : decomp) & 0x1FFF) << 25) |
+           ((uint64_t)(ramPlace & RAM_PLACES) << 16) | (io == 1 ? 1u : 0u) |
            ((uint64_t)(ram & 0x1FFF) << 1) | (parallelIo ? (1u << 14) : 0u) |
            (paused ? (1u << 15) : 0u);
   }
   static WorkAssignment Unpack(uint64_t v) {
     WorkAssignment a;
-    a.offset = (int)(uint16_t)(v >> 48);
-    a.comps = (int)(uint16_t)(v >> 32);
-    const int sharedCount = (int)(uint16_t)(v >> 16);
+    a.offset = (int)(v >> 51);
+    a.comps = (int)((v >> 38) & 0x1FFF);
+    const int sharedCount = (int)((v >> 25) & 0x1FFF);
+    a.ramPlace = (int)((v >> 16) & RAM_PLACES);
     if (v & (1u << 14)) a.io = sharedCount;
     else {
       a.decomp = sharedCount;
@@ -452,6 +461,9 @@ enum class WorkerRole : int { Idle = 0, Compute = 1, Decompress = 2, Stream = 3,
 WorkerRole RoleOf(int workerIdx, const WorkAssignment &a);
 // RAM tester index (0..a.ram-1) of a worker with WorkerRole::Ram, else -1.
 int RamTesterIndexOf(int workerIdx, const WorkAssignment &a);
+// Which of the run's `testers` RAM testers that worker drives, else -1. More
+// testers than RAM slots take turns: each `ramPlace` has its own group.
+int RamPoolIndexOf(int workerIdx, const WorkAssignment &a, int testers);
 // Pure slot planner behind SetWork: clamps the request to `slots` pinned
 // workers (one role per slot, never oversubscribed). Priority when slots are
 // short: >= 1 compute/decompress worker, then the I/O stream, then RAM.
@@ -667,7 +679,13 @@ void CoreCycleLoop();
 void Watchdog();
 // Assigns work. offset = first worker index of the active window. Clears any
 // pause and pulse pattern.
-void SetWork(int comps, int decomp, bool io, bool ram, int offset = 0);
+// RAM slots of a SetWork request: all testers of the run instead of the usual
+// few, and their placement (WorkAssignment::ramPlace).
+struct RamPlan {
+  bool all = false;
+  int place = 0;
+};
+void SetWork(int comps, int decomp, bool io, bool ram, int offset = 0, RamPlan plan = {});
 // Dynamic patterns: park every running job in place (true) / resume (false).
 void PauseWork(bool paused);
 // Dynamic patterns: synchronized on/off duty cycle inside running jobs (all

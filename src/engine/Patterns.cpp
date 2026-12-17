@@ -20,6 +20,7 @@ struct PhaseDef {
 const PhaseDef kPhases[DYNAMIC_PHASES] = {
     {L"Heat soak: heavy ISA, all threads"},
     {L"All units: heavy ISA + decompress + RAM/IO"},
+    {L"RAM load: one tester per fast core"},
     {L"Fast pulses: heavy ISA, 20 ms -> 250 us"},
     {L"Load steps from idle: heavy ISA"},
     {L"Compiler sim, all threads"},
@@ -156,12 +157,12 @@ int DynamicPhaseIsaClass(int phase0, int loop, uint64_t random) {
   const int alt = (loop & 1) ? kIsaSim : kIsaHeavy;   // heavy on the first loop
   const int altSim = (loop & 1) ? kIsaHeavy : kIsaSim; // sim on the first loop
   switch (phase0) {
-  case 4: return kIsaSim;           // all-core realistic compile load
-  case 5: return alt;               // SMT mix
-  case 6: return kIsaLight;         // light-ISA pulses (higher V/F point)
-  case 7: case 8: return altSim;    // 1-2 threads / bursts: sim first
-  case 9: return SweepIsaClass((uint64_t)loop, 1); // sweep: sim, heavy, light
-  case 10: {                        // random mix: 1/2 heavy, 1/3 sim, 1/6 light
+  case kPhaseSim: return kIsaSim;   // all-core realistic compile load
+  case kPhaseSmtMix: return alt;    // SMT mix
+  case kPhasePulseLight: return kIsaLight; // light-ISA pulses (higher V/F point)
+  case kPhaseLightLoad: case kPhaseBoost: return altSim; // 1-2 threads / bursts: sim first
+  case kPhaseSweep: return SweepIsaClass((uint64_t)loop, 1); // sweep: sim, heavy, light
+  case kPhaseRandom: {              // random mix: 1/2 heavy, 1/3 sim, 1/6 light
     const int r = (int)(random % 6);
     return r < 3 ? kIsaHeavy : (r < 5 ? kIsaSim : kIsaLight);
   }
@@ -223,6 +224,11 @@ void DynamicLoop() {
   auto Sleep = [&](int ms) { return PatternSleep(ms, mode); };
   auto Rand = [&](int lo, int hi) { return lo + (int)(rng() % (uint64_t)(hi - lo + 1)); };
   auto RandomCoreSlot = [&]() { return SlotForReachableCore(Rand(0, cores - 1)); };
+  // RAM testers next to other work move on with every phase that uses them.
+  int ramPhases = 0;
+  auto NextRamPlan = [&] {
+    return RamPlan{false, 1 + ramPhases++ % std::min(cpu, WorkAssignment::RAM_PLACES)};
+  };
   int isaClass = kIsaHeavy;
   auto SetIsa = [&](int cls) {
     isaClass = cls;
@@ -247,12 +253,12 @@ void DynamicLoop() {
     const PhaseSnap snap = Snap();
     bool ok = true;
     bool logged = false;
-    auto Start = [&](int cls) {
+    auto Start = [&](int cls, const wchar_t *load = nullptr) {
       SetIsa(cls);
       if (!logged)
         g_App.Log(L"Dynamic phase " + std::to_wstring(pIdx + 1) + L"/" +
                   std::to_wstring(DYNAMIC_PHASES) + L": " + DynamicPhaseName(pIdx + 1) +
-                  L" [" + PhaseIsaName() + L"]");
+                  L" [" + (load ? std::wstring(load) : PhaseIsaName()) + L"]");
       logged = true;
     };
     auto OnOff = [&](int onLo, int onHi, int offLo, int offHi, int untilMs) {
@@ -260,18 +266,24 @@ void DynamicLoop() {
     };
 
     switch (pIdx) {
-    case 0: // heat soak: maximum current and temperature
+    case kPhaseHeat: // heat soak: maximum current and temperature
       Start(DynamicPhaseIsaClass(pIdx, loop, rng()));
       SetWork(cpu, 0, false, false);
       ok = Sleep(dur);
       break;
-    case 1: // every unit at once: SIMD + integer + memory controller + PCIe/DMA
+    case kPhaseAllUnits: // every unit at once: SIMD + integer + memory controller + PCIe/DMA
       Start(DynamicPhaseIsaClass(pIdx, loop, rng()));
-      SetWork(cpu - cpu / 4, cpu / 4, true, true);
+      SetWork(cpu - cpu / 4, cpu / 4, true, true, 0, NextRamPlan());
       ok = Sleep(dur);
       break;
-    case 2:   // synchronized package-wide load steps at rising frequency
-    case 6: { // ... and at the higher clocks of a light ISA
+    case kPhaseRam: // memory controller and modules at full bandwidth, silicon still hot
+      if (g_RunOpts.noRam) continue; // nothing to run
+      Start(kIsaHeavy, L"no compute");
+      SetWork(0, 0, false, true, 0, {true, 0});
+      ok = Sleep(dur);
+      break;
+    case kPhasePulseHeavy:   // synchronized package-wide load steps at rising frequency
+    case kPhasePulseLight: { // ... and at the higher clocks of a light ISA
       Start(DynamicPhaseIsaClass(pIdx, loop, rng()));
       SetWork(cpu, 0, false, false);
       static const int kPeriodsUs[] = {20000, 5000, 1000, 250};
@@ -283,24 +295,24 @@ void DynamicLoop() {
       }
       break;
     }
-    case 3: // idle -> full load steps (deep C-state exits, VRM step response)
+    case kPhaseLoadSteps: // idle -> full load steps (deep C-state exits, VRM step response)
       Start(DynamicPhaseIsaClass(pIdx, loop, rng()));
       SetWork(cpu, 0, false, false);
       OnOff(30, 300, 20, 300, dur);
       break;
-    case 4: // realistic shader-compile load on every thread (high all-core boost)
+    case kPhaseSim: // realistic shader-compile load on every thread (high all-core boost)
       Start(DynamicPhaseIsaClass(pIdx, loop, rng()));
       SetWork(cpu, 0, false, false);
       ok = Sleep(dur);
       break;
-    case 5: { // per core: compiler sim on the primary, decompression on the sibling
+    case kPhaseSmtMix: { // per core: compiler sim on the primary, decompression on the sibling
       Start(DynamicPhaseIsaClass(pIdx, loop, rng()));
       const int c = (primaries > 0 && primaries < cpu) ? primaries : std::max(1, cpu / 2);
       SetWork(c, cpu - c, false, false);
       ok = Sleep(dur);
       break;
     }
-    case 7: // light load: highest boost bins on 1-2 cores, others idle
+    case kPhaseLightLoad: // light load: highest boost bins on 1-2 cores, others idle
       Start(DynamicPhaseIsaClass(pIdx, loop, rng()));
       for (int window = loop; ok && elapsedMs() < dur; ++window) {
         const LightLoad l = LightLoadFor(window, Rand(1, 2));
@@ -308,7 +320,7 @@ void DynamicLoop() {
         ok = Sleep(1000);
       }
       break;
-    case 8: // a single core waking from idle into max boost, again and again
+    case kPhaseBoost: // a single core waking from idle into max boost, again and again
       Start(DynamicPhaseIsaClass(pIdx, loop, rng()));
       for (int window = loop; ok && elapsedMs() < dur; ++window) {
         const LightLoad l = LightLoadFor(window, 1);
@@ -316,7 +328,7 @@ void DynamicLoop() {
         OnOff(20, 150, 20, 150, std::min(dur, elapsedMs() + 1000));
       }
       break;
-    case 9: { // per-core boost: continues where the previous loop stopped
+    case kPhaseSweep: { // per-core boost: continues where the previous loop stopped
       Start(SweepIsaClass(sweepStep, cores));
       const int dwell = std::max(1000, dur / cores);
       const int computeMs = dwell * SWEEP_COMPUTE_PCT / 100;
@@ -343,7 +355,7 @@ void DynamicLoop() {
                 IsaClassName(SweepIsaClass(sweepStep, cores)));
       break;
     }
-    case 10: // random combinations of roles, ISA, thread count and aux units
+    case kPhaseRandom: // random combinations of roles, ISA, thread count and aux units
       Start(DynamicPhaseIsaClass(pIdx, loop, rng()));
       while (ok && elapsedMs() < dur) {
         SetIsa(DynamicPhaseIsaClass(pIdx, loop, rng()));
@@ -352,7 +364,7 @@ void DynamicLoop() {
         ok = Sleep(Rand(300, 700));
       }
       break;
-    case 11: { // staircase: 1, 2, ... all workers (load-line / VRM step response)
+    case kPhaseRamp: { // staircase: 1, 2, ... all workers (load-line / VRM step response)
       Start(DynamicPhaseIsaClass(pIdx, loop, rng()));
       const int stepMs = std::max(100, dur / std::max(1, cpu));
       for (int n = 1; ok && n <= cpu && elapsedMs() < dur; ++n) {
@@ -361,14 +373,14 @@ void DynamicLoop() {
       }
       break;
     }
-    case 12: // integer/branch decode plus memory controller and storage path
-      Start(DynamicPhaseIsaClass(pIdx, loop, rng()));
-      SetWork(0, cpu, true, true);
+    case kPhaseDecomp: // integer/branch decode plus memory controller and storage path
+      Start(kIsaHeavy, L"no compute");
+      SetWork(0, cpu, true, true, 0, NextRamPlan());
       ok = Sleep(dur);
       break;
-    case 13: // whole-system 50 ms square wave including RAM/I/O traffic
+    case kPhaseSquare: // whole-system 50 ms square wave including RAM/I/O traffic
       Start(DynamicPhaseIsaClass(pIdx, loop, rng()));
-      SetWork(cpu - cpu / 4, cpu / 4, true, true);
+      SetWork(cpu - cpu / 4, cpu / 4, true, true, 0, NextRamPlan());
       OnOff(50, 50, 50, 50, dur);
       break;
     }
