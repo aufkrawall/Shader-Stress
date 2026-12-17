@@ -90,6 +90,8 @@ Regression coverage and diagnosability are first-class deliverables, not optiona
 - Unit tests live in the binary (`--self-test`, `src/app/SelfTest.cpp`) and in `tests/run_tests.py`; extend them rather than adding ad-hoc scripts.
 - If additional regression coverage or diagnostics are deliberately not added for a non-trivial behavioral change, state the reason.
 - Do not add sleeps or timing assumptions to tests!
+- Never wait for a command by polling its output for an expected text (`until grep ...; sleep`): a wrong pattern keeps waiting long after the command is done (happened 2026-12-17: 2 minutes of tests, 7 minutes of waiting). Wait for the process itself: run it in the foreground with a timeout, or in the background and continue on its completion notice. Reference times on the 5700X: full build about 5 minutes, one target 30-40 s, all tests with `--stress --sanitize` about 2 minutes; if something takes much longer, look at it instead of waiting on.
+- While iterating, build one target and run only the affected tests (`python tests/run_tests.py --only <name part>`); run the full build and the full suite once, before committing.
 - Check whether touched/new code has sufficient unit coverage, and add new test units accordingly!
 
 ## Debugging and logging

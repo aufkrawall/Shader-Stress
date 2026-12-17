@@ -20,6 +20,7 @@ import platform
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from unittest import mock
 import contextlib
@@ -1193,9 +1194,36 @@ def run_sanitized_suite(b, label):
 # Main
 # ---------------------------------------------------------------------------
 
+def run_group(tests, binary, timings):
+    for fn in tests:
+        start = time.monotonic()
+        try:
+            fn(binary)
+        except Exception as e:
+            check(False, fn.__name__, repr(e))
+        timings.append((time.monotonic() - start, fn.__name__))
+
+
+def finish(started, timings):
+    """Result, total time and the slowest tests (where the time goes)."""
+    slowest = ", ".join(f"{n} {t:.0f} s" for t, n in sorted(timings, reverse=True)[:5] if t >= 1)
+    if slowest:
+        print(f"\nSlowest: {slowest}")
+    print(f"\n{'=' * 50}\nPassed: {PASS} / {PASS + FAIL} in {time.monotonic() - started:.0f} s\n{'=' * 50}")
+    return 0 if FAIL == 0 else 1
+
+
 def main():
     global PASS, FAIL
     args = sys.argv[1:]
+    started, timings = time.monotonic(), []
+    only = None
+    if "--only" in args:
+        i = args.index("--only")
+        only = args[i + 1].lower() if i + 1 < len(args) else ""
+        if not only or only.startswith("--"):
+            print("ERROR: --only needs a part of a test function name")
+            return 1
     binary = None
     if "--bin" in args:
         i = args.index("--bin")
@@ -1209,21 +1237,20 @@ def main():
         return 1
     run_stress = "--stress" in args
     print(f"Binary: {binary}")
+    if only:  # quick check while working; never replaces the full run before a commit
+        picked = [fn for fn in LIGHTWEIGHT_TESTS + STRESS_TESTS if only in fn.__name__.lower()]
+        if not picked:
+            print(f"ERROR: no test function name contains '{only}'")
+            return 1
+        run_group(picked, binary, timings)
+        return finish(started, timings)
 
     print(f"\n--- Lightweight tests ---")
-    for fn in LIGHTWEIGHT_TESTS:
-        try:
-            fn(binary)
-        except Exception as e:
-            check(False, fn.__name__, repr(e))
+    run_group(LIGHTWEIGHT_TESTS, binary, timings)
 
     if run_stress:
         print(f"\n--- Smoke runs (low thread count, seconds) ---")
-        for fn in STRESS_TESTS:
-            try:
-                fn(binary)
-            except Exception as e:
-                check(False, fn.__name__, repr(e))
+        run_group(STRESS_TESTS, binary, timings)
         print(f"\n--- Golden checksums ---")
         if "--record-golden" in args:
             record_golden_values(binary)
@@ -1244,13 +1271,13 @@ def main():
     if "--sanitize" in args:
         print(f"\n--- Sanitizer builds ---")
         for mode, label in (("undefined", "UBSan"), ("address", "ASan")):
+            start = time.monotonic()
             san = build_with_sanitizer(mode)
             if san:
                 run_sanitized_suite(san, label)
+            timings.append((time.monotonic() - start, f"{label} build + run"))
 
-    total = PASS + FAIL
-    print(f"\n{'=' * 50}\nPassed: {PASS} / {total}\n{'=' * 50}")
-    return 0 if FAIL == 0 else 1
+    return finish(started, timings)
 
 
 if __name__ == "__main__":
