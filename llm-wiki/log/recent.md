@@ -1,5 +1,22 @@
 # Recent Changes Log
 
+## 2026-12-18 — Review of the detection upgrade: 13 findings checked
+
+- Trigger: user-pasted review by another agent. Confirmed and fixed: handoff ring published before
+  its assignment and frames that could stop, journal read without its lock, shared crash text and
+  file handle, journal never refreshed in constant loads, POSIX crash of a second worker, stall
+  state kept across GUI runs, extra sweep visit, `SetHandoffWork` with < 2 slots, hot-drop context
+  during the all-core part, POPCNT, closing the window behind the crash message, wizard without
+  `simd-mix`, stale texts. Details: verification.md, opt-audit.md.
+- Not as claimed: on Windows a live journal could not be read by a second instance (the owner holds
+  DELETE access, `ifstream` does not share it), so only two starts after a crash could race there;
+  `set_terminate` is not needed on POSIX. The crash message stays without an owner window: owning it
+  from another thread ties it to a GUI thread that may hang. Shutdown waits for it instead.
+- Found on the way: crash text never reached a redirected stderr on Windows.
+- Checked on Linux in WSL2: self-test, 10 double crashes, 5 x 8 simultaneous starts after a kill.
+  With the wakeup removed the new ring test hangs. The POSIX double-crash loss was not reproduced
+  (reports take microseconds); the closed-window path has no automated test (needs GUI clicks).
+
 ## 2026-12-17 — Detection upgrade (branch `detection-improvements`)
 
 - Trigger: user asked whether Dynamic mode would catch systems that crash in UE5 games, then for

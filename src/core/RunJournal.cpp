@@ -5,23 +5,39 @@
 #ifndef PLATFORM_WINDOWS
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 #endif
 
 namespace {
 constexpr const char *kJournalFile = "ShaderStress-running.txt";
 constexpr const char *kMagic = "ShaderStress run in progress";
 
-std::mutex s_mtx;                // guards everything below
+std::mutex s_mtx; // guards everything below, except where the crash path reads
 std::wstring s_context;
-char s_crashContext[256] = "no run";
 uint64_t s_startTick = 0;
+uint64_t s_writtenTick = 0, s_writtenErrors = 0; // last entry
 bool s_active = false;
 std::wstring s_notice;
+// The crash path reads the text without a lock while other threads still run:
+// a new text goes to the other buffer before the index moves.
+char s_crashContext[2][256] = {"no run", ""};
+std::atomic<int> s_crashContextAt{0};
+// Whoever takes the handle out (exchange) ends the journal: the end of the run
+// or the crash path, never both.
 #ifdef PLATFORM_WINDOWS
-HANDLE s_file = INVALID_HANDLE_VALUE;
+using JournalFile = HANDLE;
+const JournalFile kNoFile = INVALID_HANDLE_VALUE;
 #else
-int s_file = -1;
+using JournalFile = int;
+constexpr JournalFile kNoFile = -1;
 #endif
+std::atomic<JournalFile> s_file{kNoFile};
+
+void SetCrashContext(const std::string &text) { // caller holds s_mtx
+  const int next = 1 - s_crashContextAt.load(std::memory_order_relaxed);
+  snprintf(s_crashContext[next], sizeof(s_crashContext[next]), "%s", text.c_str());
+  s_crashContextAt.store(next, std::memory_order_release);
+}
 
 uint64_t NowEpoch() {
   return (uint64_t)std::chrono::duration_cast<std::chrono::seconds>(
@@ -44,49 +60,74 @@ uint64_t BootEpoch() {
 #endif
 }
 
-// Opens (creates) the journal for this process alone; false if another running
-// instance holds it or the folder is not writable.
-bool OpenLocked() {
+// Opens the journal for this process alone; false if another running instance
+// holds it or the folder is not writable. `create` false: only an existing file.
+bool OpenLocked(bool create) {
 #ifdef PLATFORM_WINDOWS
-  s_file = CreateFileA(kJournalFile, GENERIC_WRITE | DELETE, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
+  s_file = CreateFileA(kJournalFile, GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_READ, nullptr,
+                       create ? OPEN_ALWAYS : OPEN_EXISTING,
                        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
-  return s_file != INVALID_HANDLE_VALUE;
+  return s_file != kNoFile;
 #else
-  s_file = open(kJournalFile, O_RDWR | O_CREAT, 0644);
-  if (s_file >= 0 && flock(s_file, LOCK_EX | LOCK_NB) != 0) {
-    close(s_file);
-    s_file = -1;
+  for (;;) {
+    const int fd = open(kJournalFile, O_RDWR | (create ? O_CREAT : 0), 0644);
+    if (fd < 0) return false;
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+      close(fd);
+      return false;
+    }
+    // The previous owner may have deleted the file between open and lock: the
+    // lock then belongs to a file without a name. Look again.
+    struct stat mine{}, named{};
+    if (fstat(fd, &mine) == 0 && stat(kJournalFile, &named) == 0 && mine.st_ino == named.st_ino &&
+        mine.st_dev == named.st_dev) {
+      s_file = fd;
+      return true;
+    }
+    close(fd);
   }
-  return s_file >= 0;
 #endif
 }
 
 void WriteRecord(const std::string &text) {
+  const JournalFile file = s_file;
+  if (file == kNoFile) return;
 #ifdef PLATFORM_WINDOWS
-  if (s_file == INVALID_HANDLE_VALUE) return;
   OVERLAPPED at{}; // offset 0
   DWORD done = 0;
-  if (WriteFile(s_file, text.data(), (DWORD)text.size(), &done, &at)) FlushFileBuffers(s_file);
+  if (WriteFile(file, text.data(), (DWORD)text.size(), &done, &at)) FlushFileBuffers(file);
 #else
-  if (s_file < 0) return;
-  if (pwrite(s_file, text.data(), text.size(), 0) == (ssize_t)text.size()) fsync(s_file);
+  if (pwrite(file, text.data(), text.size(), 0) == (ssize_t)text.size()) fsync(file);
 #endif
 }
 
-// Deletes the file through the open handle (the lock never has a gap).
-void DeleteOpenFile() {
+std::string ReadRecord() {
+  std::string text(JOURNAL_BYTES, '\0');
 #ifdef PLATFORM_WINDOWS
-  if (s_file == INVALID_HANDLE_VALUE) return;
+  OVERLAPPED at{};
+  DWORD done = 0;
+  if (!ReadFile(s_file, text.data(), (DWORD)text.size(), &done, &at)) done = 0;
+  text.resize(done);
+#else
+  text.resize((size_t)std::max<ssize_t>(0, pread(s_file, text.data(), text.size(), 0)));
+#endif
+  return text;
+}
+
+// Deletes the file through the open handle (the lock never has a gap). The
+// crash path keeps the handle open: another thread may be writing to it, and the
+// system closes it in a moment.
+void DeleteOpenFile(bool crash = false) {
+  const JournalFile file = s_file.exchange(kNoFile);
+  if (file == kNoFile) return;
+#ifdef PLATFORM_WINDOWS
   FILE_DISPOSITION_INFO gone{};
   gone.DeleteFile = TRUE;
-  SetFileInformationByHandle(s_file, FileDispositionInfo, &gone, sizeof(gone));
-  CloseHandle(s_file);
-  s_file = INVALID_HANDLE_VALUE;
+  SetFileInformationByHandle(file, FileDispositionInfo, &gone, sizeof(gone));
+  if (!crash) CloseHandle(file);
 #else
-  if (s_file < 0) return;
   unlink(kJournalFile);
-  close(s_file);
-  s_file = -1;
+  if (!crash) close(file);
 #endif
 }
 
@@ -98,6 +139,8 @@ void WriteCurrent() { // caller holds s_mtx
   r.errors = g_App.errors.load();
   r.epochSec = NowEpoch();
   WriteRecord(FormatJournal(r));
+  s_writtenTick = GetTick();
+  s_writtenErrors = r.errors;
 }
 } // namespace
 
@@ -163,14 +206,10 @@ std::wstring DescribeUnfinishedRun(const JournalRecord &r, uint64_t bootEpochSec
 void JournalCheckPreviousRun() {
   std::lock_guard<std::mutex> lk(s_mtx);
   if (s_active) return;
-  std::ifstream probe(kJournalFile, std::ios::binary);
-  if (!probe.is_open()) return; // the normal case: nothing left behind
-  std::string text(JOURNAL_BYTES, '\0');
-  probe.read(text.data(), (std::streamsize)text.size());
-  text.resize((size_t)std::max<std::streamsize>(0, probe.gcount()));
-  probe.close();
-  if (!OpenLocked()) return; // another instance is running
-  const auto record = ParseJournal(text);
+  // Lock first, then read: a record read without the lock may belong to a run
+  // that ends normally right now, or be reported by another starting instance.
+  if (!OpenLocked(false)) return; // nothing left behind (normal), or another instance is running
+  const auto record = ParseJournal(ReadRecord());
   DeleteOpenFile();
   if (!record) return;
   s_notice = DescribeUnfinishedRun(*record, BootEpoch());
@@ -190,10 +229,10 @@ void JournalBegin() {
     std::lock_guard<std::mutex> lk(s_mtx);
     s_notice.clear();
     s_startTick = GetTick();
-    if (!s_active) opened = OpenLocked();
+    if (!s_active) opened = OpenLocked(true);
     s_active = true;
     s_context = GetModeName(g_App.mode.load());
-    snprintf(s_crashContext, sizeof(s_crashContext), "%s", ToNarrow(s_context).c_str());
+    SetCrashContext(ToNarrow(s_context));
     WriteCurrent();
   }
   if (!opened)
@@ -206,14 +245,23 @@ void JournalEnd() {
   if (!s_active) return;
   s_active = false;
   s_context.clear();
-  snprintf(s_crashContext, sizeof(s_crashContext), "no run");
+  SetCrashContext("no run");
   DeleteOpenFile();
+}
+
+bool JournalDue(uint64_t sinceMs, uint64_t errors, uint64_t written) {
+  return sinceMs >= (errors != written ? 1000u : 10000u);
+}
+
+void JournalRefresh() {
+  std::lock_guard<std::mutex> lk(s_mtx);
+  if (s_active && JournalDue(GetTick() - s_writtenTick, g_App.errors.load(), s_writtenErrors)) WriteCurrent();
 }
 
 void RunContextSet(const std::wstring &detail) {
   std::lock_guard<std::mutex> lk(s_mtx);
   s_context = GetModeName(g_App.mode.load()) + (detail.empty() ? L"" : L", " + detail);
-  snprintf(s_crashContext, sizeof(s_crashContext), "%s", ToNarrow(s_context).c_str());
+  SetCrashContext(ToNarrow(s_context));
   WriteCurrent();
 }
 
@@ -222,10 +270,6 @@ std::wstring RunContextText() {
   return s_context;
 }
 
-const char *RunContextForCrash() { return s_crashContext; }
+const char *RunContextForCrash() { return s_crashContext[s_crashContextAt.load(std::memory_order_acquire)]; }
 
-void JournalDropForCrash() {
-  // No lock: the crashed thread may hold it. The handle is only closed here or
-  // by the run's end, and the process is about to exit.
-  DeleteOpenFile();
-}
+void JournalDropForCrash() { DeleteOpenFile(true); } // no lock: the crashed thread may hold it

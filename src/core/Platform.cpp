@@ -15,6 +15,7 @@
 
 #ifdef PLATFORM_WINDOWS
 #include <dbghelp.h>
+#include <io.h>
 #include <powerbase.h>
 #include <timeapi.h>
 // Power request handle — creation/teardown at startup/shutdown
@@ -112,10 +113,25 @@ wchar_t s_cleanupFileW[MAX_PATH * 2] = {};
 #else
 char s_cleanupFileA[4096] = {};
 #endif
-std::atomic<bool> s_crashing{false};
+std::atomic<uint64_t> s_crashReporter{0}; // thread that writes the crash report, 0 = none
 #ifdef PLATFORM_WINDOWS
 constexpr UINT kCrashExitCode = 6; // CliExitCode::Crashed
+uint64_t ThisThread() { return GetCurrentThreadId(); }
+[[noreturn]] void ParkForever() { for (;;) Sleep(INFINITE); }
+#else
+uint64_t ThisThread() { return (uint64_t)(uintptr_t)pthread_self(); }
+[[noreturn]] void ParkForever() { for (;;) pause(); }
 #endif
+
+// On unstable hardware several workers crash within moments. Ending the process
+// for the second one would cut off the report of the first, so it waits here.
+// True: this thread reports. False: it crashed again while reporting.
+bool ClaimCrashReport() {
+  uint64_t reporter = 0;
+  if (s_crashReporter.compare_exchange_strong(reporter, ThisThread())) return true;
+  if (reporter != ThisThread()) ParkForever();
+  return false;
+}
 
 // Formats the crashing thread's job context into `buf`.
 int FormatJobContext(char *buf, size_t cap) {
@@ -139,6 +155,13 @@ int FormatJobContext(char *buf, size_t cap) {
 }
 } // namespace
 
+bool CrashReportActive() { return s_crashReporter.load() != 0; }
+
+void WaitForCrashReport() {
+  const uint64_t reporter = s_crashReporter.load();
+  if (reporter && reporter != ThisThread()) ParkForever();
+}
+
 void SetCrashCleanupFile(const std::wstring &path) {
 #ifdef PLATFORM_WINDOWS
   size_t n = std::min(path.size(), (size_t)(MAX_PATH * 2 - 1));
@@ -153,15 +176,7 @@ void SetCrashCleanupFile(const std::wstring &path) {
 
 #ifdef PLATFORM_WINDOWS
 static LONG WINAPI CrashFilter(EXCEPTION_POINTERS *ep) {
-  static std::atomic<DWORD> reporter{0};
-  if (s_crashing.exchange(true)) {
-    // On unstable hardware several workers crash within moments. Ending the
-    // process here would cut off the report of the first one, so wait for it;
-    // only a crash inside the reporting itself ends the process at once.
-    if (reporter.load() != GetCurrentThreadId()) Sleep(INFINITE);
-    TerminateProcess(GetCurrentProcess(), kCrashExitCode);
-  }
-  reporter = GetCurrentThreadId();
+  if (!ClaimCrashReport()) TerminateProcess(GetCurrentProcess(), kCrashExitCode);
   SYSTEMTIME st;
   GetLocalTime(&st);
   const JobContext &ctx = CurrentJob();
@@ -205,7 +220,9 @@ static LONG WINAPI CrashFilter(EXCEPTION_POINTERS *ep) {
     WriteFile(hInfo, info, (DWORD)n, &w, nullptr);
     CloseHandle(hInfo);
   }
-  HANDLE hErr = GetStdHandle(STD_ERROR_HANDLE);
+  // The handle behind stderr, not GetStdHandle: binding a redirected stderr
+  // (PrepareWindowsCliEnvironment) closed that one, and the text got lost.
+  HANDLE hErr = reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(stderr)));
   if (hErr && hErr != INVALID_HANDLE_VALUE) {
     DWORD w = 0;
     WriteFile(hErr, "\n[CRASH]\n", 9, &w, nullptr);
@@ -263,7 +280,7 @@ void InstallCrashHandlers() {
 }
 #else
 static void CrashSignalHandler(int sig) {
-  if (s_crashing.exchange(true)) _exit(128 + sig);
+  if (!ClaimCrashReport()) _exit(128 + sig);
   const char *name = "UNKNOWN";
   switch (sig) {
   case SIGSEGV: name = "SIGSEGV"; break;
@@ -292,7 +309,10 @@ void InstallCrashHandlers() {
   std::memset(&sa, 0, sizeof(sa));
   sa.sa_handler = CrashSignalHandler;
   sigemptyset(&sa.sa_mask);
-  sa.sa_flags = SA_RESETHAND;
+  // No SA_RESETHAND: it resets the signal for the whole process, so a second
+  // worker would end it in the middle of the first one's report. The signal is
+  // blocked while its handler runs: the same fault in there still ends it.
+  sa.sa_flags = 0;
   sigaction(SIGSEGV, &sa, nullptr);
   sigaction(SIGFPE, &sa, nullptr);
   sigaction(SIGBUS, &sa, nullptr);

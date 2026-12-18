@@ -137,10 +137,11 @@ uint64_t GoldenInterval(int mode, int activeComputeWorkers, int type) {
 
 namespace {
 
-// --test-fault: one fault in the first compute job that finishes.
+// --test-fault: one fault in the first compute job that finishes. The crash hits
+// every worker, as on an unstable system: the first report must stay complete.
 void InjectTestFault(uint64_t &result) {
   static std::atomic<bool> done{false};
-  if (done.exchange(true)) return;
+  if (done.exchange(true) && g_RunOpts.testFault != TestFault::Crash) return;
   g_App.Log(L"Test fault injected (--test-fault)");
   switch (g_RunOpts.testFault) {
   case TestFault::Crash: *reinterpret_cast<volatile int *>((uintptr_t)0x10) = 1; break;

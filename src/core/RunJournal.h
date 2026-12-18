@@ -34,6 +34,12 @@ std::wstring PreviousRunNotice();
 // Run start / end (idempotent). Between them every RunContextSet is on disk.
 void JournalBegin();
 void JournalEnd();
+// Watchdog, several times per second: keeps time and error count of the entry
+// current in loads that never change (steady, benchmark, long core visits).
+void JournalRefresh();
+// True when an entry written `sinceMs` ago is too old: after 10 s, after one
+// second when `errors` differs from the `written` count. Pure (unit tested).
+bool JournalDue(uint64_t sinceMs, uint64_t errors, uint64_t written);
 
 // The current load in words. `detail` (phase, core) is prefixed with the mode.
 void RunContextSet(const std::wstring &detail);

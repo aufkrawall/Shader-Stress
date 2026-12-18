@@ -42,6 +42,9 @@ void TestJournal(SelfCheckFn check) {
             killed.find(L"the program ended") != std::wstring::npos &&
             unknown.find(L"the program ended") != std::wstring::npos,
         "journal: notice tells a restart of the computer from a closed program", ToNarrow(reboot));
+  // Regression: loads that never change kept their first entry (0 s, 0 errors).
+  Check(!JournalDue(9999, 3, 3) && JournalDue(10000, 3, 3) && !JournalDue(999, 4, 3) && JournalDue(1000, 4, 3),
+        "journal: an unchanged load is written every 10 s, a new error within about a second");
 }
 
 void TestStallDetector(SelfCheckFn check) {
@@ -62,6 +65,13 @@ void TestStallDetector(SelfCheckFn check) {
   Check(d.Observe(1, true, 20) == StallEvent::None && d.Observe(0, true, 21) == StallEvent::Recovered &&
             d.Observe(0, true, 21) == StallEvent::None,
         "stall: workers are tracked separately and a continued one is told");
+  // A worker that still hangs in the next run of the GUI counts there as well.
+  for (int i = 0; i < 5; ++i) d.Observe(2, true, 7);
+  const bool silent = d.Observe(2, true, 7) == StallEvent::None;
+  d.Reset();
+  int reports = 0;
+  for (int i = 0; i < 4; ++i) reports += d.Observe(2, true, 7) == StallEvent::Stalled;
+  Check(silent && reports == 1, "stall: a new run reports a hanging worker again", std::to_string(reports));
 
   // The progress counter is what the kernels' stop checks advance.
   const JobContext saved = CurrentJob();
@@ -119,6 +129,7 @@ void TestSimdMix(SelfCheckFn check) {
         "simd-mix: floats stay finite and keep their energy", std::to_string(drift));
   // One flipped bit must reach the checksum: every bit of the integer half, and
   // all but the lowest mantissa bits of the floats (those can be rounded away).
+  const uint64_t unflipped = SimdMixKernel(9, 40, nullptr);
   int lost = 0, flips = 0;
   std::string where;
   for (size_t word = 5; word < SYNTH_BUF_DOUBLES; word += 2113)
@@ -129,7 +140,7 @@ void TestSimdMix(SelfCheckFn check) {
       f.flipXor = 1ull << bit;
       f.flipPass = 2;
       ++flips;
-      if (SimdMixKernel(9, 40, &f) == SimdMixKernel(9, 40, nullptr)) {
+      if (SimdMixKernel(9, 40, &f) == unflipped) {
         ++lost;
         where = std::to_string(word) + " bit " + std::to_string(bit);
       }

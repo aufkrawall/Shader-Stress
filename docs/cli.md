@@ -92,7 +92,7 @@ The wizard is intentionally limited to interactive terminal sessions.
 
 - Decode-only runs default to 15 seconds and report fixed corpus checks and worker-seconds spent on corpus generation, staging, decode and verification. On Windows, the package-power average uses sensor samples that end at least two seconds into the run. Start the CLI as administrator for access to the sensor.
 - Runtime logs are written to `ShaderStress.log` in the current working directory.
-- While a run is active, `ShaderStress-running.txt` (512 bytes, same folder) records the current load. If it is still there at the next start, the last run was never stopped (freeze, restart, killed program): this is printed once, and the log of that run is kept as `ShaderStress-previous.log`.
+- While a run is active, `ShaderStress-running.txt` (512 bytes, same folder) records the current load, the time into the run and the error count (at least every 10 seconds). If it is still there at the next start, the last run was never stopped (freeze, restart, killed program): this is printed once, and the log of that run is kept as `ShaderStress-previous.log`.
 - Interactive terminal sessions show a live ANSI dashboard unless `--quiet` is used.
 - Non-interactive output remains plain text and ends with final summary lines.
 - Benchmark runs print the final benchmark hash when available, the online score (all finished jobs over the scored window, jobs/s), the average CPU package power and efficiency (jobs/s per W; power needs admin rights and the sensor) and write `ShaderStress-result.json` (work proof for the planned online leaderboard; no user or host names) to the working directory. Power windows write no result file.

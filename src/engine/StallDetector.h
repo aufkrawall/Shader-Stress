@@ -1,9 +1,10 @@
 // StallDetector.h - Finds workers that stopped making progress.
 //
-// Compute, decompression and handoff jobs poll StopRequested() many times per
-// second and count every poll in Worker::beats. A job whose loop bound or list
-// link was corrupted by a hardware fault can run forever without another poll;
-// nothing compares its result then, and nothing can stop the thread.
+// Compute and decompression jobs poll StopRequested() many times per second and
+// count every poll in Worker::beats. A job whose loop bound or list link was
+// corrupted by a hardware fault can run forever without another poll; nothing
+// compares its result then, and nothing can stop the thread. Roles that may wait
+// (RAM, I/O, and handoff members without a packet) are not judged.
 //
 // Counted in watchdog checks and not in clock time, so a suspended computer or
 // a debugger break never looks like a stalled worker.
@@ -30,7 +31,7 @@ public:
     s.stalled = true;
     return StallEvent::Stalled;
   }
-  void Reset() { state_.clear(); }
+  void Reset() { state_.clear(); } // new run: its errors start at zero, so a hang counts again
 
 private:
   struct State {

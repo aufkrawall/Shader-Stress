@@ -23,6 +23,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 import contextlib
 import io
@@ -289,6 +290,10 @@ def test_invariant_event_driven_scheduler(b):
     check(publish.index("SetHandoffRing(") < publish.index("g_App.assignment = a.Pack()") and
           sched.count("SetHandoffRing(") == 1 and "HandoffRingFor(gen)" in worker,
           "a frame window's packets are published with its assignment, not before it")
+    dog = _read("src/engine/Watchdog.cpp")
+    reset = dog[dog.index("g_App.resetTimer.exchange(false)"):dog.index("currentRunning && !lastRunning")]
+    check("stalls.Reset()" in reset and "JournalRefresh();" in dog,
+          "every run starts with fresh stall counts; the watchdog keeps the run record current")
 
 
 def test_invariant_aux_roles_on_pinned_workers(b):
@@ -935,6 +940,7 @@ def test_smoke_injected_faults(b):
           out + err + log[-1500:])
     for old in glob.glob(os.path.join(WORK_DIR, "Crash_*")):
         shutil.rmtree(old, ignore_errors=True)
+    # Both workers crash: the second one must not cut off the report of the first.
     ret, out, err = run(b, base + ["--test-fault", "crash", "--isa", "scalar"])
     reports = glob.glob(os.path.join(WORK_DIR, "Crash_*", "crash_info.txt"))
     info = Path(reports[0]).read_text(encoding="utf-8", errors="replace") if reports else err
@@ -943,8 +949,32 @@ def test_smoke_injected_faults(b):
           "--isa scalar" in info and dump_ok,
           "a crashed worker leaves a report with load, CPU, job and what it means",
           f"exit {ret}: " + out + err + info)
+    check(err.count("[CRASH]") == 1 and len(reports) == (1 if IS_WINDOWS else 0) and "Results" not in out,
+          "workers crashing together leave one report; the normal end does not overtake it", out + err)
     journal = Path(WORK_DIR, "ShaderStress-running.txt")
     check(not journal.exists(), "stopped and crashed runs leave no unfinished-run record")
+
+
+def _read_journal(path):
+    """Content of a live journal. On Windows its owner may delete it, so the
+    reader has to share that right; Python's open() does not."""
+    if not IS_WINDOWS:
+        return path.read_bytes().decode(errors="replace") if path.exists() else ""
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateFileW.restype = wintypes.HANDLE
+    k.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                              wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    k.ReadFile.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    h = k.CreateFileW(str(path), 0x80000000, 7, None, 3, 0, None)  # read; share all; existing
+    if h in (None, ctypes.c_void_p(-1).value):
+        return ""
+    buf, done = ctypes.create_string_buffer(512), wintypes.DWORD()
+    k.ReadFile(h, buf, 512, ctypes.byref(done), None)
+    k.CloseHandle(h)
+    return buf.raw[:done.value].decode(errors="replace")
 
 
 def test_smoke_unfinished_run(b):
@@ -952,20 +982,33 @@ def test_smoke_unfinished_run(b):
     exe = os.path.join(os.path.dirname(b), "ShaderStress.exe") if IS_WINDOWS else b
     journal = Path(WORK_DIR, "ShaderStress-running.txt")
     env = dict(os.environ, SHADERSTRESS_CLI_LAUNCHER="1")
-    p = subprocess.Popen([exe, "--mode", "steady", "--duration", "30", "--no-ram", "--no-io", "--isa", "scalar"] +
+    # The run ends by itself after 30 s, which bounds the wait. The injected error
+    # has to reach the record although the load never changes in this mode.
+    p = subprocess.Popen([exe, "--mode", "steady", "--duration", "30", "--no-ram", "--no-io", "--isa", "scalar",
+                          "--test-fault", "wrong"] +
                          LIGHT, cwd=WORK_DIR, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    record = ""
     try:
-        while p.poll() is None and not journal.exists():  # readiness signal: the record itself
+        while p.poll() is None and "\nerrors=1\n" not in record:  # readiness signal: the record itself
             time.sleep(0.05)
+            record = _read_journal(journal)
         _, other, _ = run(b, ["--repro", "1", "1", "--isa", "scalar"])
     finally:
         p.kill()
         p.wait()
+    check("\nerrors=1\n" in record, "the record of a constant load follows the error count", record)
     check("never stopped" not in other, "a running instance is not mistaken for an unfinished run", other)
     ret, out, _ = run(b, ["--repro", "1", "1", "--isa", "scalar"])
     check(ret == 0 and "last run was never stopped: the program ended" in out and "during: Steady" in out and
+          "(errors by then: 1)" in out and
           not journal.exists() and Path(WORK_DIR, "ShaderStress-previous.log").exists(),
           "a killed run is reported once at the next start and its log is kept", out)
+    journal.write_bytes(record.encode())  # left behind again, several instances started at the same moment
+    with ThreadPoolExecutor(4) as pool:
+        outs = list(pool.map(lambda _: run(b, ["--repro", "1", "1", "--isa", "scalar"]), range(4)))
+    told = sum("last run was never stopped" in out for _, out, _ in outs)
+    check(told == 1 and not journal.exists() and all(ret == 0 for ret, _, _ in outs),
+          "only one of several simultaneous starts reports an unfinished run", f"{told} reports")
 
 
 def test_smoke_no_ram_no_io(b):

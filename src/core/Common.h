@@ -567,6 +567,11 @@ void SetFpuFlushMode();
 // Installs process-wide crash handlers (unhandled exceptions / fatal signals)
 // that log the faulting thread's job context and write a crash report.
 void InstallCrashHandlers();
+// A crashed thread is writing its report (GUI: its message is open) and ends
+// the process afterwards. WaitForCrashReport returns at once if there is none;
+// otherwise it waits for that end, so a normal shutdown cannot overtake it.
+bool CrashReportActive();
+void WaitForCrashReport();
 // Path of the I/O stress temp file (for crash-time cleanup); empty if none.
 void SetCrashCleanupFile(const std::wstring &path);
 

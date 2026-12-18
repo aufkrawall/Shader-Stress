@@ -50,7 +50,8 @@ static void CheckStalledWorkers(StallDetector &stalls) {
   for (size_t i = 0; i < g_Workers.size(); ++i) {
     const Worker &w = *g_Workers[i];
     const WorkerRole role = RoleOf((int)i, a);
-    // RAM and I/O workers may wait for the system (page locking, the drive).
+    // RAM and I/O workers may wait for the system (page locking, the drive),
+    // handoff members for a packet.
     const bool expected = !a.paused && (role == WorkerRole::Compute || role == WorkerRole::Decompress);
     const StallEvent e = stalls.Observe(i, expected, w.beats.load(std::memory_order_relaxed));
     if (e == StallEvent::None) continue;
@@ -189,6 +190,7 @@ void Watchdog() {
       for (int i = 0; i < 3; ++i)
         g_App.benchRates[i] = 0;
       rate.Reset(now, g_App.shaders);
+      stalls.Reset();
       lastHealthLogTick = now;
     }
 
@@ -207,6 +209,7 @@ void Watchdog() {
 
     if (currentRunning) {
       CheckStalledWorkers(stalls);
+      JournalRefresh();
       if (g_App.elapsed == 0 && runStart == 0) runStart = now;
       g_App.elapsed = (now - runStart) / 1000;
 

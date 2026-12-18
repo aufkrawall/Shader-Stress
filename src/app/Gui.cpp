@@ -444,7 +444,9 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
       auto ResetState = ResetRunState;
 
       if (clickedStart) {
-        if (!g_App.running && WorkersStuck()) {
+        if (CrashReportActive()) {
+          // The crash message is open; the program ends with it.
+        } else if (!g_App.running && WorkersStuck()) {
           MessageBoxW(h, L"A worker thread of the last run never stopped: its job loops forever, which "
                          L"points to an unstable CPU or RAM.\n\nRestart ShaderStress to run another test.",
                       L"ShaderStress", MB_OK | MB_ICONWARNING);

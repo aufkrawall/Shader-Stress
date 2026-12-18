@@ -141,6 +141,7 @@ void InitializeRuntime(bool quiet) {
 }
 
 void CleanupWorkers() {
+  WaitForCrashReport(); // e.g. the window was closed while the crash message is open
   g_App.quit = true;
   g_App.running = false;
   g_DynThread.reset();
