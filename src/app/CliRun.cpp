@@ -3,6 +3,7 @@
 #include "app/Cli.h"
 #include "engine/BenchProof.h"
 #include "engine/Scheduler.h"
+#include "engine/StoragePrep.h"
 #include "core/RunJournal.h"
 #include "core/Topology.h"
 #include "core/WheaMonitor.h"
@@ -280,7 +281,9 @@ static std::vector<std::string> BuildDashboardLines() {
                                : GetResolvedISAName(g_App.selectedWorkload.load());
   L.push_back("Mode: " + ToNarrow(GetModeName(mode)) + " | ISA: " + ToNarrow(isa) + " | Threads: " +
               std::to_string(g_Workers.size()) + " (" + ToNarrow(TopologySummary()) + ")");
-  std::string perf = "Time: " + ToNarrow(FmtTime(g_App.elapsed.load())) + " | Jobs: " +
+  const bool preparing = mode == MODE_STORAGE && GlobalStoragePrep().Waiting();
+  std::string perf = "Time: " + ToNarrow(FmtTime(g_App.elapsed.load())) +
+                     (preparing ? " (writing the test files first)" : "") + " | Jobs: " +
                      ToNarrow(FmtNum(g_App.shaders.load())) + " | Rate: " +
                      ToNarrow(FmtNum(g_App.currentRate.load())) + " jobs/s";
   std::wstring power = FormatPowerReadout(SampleCpuPower());

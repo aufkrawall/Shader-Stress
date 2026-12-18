@@ -3,6 +3,7 @@
 #include "engine/AuxStress.h"
 #include "engine/BenchProof.h"
 #include "engine/Scheduler.h"
+#include "engine/StoragePrep.h"
 #include "core/RunJournal.h"
 #include "core/Topology.h"
 #include "core/WheaMonitor.h"
@@ -295,6 +296,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         activeISA + L"\nJobs Done: " + FmtNum(g_App.shaders) +
         L"\n\n--- Performance ---\nRate (Jobs/s): " + FmtNum(g_App.currentRate) +
         L"\nTime: " + FmtTime(g_App.elapsed);
+    if (g_App.running && g_App.mode == MODE_STORAGE && GlobalStoragePrep().Waiting())
+      part1 += L" (writing the test files first)";
     std::wstring power = FormatPowerReadout(SampleCpuPower());
     if (!power.empty()) part1 += L"\nCPU Package Power: " + power;
 

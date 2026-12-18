@@ -8,6 +8,7 @@
 #include "engine/RateMeter.h"
 #include "engine/Scheduler.h"
 #include "engine/StallDetector.h"
+#include "engine/StoragePrep.h"
 #include "engine/Verification.h"
 #include "workloads/Workloads.h"
 using namespace std::chrono_literals;
@@ -211,6 +212,14 @@ void Watchdog() {
       CheckStalledWorkers(stalls);
       JournalRefresh();
       if (g_App.elapsed == 0 && runStart == 0) runStart = now;
+      if (g_App.mode == MODE_STORAGE) {
+        const StorageStart start = GlobalStoragePrep().Check(StallChecks());
+        if (start == StorageStart::Starts)
+          g_App.Log(L"Storage test: run time starts now, " + std::to_wstring(GlobalStoragePrep().Ready()) + L"/" +
+                    std::to_wstring(WorkAssignment::Unpack(g_App.assignment.load()).io) +
+                    L" worker(s) have their file ready");
+        if (start != StorageStart::Running) runStart = now;
+      }
       g_App.elapsed = (now - runStart) / 1000;
 
       if (warmingUp) {

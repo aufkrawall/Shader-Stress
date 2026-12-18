@@ -5,6 +5,7 @@
 #include "engine/AuxStress.h"
 #include "engine/IoAssets.h"
 #include "engine/IoBackend.h"
+#include "engine/StoragePrep.h"
 #include "engine/Verification.h"
 #include "workloads/Workloads.h"
 #include <algorithm>
@@ -358,6 +359,31 @@ void TestIoBatchRefill(SelfCheckFn check) {
         "transient " + std::to_string(st.transientMismatches) + ", changed " +
             std::to_string(st.changedMismatches) + ", quarantined " + std::to_string(st.quarantinedChunks));
 }
+
+// Regression: writing the files counted as run time, so a short run on a slow or
+// busy drive ended before it had checked anything.
+void TestStorageStart(SelfCheckFn check) {
+  StoragePrep p;
+  check(p.Check(3) == StorageStart::Running && !p.Waiting(), "storage start: nothing to wait for outside the test", "");
+  p.Begin(2);
+  bool waits = p.Waiting();
+  for (int i = 0; i < 50; ++i) { // slow, but it goes on
+    p.Step();
+    waits &= p.Check(3) == StorageStart::Waiting;
+  }
+  p.FileReady();
+  for (int i = 0; i < 2; ++i) waits &= p.Check(3) == StorageStart::Waiting;
+  check(waits, "storage start: the run time waits for every worker's file", "");
+  p.FileReady();
+  check(p.Check(3) == StorageStart::Starts && !p.Waiting() && p.Check(3) == StorageStart::Running,
+        "storage start: it begins once all files are ready", "");
+  p.Begin(2); // the next run; its drive stops answering after one part
+  p.Step();
+  const bool first = p.Check(3) == StorageStart::Waiting && p.Check(3) == StorageStart::Waiting &&
+                     p.Check(3) == StorageStart::Waiting;
+  check(first && p.Check(3) == StorageStart::Starts && p.Ready() == 0,
+        "storage start: a drive that stopped answering does not hold up the end of the run", "");
+}
 } // namespace
 
 void RunIoSelfTests(SelfCheckFn check) {
@@ -367,4 +393,5 @@ void RunIoSelfTests(SelfCheckFn check) {
   TestIoAssets(check);
   TestIoAssetStreaming(check);
   TestIoBatchRefill(check);
+  TestStorageStart(check);
 }

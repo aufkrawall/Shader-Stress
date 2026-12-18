@@ -8,6 +8,7 @@
 #include "engine/RelayCheck.h"
 #include "workloads/Decompress.h"
 #include "engine/Scheduler.h"
+#include "engine/StoragePrep.h"
 #include "core/Topology.h"
 #include "engine/Verification.h"
 #include "workloads/Workloads.h"
@@ -360,6 +361,12 @@ bool RunStorageOnly(int idx, int count) {
                std::max(1, depth / count + (idx < depth % count)), budget, assetBytes);
   g_App.Log(L"I/O stress worker " + std::to_wstring(idx) + L"/" + std::to_wstring(count) +
             L": " + FmtBytes(bytes) + L" scratch file");
+  // The run time starts when every worker got past this (Watchdog).
+  while (!StopRequested() && !io.Stats().ready && !io.Stats().disabled) {
+    io.Service(true);
+    GlobalStoragePrep().Step();
+  }
+  GlobalStoragePrep().FileReady();
   while (!StopRequested() && !io.Stats().disabled) io.Service(true);
   const bool usable = !io.Stats().disabled;
   io.Shutdown();

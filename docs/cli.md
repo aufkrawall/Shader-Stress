@@ -44,7 +44,7 @@ Windows ships one GUI executable plus a tiny `.com` launcher for the CLI path.
 | Option | Arguments | Applies To | Notes |
 | --- | --- | --- | --- |
 | `--isa` | `auto`, `avx512`, `avx2`, `scalar`, `scalar-sim`, `simd-mix` | run commands, `--repro`, wizard defaults | Benchmark mode defaults to `scalar-sim` when ISA is not specified. `simd-mix` (single precision + integer SIMD) needs AVX2 and has no benchmark. |
-| `--duration` | `<seconds>` | non-benchmark runs | Stops the run after the specified duration. |
+| `--duration` | `<seconds>` | non-benchmark runs | Stops the run after the specified duration. With `--mode storage` the time starts when the test files are written. |
 | `--max-duration` | `<seconds>` | non-benchmark runs | CLI alias for `--duration`. If both are supplied they must match. |
 | `--no-avx512` | none | run and repro commands | Prevents AVX-512 selection and fallback resolution. |
 | `--no-avx2` | none | run and repro commands | Prevents AVX2 selection and fallback resolution. |

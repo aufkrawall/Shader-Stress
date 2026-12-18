@@ -804,9 +804,24 @@ def _smoke(b, name, args, timeout=60):
     return out
 
 
+def _smoke_mixed_io(b, name, args):
+    """Mixed modes write the storage file next to their other work, within the run
+    time. If the drive was too busy to finish it, the run says nothing about
+    reads: repeat it once with far more time (normally costs nothing)."""
+    ret, out, err = run(b, args + LIGHT + ["--isa", "scalar-sim"])
+    log = Path(WORK_DIR, "ShaderStress.log").read_text(encoding="utf-8", errors="replace")
+    if ret == 0 and "pattern file written" not in log and "I/O disabled" not in log:
+        print("  (drive busy: storage file not finished in time, repeating with 30 s)")
+        args = list(args)
+        args[args.index("--duration") + 1] = "30"
+        return _smoke(b, name, args)
+    check(ret == 0 and re.search(r"Errors: 0 \(CPU 0, RAM 0, I/O 0\)", out) is not None, name, out + err)
+    return out
+
+
 def test_smoke_steady(b):
-    out = _smoke(b, "steady 3 s (2 threads, 64 MiB RAM, 16 MiB I/O)",
-                 ["--mode", "steady", "--duration", "3"])
+    out = _smoke_mixed_io(b, "steady 3 s (2 threads, 64 MiB RAM, 16 MiB I/O)",
+                          ["--mode", "steady", "--duration", "3"])
     check(re.search(r"Verified: [1-9]\d* job pairs", out) is not None and "I/O 0 B" not in out,
           "steady run verifies job pairs and I/O data", out)
     log = open(os.path.join(WORK_DIR, "ShaderStress.log"), encoding="utf-8", errors="replace").read()
@@ -831,9 +846,9 @@ def test_smoke_steady(b):
 def test_smoke_io_path_readonly(b):
     io_dir = os.path.join(WORK_DIR, "io-dir")
     os.makedirs(io_dir, exist_ok=True)
-    _smoke(b, "steady 2 s with --io-path and --io-readonly",
-           ["--mode", "steady", "--duration", "2", "--no-ram", "--io-path", io_dir,
-            "--io-readonly", "--io-depth", "1"])
+    _smoke_mixed_io(b, "steady 2 s with --io-path and --io-readonly",
+                    ["--mode", "steady", "--duration", "2", "--no-ram", "--io-path", io_dir,
+                     "--io-readonly", "--io-depth", "1"])
     log = open(os.path.join(WORK_DIR, "ShaderStress.log"), encoding="utf-8", errors="replace").read()
     check("[" + os.path.join(io_dir, "ShaderStress_io_") in log and "read-only (--io-readonly)" in log
           and "queue depth 1;" in log
@@ -868,6 +883,17 @@ def test_smoke_storage_only(b):
           re.search(r"Verified: 0 job pairs, 0 golden checks, [1-9]\d* decompression passes", out) is not None,
           "storage-only workers unpack and check compressed blocks read from the drive",
           out[-400:] + "\n".join(l for l in log.splitlines() if "stopped after" in l)[-1200:])
+    # The run time starts after the files are written, however long the drive needs.
+    def at(needle):
+        return [(i, l) for i, l in enumerate(log.splitlines()) if needle in l]
+    def ms(line):
+        h, m, s, frac = re.match(r"\[(\d+):(\d+):(\d+)\.(\d+)\]", line).groups()
+        return ((int(h) * 60 + int(m)) * 60 + int(s)) * 1000 + int(frac)
+    written, start, end = at("pattern file written"), at("run time starts now, 2/2"), at("Max duration reached")
+    check(len(written) == 2 and len(start) == len(end) == 1 and written[-1][0] < start[0][0] and
+          (ms(end[0][1]) - ms(start[0][1])) % 86400000 >= 1900,
+          "storage-only: writing the test files does not use up the run time",
+          "\n".join(l[:120] for _, l in written + start + end))
 
 
 def test_smoke_ram_slot(b):

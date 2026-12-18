@@ -1,5 +1,14 @@
 # Recent Changes Log
 
+## 2026-12-18 — Storage-only run time starts after the test files are written
+
+- Trigger: `test_smoke_storage_only` failed once right after a full build (0 bytes read in 2 s).
+  Not only a test problem: writing the files counted as run time (details: verification.md).
+- The test now checks the order and the length of the checked time from the log. The steady smoke
+  runs with storage repeat once with 30 s if the drive was too busy to finish the file
+  (`_smoke_mixed_io`): under three parallel writers it took up to 1.2 s of 3 s.
+- Checked: 1 GiB file with `--duration 1`, and 2 s runs beside heavy writes.
+
 ## 2026-12-18 — Review of the detection upgrade: 13 findings checked
 
 - Trigger: user-pasted review by another agent. Confirmed and fixed: handoff ring published before

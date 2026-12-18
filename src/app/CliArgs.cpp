@@ -137,7 +137,7 @@ void PrintCliHelp() {
       << "  --mode <name>            Run without prompts (see Modes).\n"
       << "  --isa <name>             auto, avx512, avx2, scalar (SSE2/NEON), scalar-sim,\n"
       << "                           simd-mix (float32 + integer SIMD, AVX2 CPUs; no benchmark).\n"
-      << "  --duration <sec>         Stop after N seconds.\n"
+      << "  --duration <sec>         Stop after N seconds (--mode storage: of checking; the test files are written first).\n"
       << "  --max-duration <sec>     Alias of --duration.\n"
       << "  --power-window <sec>     Benchmark job mix for 1-23 s, compute only; no score/hash.\n"
       << "  --benchmark              Shortcut for --mode benchmark (180 s, defaults to scalar-sim).\n"

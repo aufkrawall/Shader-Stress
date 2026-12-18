@@ -7,6 +7,7 @@
 #include "engine/Handoff.h"
 #include "core/Topology.h"
 #include "engine/BenchProof.h"
+#include "engine/StoragePrep.h"
 #include "engine/Verification.h"
 #include "workloads/Workloads.h"
 #if defined(__x86_64__) || defined(_M_X64)
@@ -514,6 +515,7 @@ void StartModeWork() {
     const auto mode = (RunMode)g_App.mode.load();
     const int core = g_RunOpts.decompCore ? WorkerSlotForCoreRank(g_RunOpts.decompCore - 1) : -1;
     const WorkAssignment a = PlanIsolatedWork(mode, cpu, core);
+    if (mode == MODE_STORAGE) GlobalStoragePrep().Begin(a.io);
     StartWorkerThreads();
     g_App.pulsePeriod = 0;
     g_App.pulseOn = 0;

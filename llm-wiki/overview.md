@@ -39,6 +39,7 @@ ShaderStress, SelfTest, Gui, TerminalUtils), `launcher/` (cli_launcher.c). Other
 | `Worker.cpp` | Worker thread loop, compute job + pairing + golden checks, decompress job, stream job (decompress + `IoStreamer::Service`), RAM slice dispatch |
 | `Scheduler.h/.cpp` | `SetWork`/`PlanWork`, event-driven role waits, pause/pulse control (`PauseWork`, `SetPulse`, `PulseNow`), aux release, `StartModeWork` |
 | `Handoff.h/.cpp` | Frame load: packets passed between cores, frame pacing, member waits ([verification.md](verification.md)) |
+| `StoragePrep.h` | Start of the run time in the storage-only test: after the test files are written |
 | `StallDetector.h` | Workers without progress, fed by the watchdog from `Worker::beats` |
 | `RunJournal.h/.cpp` | Current load in words (error lines, crash report) and the on-disk record of an active run |
 | `SimdMix.cpp` | `simd-mix` kernel: float32 + integer/shuffle SIMD (AVX2 only, else `SynthKernel128`) |
