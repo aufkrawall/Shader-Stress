@@ -569,6 +569,17 @@ std::optional<std::wstring> AskWizardText(const char *prompt) {
 }
 } // namespace
 
+std::vector<WizardIsa> WizardIsaChoices(int mode) {
+  std::vector<WizardIsa> choices = {{WL_AUTO, "Auto"},
+                                    {WL_AVX512, "AVX-512"},
+                                    {WL_AVX2, "AVX2"},
+                                    {WL_SCALAR, "SSE2/NEON (synthetic)"},
+                                    {WL_SCALAR_SIM, "Scalar (realistic)"}};
+  if (mode != MODE_BENCHMARK) // a stability load without a score
+    choices.push_back({WL_SIMD_MIX, "Mixed SIMD (float32 + integer, AVX2 CPUs)"});
+  return choices;
+}
+
 bool RunCliWizard(CliOptions &options) {
   // Menu order: 1 Dynamic, 2 Steady, 3 Benchmark, 4 Core cycle, 5 Verify.
   static const int kModeForChoice[] = {0, MODE_DYNAMIC, MODE_STEADY, MODE_BENCHMARK,
@@ -599,24 +610,20 @@ bool RunCliWizard(CliOptions &options) {
   options.mode = kModeForChoice[*modeChoice];
   options.runRequested = true;
 
-  std::cout << "\nSelect ISA:\n"
-            << "1. Auto\n"
-            << "2. AVX-512\n"
-            << "3. AVX2\n"
-            << "4. SSE2/NEON (synthetic)\n"
-            << "5. Scalar (realistic)\n";
-  static const WorkloadType kIsaForChoice[] = {WL_AUTO, WL_AUTO, WL_AVX512, WL_AVX2,
-                                               WL_SCALAR, WL_SCALAR_SIM};
+  const std::vector<WizardIsa> isas = WizardIsaChoices(options.mode);
+  WorkloadType defaultIsa = options.workload;
+  if (options.mode == MODE_BENCHMARK && (!options.hasIsa || defaultIsa == WL_SIMD_MIX)) defaultIsa = WL_SCALAR_SIM;
   int defaultIsaChoice = 1;
-  for (int c = 1; c <= 5; ++c)
-    if (kIsaForChoice[c] == options.workload) defaultIsaChoice = c;
-  if (options.mode == MODE_BENCHMARK && !options.hasIsa) {
-    defaultIsaChoice = 5;
-    std::cout << "Benchmark default is Scalar (realistic) for comparable hashes.\n";
+  std::cout << "\nSelect ISA:\n";
+  for (size_t i = 0; i < isas.size(); ++i) {
+    std::cout << i + 1 << ". " << isas[i].label << '\n';
+    if (isas[i].workload == defaultIsa) defaultIsaChoice = (int)i + 1;
   }
-  auto isaChoice = AskWizardChoice("ISA", defaultIsaChoice, 1, 5);
+  if (options.mode == MODE_BENCHMARK && !options.hasIsa)
+    std::cout << "Benchmark default is Scalar (realistic) for comparable hashes.\n";
+  auto isaChoice = AskWizardChoice("ISA", defaultIsaChoice, 1, (int)isas.size());
   if (!isaChoice) return false;
-  options.workload = kIsaForChoice[*isaChoice];
+  options.workload = isas[(size_t)*isaChoice - 1].workload;
   options.hasIsa = true;
   return true;
 }

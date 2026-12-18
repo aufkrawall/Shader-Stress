@@ -528,6 +528,15 @@ void TestFormatting() {
             window.options.run.threadLimit == 2 && window.options.run.noDecomp &&
             window.options.run.noRam && window.options.run.noIo,
         "power window retains benchmark mode and ISA, caps duration and disables auxiliary work");
+  // Regression: the wizard had no entry for simd-mix and replaced it with Auto.
+  auto offers = [](int mode, WorkloadType type) {
+    const auto choices = WizardIsaChoices(mode);
+    return std::any_of(choices.begin(), choices.end(), [&](const WizardIsa &c) { return c.workload == type; });
+  };
+  bool wizard = !offers(MODE_BENCHMARK, WL_SIMD_MIX);
+  for (const wchar_t *isa : {L"auto", L"avx512", L"avx2", L"scalar", L"scalar-sim", L"simd-mix"})
+    wizard &= offers(MODE_DYNAMIC, ParseCliArgs({L"ShaderStress", L"--isa", isa, L"--wizard"}).options.workload);
+  Check(wizard, "wizard offers every --isa value the mode accepts");
   auto normalBench = ParseCliArgs({L"ShaderStress", L"--benchmark"});
   ApplyCliDefaults(normalBench.options);
   auto steady = ParseCliArgs({L"ShaderStress", L"--mode", L"steady", L"--duration", L"7"});

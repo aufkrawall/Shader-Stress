@@ -115,6 +115,7 @@ CpuFeatures GetCpuInfo() {
       f.model |= (int)(extModel << 4);
     
     f.hasFMA = (ecx & (1 << 12)) != 0;
+    const bool popcnt = (ecx & (1 << 23)) != 0; // simd-mix; only VMs can hide it on an AVX2 CPU
     bool osxsave = (ecx & (1 << 27)) != 0;
     bool cpuAVX = (ecx & (1 << 28)) != 0;
 
@@ -124,7 +125,7 @@ CpuFeatures GetCpuInfo() {
       if ((xcr0 & 0x6) == 0x6) {
         if (maxFunc >= 7) {
           GetCpuidCount(7, 0, &eax, &ebx, &ecx, &edx);
-          f.hasAVX2 = (ebx & (1 << 5)) != 0;
+          f.hasAVX2 = popcnt && (ebx & (1 << 5)) != 0;
           f.hasAVX512F = (ebx & (1 << 16)) != 0;
           f.isHybrid = (edx & (1 << 15)) != 0;
 

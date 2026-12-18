@@ -77,6 +77,13 @@ uint64_t CliRunDurationSeconds(const CliOptions &options);
 void PrintCliHelp();
 void PrintCliVersion();
 bool RunCliWizard(CliOptions &options);
+// ISA menu of the wizard for a mode, in menu order: every --isa value that the
+// mode accepts. Pure (unit tested).
+struct WizardIsa {
+  WorkloadType workload;
+  const char *label;
+};
+std::vector<WizardIsa> WizardIsaChoices(int mode);
 
 // Dispatches a parsed command line (wizard, run, repro, verify, ...).
 int RunCliCommand(CliOptions options, const CliEnvironment &environment, bool implicitWizard);
