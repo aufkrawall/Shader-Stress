@@ -285,6 +285,10 @@ def test_invariant_event_driven_scheduler(b):
     check("s_workCv.wait" in sched and "sleep_for(1ms)" not in worker and
           "s_auxCv" not in sched and "WorkerSlotForCoreRank" in _read("src/core/Topology.h"),
           "workers wake on events (no idle polling), topology-aware slots")
+    publish = sched[sched.index("void PublishAssignment("):]
+    check(publish.index("SetHandoffRing(") < publish.index("g_App.assignment = a.Pack()") and
+          sched.count("SetHandoffRing(") == 1 and "HandoffRingFor(gen)" in worker,
+          "a frame window's packets are published with its assignment, not before it")
 
 
 def test_invariant_aux_roles_on_pinned_workers(b):

@@ -60,7 +60,8 @@ public:
   // Next packet for `member`; waits for a handoff or the next frame. nullptr
   // once `generation` differs from `seen` (the assignment changed) or on quit.
   HandoffPacket *Take(int member, const std::atomic<uint32_t> &generation, uint32_t seen);
-  // Hands the packet to another member, or ends its way for this frame.
+  // Hands the packet to another member, or ends its way for this frame. The
+  // frames go on even if the caller never comes back to Take.
   void Pass(HandoffPacket *p);
   void Wake(); // after an assignment change
   uint64_t Frames();
@@ -87,6 +88,9 @@ private:
   uint64_t frames_ = 0;
 };
 
-// Ring of the current window (nullptr = none) and its replacement.
+// Ring of the current window (nullptr = none).
 std::shared_ptr<HandoffRing> CurrentHandoffRing();
-void SetHandoffRing(std::shared_ptr<HandoffRing> ring);
+// Replaces it. A ring belongs to one assignment generation: a worker that still
+// holds the previous one has another member number (or role) there.
+void SetHandoffRing(std::shared_ptr<HandoffRing> ring, uint32_t generation);
+std::shared_ptr<HandoffRing> HandoffRingFor(uint32_t generation); // nullptr for any other one

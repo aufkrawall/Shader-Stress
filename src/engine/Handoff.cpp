@@ -6,6 +6,7 @@ namespace {
 constexpr size_t kLineWords = 8;
 std::mutex s_ringMtx;
 std::shared_ptr<HandoffRing> s_ring;
+uint32_t s_ringGeneration = 0; // assignment generation s_ring was published with
 } // namespace
 
 uint64_t HandoffSeed(uint64_t packetSeed, uint32_t generation) {
@@ -116,8 +117,13 @@ HandoffPacket *HandoffRing::Take(int member, const std::atomic<uint32_t> &genera
 
 void HandoffRing::Pass(HandoffPacket *p) {
   std::lock_guard<std::mutex> lk(mtx_);
-  if (--p->hopsLeft > 0) Deliver((int)(p - packets_.data()));
-  else --live_; // the caller's next Take waits for the frame
+  if (--p->hopsLeft > 0) {
+    Deliver((int)(p - packets_.data()));
+  } else if (--live_ == 0) {
+    // Someone has to wait for the next frame. No packet is out, so every other
+    // member waits or is on its way to Take; the caller may have lost its role.
+    members_[(size_t)((p->at + 1) % plan_.members)].cv.notify_one();
+  }
 }
 
 void HandoffRing::Wake() {
@@ -135,7 +141,13 @@ std::shared_ptr<HandoffRing> CurrentHandoffRing() {
   return s_ring;
 }
 
-void SetHandoffRing(std::shared_ptr<HandoffRing> ring) {
+void SetHandoffRing(std::shared_ptr<HandoffRing> ring, uint32_t generation) {
   std::lock_guard<std::mutex> lk(s_ringMtx);
   s_ring.swap(ring); // the old one ends with its last member
+  s_ringGeneration = generation;
+}
+
+std::shared_ptr<HandoffRing> HandoffRingFor(uint32_t generation) {
+  std::lock_guard<std::mutex> lk(s_ringMtx);
+  return s_ringGeneration == generation ? s_ring : nullptr;
 }

@@ -74,6 +74,7 @@ int DynamicPhaseIsaClass(int phase0, int loop, uint64_t random);
 // load type in every loop; beyond 48 cores it continues in the next loop.
 int SweepPhaseMs(int cores);
 int SweepDwellMs(int cores); // per core, at least 1 s
+int SweepVisits(int cores);  // cores visited per phase: all of them, at most 48
 // What one visit runs, in order; `percent` of the visit each (sum 100). Visits
 // under 2 s hold compiler sim, decompression and one of the other classes,
 // which changes with every complete sweep. Pure (unit tested).
@@ -101,10 +102,10 @@ private:
   std::vector<int> order_;
   size_t at_ = 0;
 };
-// Roles of window `window` in the light-load phases: alternates compute,
-// decompression and (two threads) one of each, all at near-maximum boost.
 // Load class of window `window` of the frame phase. Pure (unit tested).
 int FrameIsaClass(int window);
+// Roles of window `window` in the light-load phases: alternates compute,
+// decompression and (two threads) one of each, all at near-maximum boost.
 // comps + decomp == threads. Pure (unit tested).
 struct LightLoad {
   int comps = 0, decomp = 0;

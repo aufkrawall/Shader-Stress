@@ -266,6 +266,9 @@ void TestPhasePlan(SelfCheckFn check) {
     const int dwell = SweepDwellMs(cores), phase = SweepPhaseMs(cores);
     timing &= phase >= 8000 && phase <= 48000 && dwell >= 1000 && (cores > 16 || dwell >= 3000) &&
               (cores > 48 || dwell * cores <= phase);
+    // Regression: with 17, 18, 22, ... cores the rounded-down windows left time
+    // for one visit too many at the end of the phase.
+    timing &= SweepVisits(cores) == std::min(cores, 48) && SweepVisits(cores) * dwell <= phase;
     int seen = 0, sweeps = 0; // bit 4: decompression
     for (; sweeps < 3 && seen != 0x1F; ++sweeps) {
       int percent = 0;

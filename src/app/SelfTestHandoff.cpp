@@ -135,10 +135,51 @@ void TestRing(SelfCheckFn check) {
   Check(HandoffRing(odd).Plan().members == 2 && HandoffRing(odd).Plan().packets == 1,
         "handoff: a ring always has two members and a packet");
 }
+
+// Regression: a worker that lost its role after its last packet never came back
+// to wait for the next frame, and nobody else did: no frames until the window
+// ended. (Broken code hangs here in some of the rounds.)
+void TestRingWithoutReturn(SelfCheckFn check) {
+  uint64_t frames = 0;
+  constexpr int kRounds = 100;
+  for (int round = 0; round < kRounds; ++round) {
+    HandoffPlan plan; // 2 members, 1 packet
+    plan.hops = 1;
+    plan.periodUs = 1;
+    plan.seed = (uint64_t)round;
+    HandoffRing ring(plan);
+    std::atomic<uint32_t> generation{0};
+    std::atomic<bool> left{false};
+    auto member = [&](int m) {
+      // Frame 1 goes to one member, which leaves for good; frame 2 to the other.
+      if (HandoffPacket *p = ring.Take(m, generation, 0)) {
+        left = true;
+        ring.Pass(p);
+      }
+    };
+    std::thread a(member, 0), b(member, 1);
+    a.join();
+    b.join();
+    frames += left ? ring.Frames() : 0;
+  }
+  check(frames == 2 * kRounds, "handoff: frames go on when a member does not come back", std::to_string(frames));
+}
+
+// Regression: a new window's ring was visible before its assignment, so a worker
+// could enter it with its old member number.
+void TestRingGeneration(SelfCheckFn check) {
+  const auto ring = std::make_shared<HandoffRing>(HandoffPlan{});
+  SetHandoffRing(ring, 8);
+  const bool bound = !HandoffRingFor(7) && HandoffRingFor(8) == ring && !HandoffRingFor(9) && CurrentHandoffRing() == ring;
+  SetHandoffRing(nullptr, 9);
+  check(bound && !HandoffRingFor(8) && !HandoffRingFor(9), "handoff: packets only for workers of the same assignment", "");
+}
 } // namespace
 
 void RunHandoffSelfTests(void (*check)(bool ok, const char *name, const std::string &detail)) {
   TestPackets(check);
   TestRoles(check);
   TestRing(check);
+  TestRingWithoutReturn(check);
+  TestRingGeneration(check);
 }

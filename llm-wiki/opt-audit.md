@@ -308,7 +308,7 @@ Intel P/E cores and ARM64, while every result stays verifiable. Principles:
   the compute job at every swap; replaced by the SMT-mix phase).
 - Single-core phases (2026-12-17): before, a core got about 2-3 s of single-core time per 120 s
   loop and needed three loops for all load types. Now 3 s per core and loop in the sweep (cap 48 s),
-  all load types per visit (`SweepPlan`; below 2 s dwell one of three alternates per sweep), and
+  all load types per visit (`SweepPlan`; below 2 s dwell one of three alternates per sweep; the phase counts `SweepVisits`, not time, because rounded-down windows let an extra visit start with 17, 18, 22, ... cores), and
   shuffled decks (`CoreDeck`) instead of independent random cores in hot drop and bursts. Single-core
   time cannot run in parallel: more of it only comes from a longer loop or from Core Cycle.
 - Game frames (2026-12-17): partial load with idles of milliseconds and wake-ups by other cores;

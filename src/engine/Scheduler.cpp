@@ -30,10 +30,17 @@ std::atomic<bool> s_workersStuck{false};
 
 // Publishes a new assignment (caller holds s_setWorkMtx) and wakes workers.
 // `force` bumps the generation even for an unchanged layout (pulse changes).
-void PublishAssignment(const WorkAssignment &a, bool force = false) {
+// `ring`: packets of a new frame window (default: the current ones go on).
+void PublishAssignment(const WorkAssignment &a, bool force = false, std::shared_ptr<HandoffRing> ring = nullptr) {
   if (!force && a.Pack() == g_App.assignment.load()) return;
+  const std::shared_ptr<HandoffRing> old = CurrentHandoffRing();
+  if (!a.handoff) ring = nullptr;
+  else if (!ring) ring = old;
   {
     std::lock_guard<std::mutex> lk(s_workMtx);
+    // First, and for the generation that follows: no worker can enter the new
+    // ring with its place in the old assignment (RunHandoffJob).
+    SetHandoffRing(std::move(ring), g_App.workGen.load() + 1);
     g_App.assignment = a.Pack();
     g_App.workGen.fetch_add(1, std::memory_order_acq_rel);
     g_App.activeCompilers = a.comps;
@@ -43,8 +50,7 @@ void PublishAssignment(const WorkAssignment &a, bool force = false) {
   }
   s_workCv.notify_all();
   // Members waiting for a packet see the new generation.
-  if (const auto ring = CurrentHandoffRing()) ring->Wake();
-  if (!a.handoff) SetHandoffRing(nullptr);
+  if (old) old->Wake();
 }
 
 // Logs (once per state change) when aux roles do not fit the worker pool.
@@ -441,21 +447,22 @@ void SetWork(int requestComps, int requestDecomp, bool io, bool ram, int offset,
 }
 
 void SetHandoffWork(int comps, const HandoffPlan &plan, int place) {
-  std::lock_guard<std::mutex> lock(s_setWorkMtx);
   const int slots = (int)g_Workers.size();
+  if (slots < 2) { // nobody to hand a packet to
+    SetWork(slots, 0, false, false);
+    return;
+  }
+  std::lock_guard<std::mutex> lock(s_setWorkMtx);
   WorkAssignment a;
   a.handoff = std::min(std::max(2, plan.members), slots);
   a.comps = std::clamp(comps, 0, slots - a.handoff);
   a.ramPlace = place % std::min(a.Active(), WorkAssignment::RAM_PLACES + 1);
   HandoffPlan fitted = plan;
   fitted.members = a.handoff;
-  const auto old = CurrentHandoffRing();
-  SetHandoffRing(std::make_shared<HandoffRing>(fitted));
   StartWorkerThreads();
   g_App.pulsePeriod = 0;
   g_App.pulseOn = 0;
-  PublishAssignment(a, true);
-  if (old) old->Wake();
+  PublishAssignment(a, true, std::make_shared<HandoffRing>(fitted));
 }
 
 // Apply Realistic configuration (StressConfig is informational only)

@@ -215,9 +215,11 @@ void RunHandoffJob(int idx, Worker &w, int lp) {
   BeginJob(JOB_WORKLOAD_HANDOFF, 0, 0);
   if (!JobAdmitted()) return;
   const uint32_t gen = CurrentJob().gen;
-  const std::shared_ptr<HandoffRing> ring = CurrentHandoffRing(); // kept alive while a packet is held
+  // Place first, then the ring: an assignment newer than `gen` is published after
+  // its ring, so the lookup for `gen` finds nothing then.
   const int member =
       HandoffMemberOf(idx, WorkAssignment::Unpack(g_App.assignment.load(std::memory_order_acquire)));
+  const std::shared_ptr<HandoffRing> ring = HandoffRingFor(gen); // kept alive while a packet is held
   HandoffPacket *const p = ring ? ring->Take(member, g_App.workGen, gen) : nullptr;
   if (!p) {
     WaitForAssignmentChange(w, gen); // returns at once unless this window has no place for it
