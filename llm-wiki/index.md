@@ -3,7 +3,7 @@
 | Page | Purpose | Last Verified | Stale Risk |
 |------|---------|---------------|------------|
 | [overview.md](overview.md) | Architecture, source map, modes, build, tests, invariants | 2026-12-17 | Low |
-| [verification.md](verification.md) | Error detection, crash / hang / unfinished-run reports, isolated mode configuration, fault attribution, how to compare detection speed | 2026-12-18 | Low (comparative fault detection unmeasured) |
+| [verification.md](verification.md) | Error detection, crash / hang / unfinished-run reports, isolated mode configuration, fault attribution, how to compare detection speed | 2026-12-23 | Low (comparative fault detection unmeasured) |
 | [opt-audit.md](opt-audit.md) | Power/heat design: kernel structure, build flags, traffic-rate model, realistic V5 model, RAM/I/O slots, dynamic patterns, rejected approaches | 2026-12-17 | Medium (V5 is the default since 2026-10-07; dynamic-mode detection speed unmeasured; tested settings do not prove exhaustion) |
 | [online-leaderboard.md](online-leaderboard.md) | Online scalar-sim leaderboard: architecture, work-proof protocol, threat model, phases | 2026-10-13 | High (under construction) |
 | [power-optimization.md](power-optimization.md) | Current targets, no architecture-specific tuning/builds, compiler-sim-only benchmark windows, session procedure and A/B rules | 2026-10-08 | Low |

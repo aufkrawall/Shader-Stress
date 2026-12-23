@@ -74,6 +74,7 @@ ShaderStress.com --mode storage --io-path D:\ --duration 60     (read, unpack an
 ShaderStress.com --mode steady --no-ram --no-io --no-decompress     (pure FP load on all threads)
 ShaderStress.com --mode corecycle --isa scalar --dwell 120          (per-core stability)
 ShaderStress.com --mode dynamic --stop-on-error --duration 7200     (how long until the first error?)
+ShaderStress.com --mode ram --duration 3600     (only the RAM tester, all threads)
 ShaderStress.com --benchmark
 ShaderStress.com --verify SS4-XXXXXXXXXXXXXXXXXXXXXX
 ShaderStress.com --repro 12345 1000 --isa avx2

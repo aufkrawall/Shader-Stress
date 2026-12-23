@@ -14,10 +14,20 @@ struct WheaEvent {
   bool corrected = false; // level "warning"; otherwise an uncorrected error
   WheaKind kind = WheaKind::Other;
   std::wstring detail;    // selected fields, "ApicId 0x3, MCABank 5"
+  int64_t apicId = -1;    // CPU that reported it, -1 = not named
 };
 // Reads the event XML. Only a fixed list of hardware fields is taken (the XML
 // also names the computer and user account). False: not a warning or error.
 bool ParseWheaEvent(const std::wstring &xml, WheaEvent &out);
+
+// Adds the logical CPU behind the event's APIC ID to `detail`.
+void NameWheaCpu(WheaEvent &e);
+// Query for the warnings and errors of the hardware error log since
+// `sinceEpochSec` (0 = all). Pure (unit tested).
+std::wstring WheaQuery(uint64_t sinceEpochSec);
+// What that log holds since then in one sentence, empty when nothing. A fatal
+// CPU error is only written after the restart it caused.
+std::wstring DescribeWheaSince(uint64_t sinceEpochSec);
 
 // Counts events and decides which are worth a log line.
 class WheaLog {
@@ -28,10 +38,11 @@ public:
   std::wstring Add(const WheaEvent &e);
   uint64_t Corrected() const { return corrected_; }
   uint64_t Uncorrected() const { return uncorrected_; }
+  uint64_t CpuOrMemory() const { return cpuOrMemory_; }
 
 private:
   std::map<std::wstring, uint64_t> seen_;
-  uint64_t corrected_ = 0, uncorrected_ = 0;
+  uint64_t corrected_ = 0, uncorrected_ = 0, cpuOrMemory_ = 0;
 };
 
 // Pull subscription to an event log channel. No thread and no waiting: Poll
@@ -58,5 +69,8 @@ void PollWheaMonitor();
 void DrainWheaMonitor(); // discards idle events while stopped
 void StopWheaMonitor(bool pollFinal = true);
 void ResetWheaCounts(); // run start
+// CPU and memory errors among them (--stop-on-whea; PCIe devices report
+// corrected errors on healthy systems too).
+uint64_t WheaCpuOrMemoryErrors();
 // "2 corrected, 0 uncorrected", or empty when Windows reported nothing.
 std::wstring FormatWheaCounts();

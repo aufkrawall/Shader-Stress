@@ -1,8 +1,11 @@
 // SelfTestSystem.cpp - --self-test units for the surroundings of a run: kept
 // logs, leftover storage files, timer resolution, temporary system settings,
-// log limits and coverage notes.
+// CPU numbers in hardware error reports, log limits and coverage notes.
+#include "app/Cli.h"
 #include "core/RunJournal.h"
 #include "core/SettingOverride.h"
+#include "core/Topology.h"
+#include "core/WheaMonitor.h"
 #include "engine/AuxStress.h"
 #include "engine/Verification.h"
 #include <string>
@@ -94,6 +97,33 @@ void TestMemInfo(SelfCheckFn check) {
 #endif
 }
 
+void TestApicIds(SelfCheckFn check) {
+#if defined(__x86_64__) || defined(_M_X64)
+  const CpuTopology &t = GetTopology();
+  if (!t.pinningSupported) return;
+  size_t found = 0;
+  std::vector<int> hits(t.cpus.size(), 0);
+  for (uint32_t id = 0; id < 65536 && found < t.cpus.size(); ++id) {
+    const int lp = LpOfApicId(id);
+    for (size_t i = 0; i < t.cpus.size(); ++i)
+      if (t.cpus[i].lp == lp) ++hits[i], ++found;
+  }
+  const bool unique = std::all_of(hits.begin(), hits.end(), [](int h) { return h == 1; });
+  check(unique && LpOfApicId(0xFFFFFFF0u) == -1, "topology: every CPU has its own APIC ID", std::to_string(found) + " found");
+  WheaEvent e;
+  e.kind = WheaKind::Cpu;
+  e.detail = L"ApicId 0x0";
+  NameWheaCpu(e);
+  const bool unnamed = e.detail == L"ApicId 0x0"; // no ID parsed
+  for (uint32_t id = 0; id < 65536 && e.apicId < 0; ++id)
+    if (LpOfApicId(id) == t.cpus.back().lp) e.apicId = id;
+  NameWheaCpu(e);
+  check(unnamed && e.detail == L"ApicId 0x0 = " + DescribeLp(t.cpus.back().lp),
+        "whea: a CPU error names the logical CPU and core", ToNarrow(e.detail));
+#endif
+  (void)check;
+}
+
 void TestErrorLimits(SelfCheckFn check) {
   int lines = 0;
   for (uint64_t n = 1; n <= 1000000; ++n) lines += ErrorWorthLogging(n);
@@ -130,6 +160,20 @@ void TestTimer(SelfCheckFn check) {
   (void)check;
 }
 
+void TestCliAdditions(SelfCheckFn check) {
+  auto parse = [](std::vector<std::wstring> args) {
+    args.insert(args.begin(), L"ShaderStress");
+    CliParseResult r = ParseCliArgs(args);
+    ApplyCliDefaults(r.options);
+    return r;
+  };
+  const auto ram = parse({L"--mode", L"ram"}), compile = parse({L"--mode", L"compile", L"--duration", L"3"}),
+             cpu = parse({L"--repro", L"1", L"2", L"--cpu", L"0"});
+  check(ram.errors.empty() && ram.options.mode == MODE_RAM && CliRunDurationSeconds(ram.options) == 0 &&
+            compile.errors.empty() && compile.options.mode == MODE_COMPILE && cpu.errors.empty() &&
+            cpu.options.reproCpu == 0 && parse({L"--repro", L"1", L"2"}).options.reproCpu == -1,
+        "cli: RAM-only and compiler-only runs, --repro on a chosen CPU", "");
+}
 } // namespace
 
 void RunSystemSelfTests(SelfCheckFn check) {
@@ -137,6 +181,8 @@ void RunSystemSelfTests(SelfCheckFn check) {
   TestLeftoverFiles(check);
   TestSettingOverride(check);
   TestMemInfo(check);
+  TestApicIds(check);
   TestErrorLimits(check);
   TestTimer(check);
+  TestCliAdditions(check);
 }

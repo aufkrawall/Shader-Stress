@@ -1,6 +1,7 @@
 // SelfTestWhea.cpp - --self-test units for the Windows hardware error reports
 // (WheaMonitor.h): event parsing, log limits and the event log subscription.
 #include "core/WheaMonitor.h"
+#include <ctime>
 #include <string>
 
 using SelfCheckFn = void (*)(bool ok, const char *name, const std::string &detail);
@@ -55,6 +56,10 @@ void RunWheaSelfTests(SelfCheckFn check) {
             cpuNoBank.detail == L"ApicId 0x2, ErrorType 1",
         "whea: uncorrectable PCIe, address-less memory and MCABank-less CPU events are classified",
         ToNarrow(pcieUncorr.detail + L" | " + memNoAddr.detail + L" | " + cpuNoBank.detail));
+  WheaEvent decimal;
+  Check(cpu.apicId == 6 && cpuNoBank.apicId == 2 && pcie.apicId == -1 &&
+            ParseWheaEvent(EventXml(19, 3, L"<Data Name='ApicId'>17</Data>"), decimal) && decimal.apicId == 17,
+        "whea: the APIC ID of a CPU error is read as a number", std::to_string(cpu.apicId));
   Check(!ParseWheaEvent(EventXml(1, 4, L""), info) && !ParseWheaEvent(L"", info) &&
             !ParseWheaEvent(L"<Event><EventID>19", info) && !ParseWheaEvent(L"<EventID/><Level>3</Level>", info),
         "whea: informational and malformed events are ignored");
@@ -80,6 +85,13 @@ void RunWheaSelfTests(SelfCheckFn check) {
             first.find(L"corrected CPU error (event 19, ApicId 0x6") != std::wstring::npos &&
             first.find(L"times") == std::wstring::npos && last.find(L"1000 times") != std::wstring::npos,
         "whea: every event is counted, repeats are logged at 1, 10, 100...", std::to_string(lines) + " lines");
+  const uint64_t before = log.CpuOrMemory();
+  log.Add(pcie);
+  Check(before == 1100 && log.CpuOrMemory() == before,
+        "whea: PCIe errors do not count for --stop-on-whea", std::to_string(before));
+  Check(WheaQuery(0).find(L"TimeCreated") == std::wstring::npos &&
+            WheaQuery(1800000000).find(L" and TimeCreated[@SystemTime>='2027-01-15T08:00:00.000Z']]]") != std::wstring::npos,
+        "whea: reports since the start of an unfinished run are selected by time", ToNarrow(WheaQuery(1800000000)));
 
 #ifdef PLATFORM_WINDOWS
   // The real path from the subscription to the XML, with events every Windows
@@ -93,6 +105,22 @@ void RunWheaSelfTests(SelfCheckFn check) {
           std::to_string(events.size()) + " + " + std::to_string(more.size()));
   } else {
     Check(!reader.Problem().empty(), "whea: an unreadable event log is reported", ToNarrow(reader.Problem()));
+  }
+  // The query for a past run, on the real log: accepted, and its time limit works
+  // (checked with all events; there are usually no hardware errors).
+  EventLogReader past(L"System", WheaQuery(1).c_str(), true);
+  std::wstring all = WheaQuery((uint64_t)time(nullptr) - 30 * 86400);
+  all.replace(all.find(L"Provider"), all.find(L" and TimeCreated") + 5 - all.find(L"Provider"), L"");
+  EventLogReader recent(L"System", all.c_str(), true);
+  if (reader.Available()) {
+    const std::vector<std::wstring> events = recent.Poll(1);
+    const std::wstring limit = all.substr(all.find(L"'") + 1, 10);
+    const size_t at = events.empty() ? std::wstring::npos : events[0].find(L"SystemTime='");
+    Check(past.Available() && recent.Available() &&
+              (events.empty() || (at != std::wstring::npos && events[0].substr(at + 12, 10) >= limit)),
+          "whea: the log of a past run is read from its start on",
+          ToNarrow(past.Problem() + L" " + recent.Problem() + L" " + limit + L" " +
+                   (at == std::wstring::npos ? L"-" : events[0].substr(at + 12, 10))));
   }
   EventLogReader missing(L"ShaderStress-No-Such-Channel", L"*", false);
   Check(!missing.Available() && !missing.Problem().empty() && missing.Poll().empty(),

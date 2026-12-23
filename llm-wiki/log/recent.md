@@ -1,5 +1,23 @@
 # Recent Changes Log
 
+## 2026-12-23 — Audit of all stability tests, findings fixed
+
+- Trigger: user asked for a full audit, then for all recommended improvements. Details:
+  verification.md, overview.md (Platform.cpp), docs/cli.md, CHANGELOG.
+- RAM handover: a RAM worker compared only its role, not its tester index. A model of the slot
+  plan gave a wrong tester at the RAM phase start for 13 of 16 placements on 8C/16T and all 32 on
+  16C/32T. `RunRamTesterSlice` now checks the index every step; the regression test parks a slice
+  and moves its tester (fails without the check).
+- Also: pair disputes, endless jobs, AVX-512/NEON references, timer opt-out, kept logs, coverage
+  notes, Ctrl+C and console close, leftover storage files, staircase > 80 threads, `--mode
+  ram|compile`, `--repro --cpu`, `--stop-on-whea`, WHEA history, error log limits, Linux memory size
+  and CPU policy, committed hashes for the sensor files (`fetch_lhm_deps` copies from `lhm-deps/`).
+- Checked by hand: closing the console leaves no unfinished-run record.
+- Not done: the `StressConfig` parameters of the kernels are dead, but the pinned V3 sim takes
+  them. Reacting to logoff/shutdown in a CLI run (needs a hidden window: user32 is loaded).
+- Open: detection speed on a marginal setting; WHEA texts with a real event; a real AVX-512 or
+  ARM64 CPU against the built-in values.
+
 ## 2026-12-18 — Storage-only run time starts after the test files are written
 
 - Trigger: `test_smoke_storage_only` failed once right after a full build (0 bytes read in 2 s).

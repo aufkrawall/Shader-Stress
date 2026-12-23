@@ -61,6 +61,16 @@ static int PrintLauncherError(const wchar_t *message, const wchar_t *path) {
   return 1;
 }
 
+// The child gets the same console events and ends the run properly. This
+// process must outlive it, or the shell shows its prompt before the results and
+// loses the exit code.
+static BOOL WINAPI ConsoleHandler(DWORD type) {
+  if (type != CTRL_C_EVENT && type != CTRL_BREAK_EVENT) {
+    Sleep(INFINITE); // closed: returning ends this process, wmain does it later
+  }
+  return TRUE;
+}
+
 int wmain(void) {
   wchar_t exePath[MAX_PATH];
   DWORD pathLen = GetModuleFileNameW(NULL, exePath, MAX_PATH);
@@ -100,6 +110,8 @@ int wmain(void) {
   }
 
   SetEnvironmentVariableW(kCliEnvVar, L"1");
+
+  SetConsoleCtrlHandler(ConsoleHandler, TRUE);
 
   STARTUPINFOW startupInfo = {0};
   PROCESS_INFORMATION processInfo = {0};

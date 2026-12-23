@@ -20,20 +20,22 @@ namespace {
 std::atomic<bool> s_interrupted{false};
 
 #ifdef PLATFORM_WINDOWS
+std::atomic<bool> s_closing{false}; // console window closed, log off or shutdown
+
 BOOL WINAPI ConsoleCtrlHandler(DWORD ctrlType) {
-  switch (ctrlType) {
-  case CTRL_C_EVENT:
-  case CTRL_BREAK_EVENT:
-  case CTRL_CLOSE_EVENT:
-  case CTRL_LOGOFF_EVENT:
-  case CTRL_SHUTDOWN_EVENT:
-    s_interrupted = true;
-    g_App.quit = true;
-    g_App.running = false;
-    return TRUE;
-  default:
-    return FALSE;
+  const bool closing = ctrlType == CTRL_CLOSE_EVENT || ctrlType == CTRL_LOGOFF_EVENT || ctrlType == CTRL_SHUTDOWN_EVENT;
+  if (!closing && ctrlType != CTRL_C_EVENT && ctrlType != CTRL_BREAK_EVENT) return FALSE;
+  if (closing) s_closing = true;
+  s_interrupted = true;
+  g_App.quit = true;
+  g_App.running = false;
+  if (closing) {
+    JournalEnd(); // ended on purpose: no notice at the next start
+    // Windows ends the process as soon as this returns, or after a few seconds.
+    // The main thread stops the workers, deletes the test files and exits first.
+    Sleep(INFINITE);
   }
+  return TRUE;
 }
 #else
 void SignalHandler(int) {
@@ -62,7 +64,9 @@ void InstallInterruptHandlers() {
 
 void RemoveInterruptHandlers() {
 #ifdef PLATFORM_WINDOWS
-  SetConsoleCtrlHandler(ConsoleCtrlHandler, FALSE);
+  // While the handler waits for the end of the process, the console functions
+  // may hold a lock that this call needs.
+  if (!s_closing) SetConsoleCtrlHandler(ConsoleCtrlHandler, FALSE);
 #endif
 }
 
@@ -245,6 +249,15 @@ static int RunReproCommand(const CliOptions &options) {
               << "Complexity: " << options.reproComplexity << '\n'
               << "ISA: " << ToNarrow(GetResolvedISAName(type)) << '\n';
   }
+  if (options.reproCpu >= 0) {
+    if (!PinThreadToLp(options.reproCpu)) {
+      std::cerr << "Error: logical CPU " << options.reproCpu << " is not available.\n";
+      CleanupWorkers();
+      return (int)CliExitCode::EnvironmentError;
+    }
+    if (!options.quiet) std::cout << "On: " << ToNarrow(DescribeLp(options.reproCpu)) << '\n';
+    g_App.Log(L"Repro pinned to " + DescribeLp(options.reproCpu));
+  }
   ResetInterrupted();
   InstallInterruptHandlers();
   g_App.Log(L"Repro Mode: seed=" + std::to_wstring(options.reproSeed) +
@@ -267,8 +280,8 @@ static int RunReproCommand(const CliOptions &options) {
     std::cout << (match ? "Repro completed: re-run matches." : "Repro FAILED: re-run differs!")
               << std::endl;
   }
-  if (WasInterrupted()) return (int)CliExitCode::Interrupted;
-  return match ? (int)CliExitCode::Success : (int)CliExitCode::HardwareErrors;
+  if (!match) return (int)CliExitCode::HardwareErrors;
+  return WasInterrupted() ? (int)CliExitCode::Interrupted : (int)CliExitCode::Success;
 }
 
 // --- Live dashboard -----------------------------------------------------------
@@ -398,8 +411,12 @@ static void PrintFinalResults(const CliOptions &options) {
     if (!g_App.runPowerSamples.load()) std::cout << "CPU package power unavailable for this run.\n";
     if (v.decompPasses == 0) std::cout << "Coverage incomplete: no decompression blocks checked.\n";
   }
-  if (options.mode == MODE_STORAGE && v.ioBytesVerified == 0)
+  const std::wstring gaps = FormatCoverageGaps();
+  if (!gaps.empty()) std::cout << ToNarrow(gaps) << "\n";
+  else if (options.mode == MODE_STORAGE && v.ioBytesVerified == 0)
     std::cout << "Coverage incomplete: no storage reads checked.\n";
+  else if (options.mode == MODE_RAM && v.ramBytesVerified == 0)
+    std::cout << "Coverage incomplete: no RAM checked.\n";
   std::wstring cpus = FormatErrorCpus(16);
   if (!cpus.empty()) std::cout << "Error CPUs: " << ToNarrow(cpus) << "\n";
   if (g_App.mode == MODE_BENCHMARK && !options.powerWindowSeconds) {
@@ -448,7 +465,8 @@ static int RunStressCommand(const CliOptions &options, const CliEnvironment &env
     PrintCliVersion();
     std::cout << "CPU: " << ToNarrow(g_Cpu.brand) << '\n'
               << "Mode: " << ToNarrow(GetModeName(g_App.mode.load())) << '\n';
-    if (options.mode != MODE_DECOMPRESS && options.mode != MODE_STORAGE)
+    if (options.mode != MODE_DECOMPRESS && options.mode != MODE_STORAGE && options.mode != MODE_RAM &&
+        options.mode != MODE_COMPILE)
       std::cout << "ISA: " << ToNarrow(GetResolvedISAName(g_App.selectedWorkload.load())) << '\n';
     if (g_App.maxDuration > 0)
       std::cout << "Duration: " << (unsigned long long)g_App.maxDuration.load() << "s\n";
@@ -480,12 +498,17 @@ static int RunStressCommand(const CliOptions &options, const CliEnvironment &env
                  "points to an unstable CPU or RAM.\n";
     ExitWithStuckWorkers((int)CliExitCode::HardwareErrors);
   }
+  // Found errors count, whoever ended the run.
+  if (g_App.errors.load() > 0 || (options.run.stopOnWhea && WheaCpuOrMemoryErrors() > 0))
+    return (int)CliExitCode::HardwareErrors;
   if (WasInterrupted()) return (int)CliExitCode::Interrupted;
-  if (options.mode == MODE_DECOMPRESS && !g_App.errors && !GetVerifyStats().decompPasses)
+  const VerifyStats v = GetVerifyStats();
+  bool untested = false;
+  FormatCoverageGaps(&untested);
+  if (untested || (options.mode == MODE_DECOMPRESS && !v.decompPasses) ||
+      (options.mode == MODE_STORAGE && !v.ioBytesVerified) || (options.mode == MODE_RAM && !v.ramBytesVerified))
     return (int)CliExitCode::EnvironmentError;
-  if (options.mode == MODE_STORAGE && !g_App.errors && !GetVerifyStats().ioBytesVerified)
-    return (int)CliExitCode::EnvironmentError;
-  return g_App.errors.load() > 0 ? (int)CliExitCode::HardwareErrors : (int)CliExitCode::Success;
+  return (int)CliExitCode::Success;
 }
 
 int RunCliCommand(CliOptions options, const CliEnvironment &environment, bool implicitWizard) {

@@ -34,6 +34,12 @@ const CpuTopology &GetTopology();
 // Pins the calling thread to the CPU assigned to worker slot `workerIdx`.
 // Returns the logical processor number or -1 if pinning is unsupported.
 int PinThreadToWorkerSlot(int workerIdx);
+// Pins the calling thread to logical processor `lp`. False if it does not exist
+// (or is outside the process affinity) or pinning is unsupported.
+bool PinThreadToLp(int lp);
+// Logical processor with that x86 APIC ID (hardware error reports name CPUs by
+// it), -1 when unknown.
+int LpOfApicId(uint32_t apicId);
 // Dense physical core index of logical processor `lp`, or -1 when unknown.
 int CoreOfLp(int lp);
 // Human-readable description, e.g. "CPU 6 (core 3, SMT 0)".

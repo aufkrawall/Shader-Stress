@@ -313,6 +313,8 @@ void Watchdog() {
         stopReason = L"Max duration reached. Stopping.";
       else if (g_RunOpts.stopOnError && g_App.errors.load() > 0)
         stopReason = L"Error found (--stop-on-error). Stopping.";
+      else if (g_RunOpts.stopOnWhea && WheaCpuOrMemoryErrors() > 0)
+        stopReason = L"Windows reported a CPU or memory error (--stop-on-whea). Stopping.";
       if (stopReason) {
         PollWheaMonitor(); // capture any event from the last tick before the summary
         g_App.running = false;

@@ -42,6 +42,7 @@ struct CliOptions {
   std::string challenge;           // leaderboard challenge token (benchmark run seed)
   uint64_t reproSeed = 0;
   int reproComplexity = 0;
+  int reproCpu = -1; // --cpu: logical CPU that repeats the job, -1 = any
   std::wstring verifyHash;
   std::wstring verifyResultPath;
   RunOptions run; // --threads, --no-ram, --no-io, --ram-mb, --io-mb, --dwell

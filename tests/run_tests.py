@@ -19,6 +19,7 @@ import os
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -189,6 +190,13 @@ INVALID_ARGS = [
     (["--mode", "steady", "--duration", "1", "--phase", "2"], 2, "--phase requires", "--phase outside dynamic mode"),
     (["--mode", "dynamic", "--duration", "1", "--phase", "17"], 2, None, "--phase above the last phase"),
     (["--stop-on-error"], 2, None, "--stop-on-error without action"),
+    (["--stop-on-whea"], 2, None, "--stop-on-whea without action"),
+    (["--mode", "ram", "--isa", "avx2"], 2, "--mode ram", "RAM mode runs no compute ISA"),
+    (["--mode", "ram", "--no-ram"], 2, "--mode ram", "RAM mode needs the RAM tester"),
+    (["--mode", "compile", "--isa", "avx2"], 2, "--mode ram and compile", "compile mode runs one workload"),
+    (["--mode", "steady", "--duration", "1", "--cpu", "0"], 2, "--cpu requires", "--cpu without --repro"),
+    (["--repro", "1", "10", "--cpu", "x"], 2, "--cpu requires", "--cpu non-numeric"),
+    (["--repro", "1", "10", "--cpu"], 2, None, "--cpu missing value"),
     (["--mode", "steady", "--duration", "1", "--test-fault", "x"], 2, None, "--test-fault unknown kind"),
     (["--io-readonly"], 2, None, "--io-readonly without action"),
     (["--repro", "1", "10", "--io-readonly"], 2, None, "--repro + --io-readonly"),
@@ -935,6 +943,73 @@ def test_smoke_ram_slot(b):
           "RAM tester runs on a worker slot next to compute", out)
 
 
+def test_smoke_isolated_ram_compile(b):
+    """GUI-only until now, so nothing ever ran them outside of it."""
+    ret, out, err = run(b, ["--mode", "ram", "--duration", "2"] + LIGHT)
+    check(ret == 0 and "RAM 0 B" not in out and "Verified: 0 job pairs, 0 golden checks, 0 decompression passes" in out and
+          "I/O 0 B" in out and "Errors: 0 (" in out, "RAM-only 2 s (2 threads, 64 MiB)", out + err)
+    ret, out, err = run(b, ["--mode", "compile", "--duration", "2"] + LIGHT)
+    check(ret == 0 and re.search(r"Verified: [1-9]\d* job pairs, \d+ golden checks, 0 decompression passes, RAM 0 B, I/O 0 B",
+                                 out) and "Errors: 0 (" in out, "compiler-only 2 s (2 threads)", out + err)
+
+
+def test_repro_on_cpu(b):
+    ret, out, err = run(b, ["--repro", "1", "50", "--isa", "scalar", "--cpu", "0"])
+    if IS_WINDOWS or sys.platform.startswith("linux"):
+        check(ret == 0 and "On: CPU 0" in out, "--repro runs on the chosen CPU", out + err)
+    ret, out, err = run(b, ["--repro", "1", "50", "--isa", "scalar", "--cpu", "60000"])
+    check(ret == 3 and "not available" in err, "--repro on a CPU that does not exist -> exit 3", out + err)
+
+
+def test_smoke_untested_storage(b):
+    """A run whose storage test never worked used to end like a passed one."""
+    if not IS_WINDOWS:
+        return  # --io-path already refuses a folder without write access
+    folder, user = os.path.join(WORK_DIR, "io-denied"), os.environ["USERNAME"]
+    os.makedirs(folder, exist_ok=True)
+    subprocess.run(["icacls", folder, "/deny", f"{user}:(WD,AD)"], capture_output=True, check=True)
+    try:
+        ret, out, err = run(b, ["--mode", "steady", "--duration", "2", "--no-ram", "--io-path", folder, "--isa", "scalar"] + LIGHT)
+    finally:
+        subprocess.run(["icacls", folder, "/remove:d", user], capture_output=True, check=True)
+    check(ret == 3 and "Coverage incomplete: storage NOT tested (could not create " in out and "Errors: 0 (" in out,
+          "a storage test that cannot work is named in the results -> exit 3", f"exit {ret}: " + out + err)
+
+
+def _interrupt(b, args, marker):
+    """Starts a run, sends Ctrl+C (Windows: Ctrl+Break, handled alike) once the run
+    record holds `marker`, returns the exit code and the output written by then."""
+    journal, out_path = Path(WORK_DIR, "ShaderStress-running.txt"), Path(WORK_DIR, "interrupt-out.txt")
+    flags = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if IS_WINDOWS else {}
+    with open(out_path, "wb") as out:
+        p = subprocess.Popen([b, "--mode", "steady", "--duration", "30", "--no-ram", "--no-io", "--isa", "scalar"] + args + LIGHT,
+                             cwd=WORK_DIR, stdout=out, stderr=out, **flags)
+        try:
+            while p.poll() is None and marker not in _read_journal(journal):
+                time.sleep(0.05)
+            p.send_signal(signal.CTRL_BREAK_EVENT if IS_WINDOWS else signal.SIGINT)
+            code = p.wait(30)
+            return code, out_path.read_text(errors="replace"), journal.exists()
+        finally:
+            if p.poll() is None:
+                p.kill()
+
+
+def test_smoke_interrupted(b):
+    code, out, record = _interrupt(b, [], "errors=0")
+    check(code == 130 and "Interrupted" in out and "Final Results" in out and not record,
+          "Ctrl+C: results first, then exit code 130 (the launcher waits for the program)", f"exit {code}: {out}")
+    code, out, _ = _interrupt(b, ["--test-fault", "wrong"], "errors=1")
+    check(code == 5 and "Errors: 1 (" in out, "Ctrl+C after an error -> exit 5", f"exit {code}: {out}")
+    # The start that the error message suggests must not delete the evidence.
+    kept = Path(WORK_DIR, "ShaderStress-previous.log")
+    kept.unlink(missing_ok=True)
+    run(b, ["--repro", "1", "1", "--isa", "scalar"])
+    run(b, ["--repro", "1", "1", "--isa", "scalar"])
+    check(kept.exists() and "CPU ERROR" in kept.read_text(encoding="utf-8", errors="replace"),
+          "the log of a run with errors survives later starts")
+
+
 def test_smoke_dynamic(b):
     out = _smoke(b, "dynamic 3 s (2 threads)", ["--mode", "dynamic", "--duration", "3"])
     log = Path(WORK_DIR, "ShaderStress.log").read_text(encoding="utf-8", errors="replace")
@@ -1068,6 +1143,10 @@ def test_smoke_unfinished_run(b):
         p.wait()
     check("\nerrors=1\n" in record, "the record of a constant load follows the error count", record)
     check("never stopped" not in other, "a running instance is not mistaken for an unfinished run", other)
+    log = Path(WORK_DIR, "ShaderStress.log").read_text(encoding="utf-8", errors="replace")
+    second = Path(WORK_DIR, "ShaderStress-second.log").read_text(encoding="utf-8", errors="replace")
+    check("Repro Mode" in second and "Repro Mode" not in log and "Session Start" in log and "Worker pool: started" in log,
+          "a start next to a running test leaves its log alone", log[-600:] + second[:600])
     ret, out, _ = run(b, ["--repro", "1", "1", "--isa", "scalar"])
     check(ret == 0 and "last run was never stopped: the program ended" in out and "during: Steady" in out and
           "(errors by then: 1)" in out and
@@ -1356,6 +1435,10 @@ STRESS_TESTS = [
     test_smoke_decompress_only, test_smoke_storage_only,
     test_smoke_ram_slot,
     test_smoke_io_path_readonly,
+    test_smoke_isolated_ram_compile,
+    test_repro_on_cpu,
+    test_smoke_untested_storage,
+    test_smoke_interrupted,
     test_smoke_dynamic,
     test_smoke_frames,
     test_smoke_corecycle,

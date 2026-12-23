@@ -375,6 +375,7 @@ struct RunOptions {
   bool powerWindow = false;     // --power-window: no score, no result file
   int dynamicPhase = 0;         // --phase: repeat only this dynamic phase (1-based), 0 = all
   bool stopOnError = false;     // --stop-on-error: end the run at the first error
+  bool stopOnWhea = false;      // --stop-on-whea: ... at a CPU/memory error Windows reports
   TestFault testFault = TestFault::None; // --test-fault (regression tests only)
 };
 extern RunOptions g_RunOpts;

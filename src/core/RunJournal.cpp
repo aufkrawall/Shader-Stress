@@ -1,5 +1,6 @@
 // RunJournal.cpp - Run context and the on-disk record of an active run.
 #include "core/RunJournal.h"
+#include "core/WheaMonitor.h"
 #include <cinttypes>
 #include <cstring>
 #ifndef PLATFORM_WINDOWS
@@ -232,6 +233,8 @@ bool JournalCheckPreviousRun() {
   if (!record) return true;
   s_notice = DescribeUnfinishedRun(*record, BootEpoch());
   if (KeepLog()) s_notice += L" Its log was kept as ShaderStress-previous.log.";
+  const std::wstring whea = DescribeWheaSince(record->epochSec - std::min(record->epochSec, record->elapsedSec));
+  if (!whea.empty()) s_notice += L" " + whea;
   return true;
 }
 

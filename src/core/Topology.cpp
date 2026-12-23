@@ -315,38 +315,72 @@ const CpuTopology &GetTopology() {
   return topo;
 }
 
-int PinThreadToWorkerSlot(int workerIdx) {
-  const CpuTopology &t = GetTopology();
-  if (t.workerOrder.empty()) return -1;
-  [[maybe_unused]] const LogicalCpu &c =
-      t.cpus[(size_t)t.workerOrder[(size_t)workerIdx % t.workerOrder.size()]];
-  if (!t.pinningSupported) return -1;
+// Returns 0, or the system's error code (-1 without pinning support).
+static int64_t PinThreadTo(const LogicalCpu &c) {
 #ifdef PLATFORM_WINDOWS
   GROUP_AFFINITY ga{};
   ga.Group = (WORD)c.group;
   ga.Mask = (KAFFINITY)1 << c.number;
-  if (!SetThreadGroupAffinity(GetCurrentThread(), &ga, nullptr)) {
-    g_App.Log(L"Pinning failed for worker " + std::to_wstring(workerIdx) +
-              L" -> " + DescribeLp(c.lp) + L" (error " +
-              std::to_wstring(GetLastError()) + L")");
-    return -1;
-  }
-  return c.lp;
+  if (SetThreadGroupAffinity(GetCurrentThread(), &ga, nullptr)) return 0;
+  return std::max<int64_t>(1, GetLastError());
 #elif defined(PLATFORM_LINUX)
   cpu_set_t set;
   CPU_ZERO(&set);
   CPU_SET(c.lp, &set);
-  int rc = pthread_setaffinity_np(pthread_self(), sizeof(set), &set);
-  if (rc != 0) {
-    g_App.Log(L"Pinning failed for worker " + std::to_wstring(workerIdx) +
-              L" -> CPU " + std::to_wstring(c.lp) + L" (errno " +
-              std::to_wstring(rc) + L")");
-    return -1;
-  }
-  return c.lp;
+  return pthread_setaffinity_np(pthread_self(), sizeof(set), &set);
 #else
+  (void)c;
   return -1;
 #endif
+}
+
+int PinThreadToWorkerSlot(int workerIdx) {
+  const CpuTopology &t = GetTopology();
+  if (t.workerOrder.empty() || !t.pinningSupported) return -1;
+  const LogicalCpu &c = t.cpus[(size_t)t.workerOrder[(size_t)workerIdx % t.workerOrder.size()]];
+  const int64_t error = PinThreadTo(c);
+  if (!error) return c.lp;
+  g_App.Log(L"Pinning failed for worker " + std::to_wstring(workerIdx) + L" -> " + DescribeLp(c.lp) +
+            L" (error " + std::to_wstring(error) + L")");
+  return -1;
+}
+
+bool PinThreadToLp(int lp) {
+  const CpuTopology &t = GetTopology();
+  for (const LogicalCpu &c : t.cpus)
+    if (c.lp == lp) return t.pinningSupported && PinThreadTo(c) == 0;
+  return false;
+}
+
+int LpOfApicId(uint32_t apicId) {
+#if defined(__x86_64__) || defined(_M_X64)
+  // Each CPU only knows its own ID: ask them in turn, on a thread of its own.
+  static const std::vector<std::pair<uint32_t, int>> ids = [] {
+    std::vector<std::pair<uint32_t, int>> found;
+    std::thread([&] {
+      for (const LogicalCpu &c : GetTopology().cpus) {
+        if (!GetTopology().pinningSupported || PinThreadTo(c) != 0) continue;
+        uint32_t r[4] = {};
+#if defined(_MSC_VER) && !defined(__clang__)
+        int v[4];
+        __cpuid(v, 0);
+        const bool extended = v[0] >= 0xB;
+        __cpuidex(v, extended ? 0xB : 1, 0);
+        for (int i = 0; i < 4; ++i) r[i] = (uint32_t)v[i];
+#else
+        const bool extended = __get_cpuid_max(0, nullptr) >= 0xB;
+        __cpuid_count(extended ? 0xB : 1, 0, r[0], r[1], r[2], r[3]);
+#endif
+        found.emplace_back(extended && r[1] ? r[3] : r[1] >> 24, c.lp);
+      }
+    }).join();
+    return found;
+  }();
+  for (const auto &[id, lp] : ids)
+    if (id == apicId) return lp;
+#endif
+  (void)apicId;
+  return -1;
 }
 
 int CoreOfLp(int lp) {

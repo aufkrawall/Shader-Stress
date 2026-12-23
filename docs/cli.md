@@ -29,12 +29,12 @@ Windows ships one GUI executable plus a tiny `.com` launcher for the CLI path.
 | Command | Arguments | Interactive | Platforms | Notes |
 | --- | --- | --- | --- | --- |
 | `--wizard` | none | yes | Windows `.com` launcher, Linux, macOS | Forces the interactive CLI wizard. |
-| `--mode` | `dynamic`, `steady`, `decompress`, `storage`, `benchmark`, `corecycle` | no | Windows `.com` launcher, Linux, macOS | Starts a run without prompting. |
+| `--mode` | `dynamic`, `steady`, `decompress`, `storage`, `ram`, `compile`, `benchmark`, `corecycle` | no | Windows `.com` launcher, Linux, macOS | Starts a run without prompting. `ram` and `compile` run only the RAM tester or only the compiler simulation, until stopped unless `--duration` is given. |
 | `--benchmark` | none | no | Windows `.com` launcher, Linux, macOS | Shortcut for benchmark mode. |
 | `--verify` | `<hash>` | no | Windows `.com` launcher, Linux, macOS | Validates and decodes a benchmark hash. |
 | `--verify-result` | `<file>` | no | Windows `.com` launcher, Linux, macOS | Checks a benchmark result file's work proof and recomputes its sampled jobs (combine only with `--threads`, `--quiet`). Exits 4 if the proof fails. |
-| `--repro` | `<seed> <complexity>` | no | Windows `.com` launcher, Linux, macOS | Runs one workload case twice on one thread, prints the checksum, exits 5 if the runs differ. |
-| `--self-test` | none | no | Windows `.com` launcher, Linux, macOS | Runs the built-in unit tests (single-threaded, well under a second of work). |
+| `--repro` | `<seed> <complexity>` | no | Windows `.com` launcher, Linux, macOS | Runs one workload case twice on one thread, prints the checksum, exits 5 if the runs differ. `--cpu <n>` runs it on logical CPU n (as named in the log; not on macOS). |
+| `--self-test` | none | no | Windows `.com` launcher, Linux, macOS | Runs the built-in unit tests (a few seconds). |
 | `--perf-stats` | none | no | Windows `.com` launcher, Linux, macOS | Single-thread cost and numeric health (energy drift, max value, non-finite count) of each kernel. |
 | `--help` | none | no | Windows `.com` launcher, Linux, macOS | Prints CLI usage. |
 | `--version` | none | no | Windows `.com` launcher, Linux, macOS | Prints the app version. |
@@ -55,6 +55,7 @@ Windows ships one GUI executable plus a tiny `.com` launcher for the CLI path.
 | `--decomp-core` | `<n>` | `--mode decompress` | Runs one decoder on physical core rank N (1-based, in the topology's worker order). |
 | `--decomp-seed` | `<n>` | `--mode decompress` | First corpus seed as an unsigned decimal integer. Use the corpus seed from the error log to replay the same data. |
 | `--stop-on-error` | none | run commands | Ends the run at the first error (exit 5). The results show when and during which load it was found. |
+| `--stop-on-whea` | none | run commands, Windows | Ends the run (exit 5) when Windows reports a CPU or memory error, corrected or not. PCIe errors do not count. |
 | `--no-ram` | none | run commands | Never activates the RAM tester. |
 | `--no-io` | none | run commands | Never activates the storage tester (no temp file is written). |
 | `--no-decompress` | none | run commands | Assigns compute work where decompression workers would run (pure FP load). With `--mode storage`: raw pattern reads only, no compressed blocks. |
@@ -91,15 +92,17 @@ The wizard is intentionally limited to interactive terminal sessions.
 ## Output and Logging
 
 - Decode-only runs default to 15 seconds and report fixed corpus checks and worker-seconds spent on corpus generation, staging, decode and verification. On Windows, the package-power average uses sensor samples that end at least two seconds into the run. Start the CLI as administrator for access to the sensor.
-- Runtime logs are written to `ShaderStress.log` in the current working directory.
-- While a run is active, `ShaderStress-running.txt` (512 bytes, same folder) records the current load, the time into the run and the error count (at least every 10 seconds). If it is still there at the next start, the last run was never stopped (freeze, restart, killed program): this is printed once, and the log of that run is kept as `ShaderStress-previous.log`.
+- Runtime logs are written to `ShaderStress.log` in the current working directory. A log that holds errors is kept as `ShaderStress-previous.log` at the next start (one file; the latest such log replaces it). A start while another instance runs a test in the same folder writes `ShaderStress-second.log`.
+- Of many errors of one kind, the log lists the first 100 and then only every hundredth, thousandth and so on. All are counted.
+- `Coverage incomplete: ...` in the results means that the RAM or storage tester could not work, with the reason.
+- While a run is active, `ShaderStress-running.txt` (512 bytes, same folder) records the current load, the time into the run and the error count (at least every 10 seconds). If it is still there at the next start, the last run was never stopped (freeze, restart, killed program): this is printed once, and the log of that run is kept as `ShaderStress-previous.log`. On Windows the notice includes the hardware errors that Windows logged since that run started.
 - Interactive terminal sessions show a live ANSI dashboard unless `--quiet` is used.
 - Non-interactive output remains plain text and ends with final summary lines.
 - Benchmark runs print the final benchmark hash when available, the online score (all finished jobs over the scored window, jobs/s), the average CPU package power and efficiency (jobs/s per W; power needs admin rights and the sensor) and write `ShaderStress-result.json` (work proof for the planned online leaderboard; no user or host names) to the working directory. Power windows write no result file.
 - `--verify` prints decoded hash contents (SS4: minute rates, online score, average power, efficiency, complete/challenge flags; legacy SS3 codes still decode) and returns a dedicated exit code if validation fails. Hash codes are obfuscated, not signed; the result file's proof is what verifies a run.
 - Final results show the average CPU package power after a 2 s warm-up when the sensor is available (Windows, admin rights); the log also has it per Dynamic phase.
-- On Windows, hardware errors that the system itself reported during the run (WHEA events, for example corrected machine checks) are listed as `Hardware errors reported by Windows (WHEA)`; details are in the log. They do not count as errors and do not affect the exit code.
-- Final results list verified job pairs, jobs repeated on another core (single-core phases only), golden checks, decompression passes, verified RAM/I/O bytes, errors per source (CPU/RAM/I/O) and the logical CPUs blamed for CPU errors.
+- On Windows, hardware errors that the system itself reported during the run (WHEA events, for example corrected machine checks) are listed as `Hardware errors reported by Windows (WHEA)`; details are in the log. They do not count as errors and only affect the exit code with `--stop-on-whea`.
+- Final results list verified job pairs, jobs repeated on another core (single-core phases, and jobs whose two results differed), golden checks, decompression passes, verified RAM/I/O bytes, errors per source (CPU/RAM/I/O) and the logical CPUs blamed for CPU errors.
 
 ## Exit Codes
 
@@ -108,11 +111,11 @@ The wizard is intentionally limited to interactive terminal sessions.
 | `0` | Success, no errors detected |
 | `1` | `--self-test` failed |
 | `2` | Invalid arguments |
-| `3` | Environment or setup error |
+| `3` | Environment or setup error; also when RAM or storage was to be tested and nothing of it could be |
 | `4` | Benchmark hash or result-file verification failed |
 | `5` | Hardware errors detected (CPU, RAM or I/O verification failed, a worker stopped making progress, or `--repro` re-run differed) |
 | `6` | Windows: the program crashed; the report is in `Crash_*` (other systems: 128 + signal number) |
-| `130` | Interrupted by Ctrl+C or termination signal |
+| `130` | Interrupted by Ctrl+C or termination signal without errors until then (with errors: `5`) |
 
 ## Examples
 

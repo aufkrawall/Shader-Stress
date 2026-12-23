@@ -1,6 +1,8 @@
 // WheaMonitor.cpp - Event log subscription, event parsing and counters
 // (WheaMonitor.h).
 #include "core/WheaMonitor.h"
+#include "core/Topology.h"
+#include <ctime>
 #ifdef PLATFORM_WINDOWS
 #include <winevt.h>
 #endif
@@ -74,6 +76,10 @@ bool ParseWheaEvent(const std::wstring &xml, WheaEvent &out) {
   if (!DataField(xml, L"MCABank").empty() || !DataField(xml, L"ApicId").empty()) {
     out.kind = WheaKind::Cpu;
     take(kCpu);
+    const std::string id = ToNarrow(DataField(xml, L"ApicId"));
+    char *end = nullptr;
+    const unsigned long v = strtoul(id.c_str(), &end, 0); // decimal or 0x...
+    if (!id.empty() && *end == '\0') out.apicId = (int64_t)v;
   } else if (!DataField(xml, L"PhysicalAddress").empty() || !DataField(xml, L"Module").empty() ||
              !DataField(xml, L"Card").empty()) {
     out.kind = WheaKind::Memory;
@@ -87,8 +93,59 @@ bool ParseWheaEvent(const std::wstring &xml, WheaEvent &out) {
   return true;
 }
 
+void NameWheaCpu(WheaEvent &e) {
+  if (e.apicId < 0) return;
+  const int lp = LpOfApicId((uint32_t)e.apicId);
+  if (lp >= 0) e.detail += L" = " + DescribeLp(lp);
+}
+
+std::wstring WheaQuery(uint64_t sinceEpochSec) {
+  std::wstring time;
+  if (sinceEpochSec) {
+    const time_t t = (time_t)sinceEpochSec;
+    std::tm utc{};
+#ifdef PLATFORM_WINDOWS
+    if (gmtime_s(&utc, &t) != 0) return WheaQuery(0);
+#else
+    if (!gmtime_r(&t, &utc)) return WheaQuery(0);
+#endif
+    char text[40];
+    strftime(text, sizeof(text), "%Y-%m-%dT%H:%M:%S.000Z", &utc);
+    time = L" and TimeCreated[@SystemTime>='" + ToWide(text) + L"']";
+  }
+  return L"*[System[Provider[@Name='Microsoft-Windows-WHEA-Logger'] and (Level=1 or Level=2 or Level=3)" + time + L"]]";
+}
+
+std::wstring DescribeWheaSince(uint64_t sinceEpochSec) {
+#ifdef PLATFORM_WINDOWS
+  EventLogReader reader(L"System", WheaQuery(sinceEpochSec).c_str(), true);
+  WheaLog log;
+  std::vector<std::wstring> lines;
+  for (int batch = 0; batch < 16; ++batch) {
+    const std::vector<std::wstring> events = reader.Poll();
+    for (const std::wstring &xml : events) {
+      WheaEvent e;
+      if (!ParseWheaEvent(xml, e)) continue;
+      NameWheaCpu(e);
+      const std::wstring line = log.Add(e);
+      if (!line.empty() && lines.size() < 2) lines.push_back(line.substr(line.find(L"reported a ") + 11));
+    }
+    if (events.size() < 64) break;
+  }
+  if (lines.empty()) return {};
+  std::wstring text = L"Since that run started, Windows logged " + std::to_wstring(log.Uncorrected()) +
+                      L" uncorrected and " + std::to_wstring(log.Corrected()) + L" corrected hardware errors: ";
+  for (size_t i = 0; i < lines.size(); ++i) text += (i ? L"; " : L"") + lines[i];
+  return text + L".";
+#else
+  (void)sinceEpochSec;
+  return {};
+#endif
+}
+
 std::wstring WheaLog::Add(const WheaEvent &e) {
   ++(e.corrected ? corrected_ : uncorrected_);
+  cpuOrMemory_ += e.kind == WheaKind::Cpu || e.kind == WheaKind::Memory;
   const std::wstring what = std::wstring(e.corrected ? L"corrected " : L"uncorrected ") + KindName(e.kind) +
                             L" error (event " + std::to_wstring(e.id) +
                             (e.detail.empty() ? std::wstring() : L", " + e.detail) + L")";
@@ -192,9 +249,7 @@ std::wstring EventLogReader::Problem() const { return impl_->problem; }
 
 void StartWheaMonitor() {
 #ifdef PLATFORM_WINDOWS
-  s_reader = std::make_unique<EventLogReader>(
-      L"System", L"*[System[Provider[@Name='Microsoft-Windows-WHEA-Logger'] and (Level=1 or Level=2 or Level=3)]]",
-      false);
+  s_reader = std::make_unique<EventLogReader>(L"System", WheaQuery(0).c_str(), false);
   g_App.Log(s_reader->Available() ? std::wstring(L"WHEA: watching the Windows log for hardware errors")
                                   : L"WHEA: not available (" + s_reader->Problem() + L")");
 #endif
@@ -205,6 +260,7 @@ void PollWheaMonitor() {
   for (const std::wstring &xml : s_reader->Poll()) {
     WheaEvent e;
     if (!ParseWheaEvent(xml, e)) continue;
+    NameWheaCpu(e);
     std::wstring line;
     {
       std::lock_guard<std::mutex> lk(s_mtx);
@@ -228,6 +284,11 @@ void StopWheaMonitor(bool pollFinal) {
 void ResetWheaCounts() {
   std::lock_guard<std::mutex> lk(s_mtx);
   s_log = WheaLog();
+}
+
+uint64_t WheaCpuOrMemoryErrors() {
+  std::lock_guard<std::mutex> lk(s_mtx);
+  return s_log.CpuOrMemory();
 }
 
 std::wstring FormatWheaCounts() {

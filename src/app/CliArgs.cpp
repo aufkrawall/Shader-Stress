@@ -51,6 +51,8 @@ std::optional<int> ParseModeValue(const std::wstring &text) {
   if (lowered == L"dynamic") return MODE_DYNAMIC;
   if (lowered == L"steady") return MODE_STEADY;
   if (lowered == L"decompress") return MODE_DECOMPRESS;
+  if (lowered == L"compile") return MODE_COMPILE;
+  if (lowered == L"ram") return MODE_RAM;
   if (lowered == L"storage") return MODE_STORAGE;
   if (lowered == L"benchmark") return MODE_BENCHMARK;
   if (lowered == L"corecycle" || lowered == L"core-cycle" || lowered == L"cycle")
@@ -129,6 +131,8 @@ void PrintCliHelp() {
       << "  decompress  Verified decompression on all selected workers (default 15 s).\n"
       << "  storage     Only the storage test, on all selected workers: reads compressed\n"
       << "              data from the drive, unpacks and checks it (default 15 s).\n"
+      << "  ram         Only the RAM tester, on all selected workers.\n"
+      << "  compile     Only the compiler simulation, on all selected workers.\n"
       << "  benchmark   Fixed 180 s throughput run with a shareable result hash.\n"
       << "  corecycle   One compute thread per physical core in turn (max single-core\n"
       << "              boost); finds per-core instability such as unstable undervolts.\n"
@@ -145,6 +149,8 @@ void PrintCliHelp() {
       << "  --bench-window <sec>     Benchmark: score only 1-180 s (testing; result is incomplete).\n"
       << "  --stop-on-error          End the run at the first error (exit 5); the results show when\n"
       << "                           and under which load it was found.\n"
+      << "  --stop-on-whea           Windows: also end the run (exit 5) when Windows reports a CPU or\n"
+      << "                           memory error, corrected or not.\n"
       << "  --threads <n>            Use at most N worker threads (fastest cores first).\n"
       << "  --phase <n>              Dynamic mode: repeat only phase N (numbers as in the log).\n"
       << "  --dwell <sec>            Core-cycle time per core (default 60).\n"
@@ -163,6 +169,7 @@ void PrintCliHelp() {
       << "                           jobs (seconds; --threads N to parallelize).\n"
       << "  --repro <seed> <complexity>\n"
       << "                           Run one job twice and compare (exit 5 on mismatch).\n"
+      << "  --cpu <n>                With --repro: run it on logical CPU n, as named in the log.\n"
       << "  --self-test              Run the built-in unit tests (fast, no stress).\n"
       << "  --test-fault <kind>      Internal: inject a crash, hang, endless job or wrong result.\n"
       << "  --hash-roundtrip         Internal: verify hash encode/decode roundtrip.\n"
@@ -179,11 +186,11 @@ void PrintCliHelp() {
             << "  0   Success, no errors detected\n"
             << "  1   Self-test failed\n"
             << "  2   Invalid arguments\n"
-            << "  3   Environment/setup problem\n"
+            << "  3   Environment/setup problem; also: RAM or storage was to be tested but could not be\n"
             << "  4   Hash or result verification failed\n"
             << "  5   Hardware errors detected (wrong CPU, RAM or I/O data, or a stalled worker)\n"
             << "  6   Crashed; report in Crash_* (Windows; other systems: 128 + signal)\n"
-            << "  130 Interrupted by Ctrl+C or a termination signal\n";
+            << "  130 Interrupted by Ctrl+C or a termination signal, no errors until then\n";
   std::cout << "\nExamples:\n"
             << "  " << inv << " --wizard\n"
             << "  " << inv << " --mode steady --isa avx2 --duration 600\n"
@@ -213,6 +220,24 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
     if (lowered == L"--io-readonly") { o.run.ioReadOnly = true; o.hasRunTuning = true; continue; }
     if (lowered == L"--no-decompress") { o.run.noDecomp = true; o.hasRunTuning = true; continue; }
     if (lowered == L"--stop-on-error") { o.run.stopOnError = true; o.hasRunTuning = true; continue; }
+    if (lowered == L"--stop-on-whea") {
+      o.run.stopOnWhea = true;
+      o.hasRunTuning = true;
+#ifndef PLATFORM_WINDOWS
+      AddError(result.errors, L"--stop-on-whea needs the Windows hardware error log.");
+#endif
+      continue;
+    }
+    if (lowered == L"--cpu") {
+      if (i + 1 >= args.size()) {
+        AddError(result.errors, L"Missing value for --cpu.");
+        break;
+      }
+      const auto cpu = ParseUint64(args[++i]);
+      if (cpu && *cpu < 65536) o.reproCpu = (int)*cpu;
+      else AddError(result.errors, L"--cpu requires the number of a logical CPU.");
+      continue;
+    }
     if (lowered == L"--test-fault") {
       const std::wstring kind = i + 1 < args.size() ? ToLowerCopy(args[++i]) : std::wstring();
       o.run.testFault = kind == L"crash"  ? TestFault::Crash
@@ -236,7 +261,8 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
       auto parsedMode = ParseModeValue(args[++i]);
       if (!parsedMode) {
         AddError(result.errors,
-                 L"Invalid value for --mode. Use dynamic, steady, decompress, storage, benchmark, or corecycle.");
+                 L"Invalid value for --mode. Use dynamic, steady, decompress, storage, ram, compile, benchmark, "
+                 L"or corecycle.");
         continue;
       }
       o.mode = *parsedMode;
@@ -447,9 +473,10 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
       (o.verifyRequested || o.reproRequested || o.forceWizard || o.runRequested || o.hasMode ||
        o.hasIsa || o.selfTestRequested || o.hashRoundtripRequested || o.noAvx512 || o.noAvx2 ||
        o.run.noRam || o.run.noIo || o.run.noDecomp || o.run.ramBytes || o.run.ioReadOnly || o.run.ioDepth ||
-       !o.run.ioDir.empty() || o.run.stopOnError || o.run.dynamicPhase || o.run.testFault != TestFault::None)) {
+       !o.run.ioDir.empty() || o.run.stopOnError || o.run.stopOnWhea || o.run.dynamicPhase || o.run.testFault != TestFault::None)) {
     AddError(result.errors, L"--verify-result only combines with --threads and --quiet.");
   }
+  if (o.reproCpu >= 0 && !o.reproRequested) AddError(result.errors, L"--cpu requires --repro.");
   if (o.verifyRequested && o.reproRequested)
     AddError(result.errors, L"--verify and --repro cannot be combined.");
 
@@ -493,6 +520,10 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
                             L"compute ISA, or other diagnostic options.");
   if (o.hasMode && o.mode == MODE_STORAGE && (o.forceWizard || o.reproRequested || o.hasIsa || o.run.noIo))
     AddError(result.errors, L"--mode storage cannot be combined with wizard, replay, compute ISA, or --no-io.");
+  if (o.hasMode && (o.mode == MODE_RAM || o.mode == MODE_COMPILE) &&
+      (o.forceWizard || o.reproRequested || o.hasIsa || (o.mode == MODE_RAM && o.run.noRam)))
+    AddError(result.errors, L"--mode ram and compile cannot be combined with wizard, replay, compute ISA, or "
+                            L"--no-ram (ram).");
 
   const bool hasPrimaryAction = o.forceWizard || o.verifyRequested || o.verifyResultRequested ||
                                 o.reproRequested ||

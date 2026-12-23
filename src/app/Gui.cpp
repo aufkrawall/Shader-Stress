@@ -357,9 +357,11 @@ LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     const std::wstring first = FormatFirstError();
     if (!first.empty()) partError += L"\nFound: " + first;
     const std::wstring unfinished = PreviousRunNotice();
-    const bool warn = !whea.empty() || !unfinished.empty();
+    const bool warn = !whea.empty() || !unfinished.empty() || !CoverageGaps().empty();
     if (!whea.empty()) partError += L"\nReported by Windows (WHEA): " + whea;
     if (!unfinished.empty()) partError += L"\n" + unfinished;
+    const std::wstring gaps = FormatCoverageGaps();
+    if (!gaps.empty()) partError += L"\n" + gaps;
     AuxStatus aux = GetAuxStatus();
     std::wstring part3 = L"\nVerified: " + FmtNum(vs.pairsMatched) + L" job pairs, " +
                          FmtNum(vs.goldenChecks) + L" golden, " + FmtNum(vs.decompPasses) +

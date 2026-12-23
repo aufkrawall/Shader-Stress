@@ -165,8 +165,11 @@ int FormatJobContext(char *buf, size_t cap) {
                    RunContextForCrash(), ctx.worker, ctx.lp, wl, (unsigned long long)ctx.seed,
                    ctx.complexity);
   if (n > 0 && (size_t)n < cap && ctx.workload >= WL_SCALAR && ctx.workload <= WL_SIMD_MIX) {
-    n += snprintf(buf + n, cap - (size_t)n, "Repro: --repro %llu %d --isa %s\n",
-                  (unsigned long long)ctx.seed, ctx.complexity, wl);
+    n += snprintf(buf + n, cap - (size_t)n, "Repro: --repro %llu %d --isa %s", (unsigned long long)ctx.seed,
+                  ctx.complexity, wl);
+    if (n > 0 && (size_t)n < cap)
+      n += ctx.lp >= 0 ? snprintf(buf + n, cap - (size_t)n, " --cpu %d\n", ctx.lp)
+                       : snprintf(buf + n, cap - (size_t)n, "\n");
   }
   if (n > 0 && (size_t)n < cap && ctx.worker >= 0)
     n += snprintf(buf + n, cap - (size_t)n,
