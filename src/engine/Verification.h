@@ -127,10 +127,16 @@ void ResetVerification();
 enum class ErrorSource { Cpu, Ram, Io };
 // Records a detected hardware error (increments g_App.errors, per-source and
 // per-logical-CPU counters) and logs `detail` with the load it happened under.
-void ReportHardwareError(ErrorSource src, int lp, const std::wstring &detail);
-// Whether the `n`-th error of a source gets its own log line: the first 100,
-// then one per hundred, thousand... A badly unstable system finds thousands per
-// second, and the log must neither fill the drive nor slow the workers down.
+// `always`: a rare report (stalled worker) that the log limit never drops.
+void ReportHardwareError(ErrorSource src, int lp, const std::wstring &detail, bool always = false);
+// Logs what later runs of a disputed job showed ("decided", "open"); `lp` = CPU
+// to blame, -1 = still open. The error itself is counted already.
+void LogErrorVerdict(int lp, const std::wstring &line);
+// Whether the `n`-th report of a kind (source and logical CPU, verdicts apart)
+// gets its own log line: the first 100, then one per hundred, thousand... A badly
+// unstable system finds thousands per second, and the log must neither fill the
+// drive nor slow the workers down. Counted in reports, not in errors: words that
+// were only added up must not use up the lines of the next, different fault.
 bool ErrorWorthLogging(uint64_t n);
 // A tester of this run could not work (drive full, no free memory...): `why` is
 // shown with the results, so that nobody takes the part for tested.
@@ -146,8 +152,7 @@ std::wstring FormatCoverageGaps(bool *untested = nullptr);
 // Clears recorded coverage gaps (self-tests).
 void ClearCoverageGaps();
 // Adds `count` errors without logging (bulk counts after detailed reports).
-// Returns the updated per-source error count (0 if `count` is 0).
-uint64_t AddHardwareErrors(ErrorSource src, int lp, uint64_t count);
+void AddHardwareErrors(ErrorSource src, int lp, uint64_t count);
 // Moves one CPU error counted without a known culprit (lp -1) to `lp` once a
 // later check decided it. Totals stay unchanged.
 void AttributeCpuError(int lp);

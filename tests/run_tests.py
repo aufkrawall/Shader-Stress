@@ -1064,6 +1064,9 @@ def test_smoke_injected_faults(b):
     check(ret == 5 and "first error after " in out and "during Steady" in out and
           time.monotonic() - start < 15 and re.search(r"CPU ERROR: result mismatch .*\[during Steady", log),
           "a wrong result ends the run with --stop-on-error; time and load are reported", out + err)
+    check(re.search(r"Error CPUs: CPU \d+ [^,]*, [^,]* x1\s*$", out, re.M) is not None,
+          "--stop-on-error waits until the faulty CPU is known",
+          out + "\n".join(l for l in log.splitlines() if "CPU ERROR" in l))
     # Without --stop-on-error the cores settle which of them was wrong.
     ret, out, err = run(b, ["--mode", "steady", "--duration", "2", "--no-ram", "--no-io", "--no-decompress"] + LIGHT +
                         ["--test-fault", "wrong", "--isa", "scalar"])

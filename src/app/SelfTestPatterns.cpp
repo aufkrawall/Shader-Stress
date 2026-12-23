@@ -496,6 +496,39 @@ void TestPairDisputes(SelfCheckFn check) {
   t.Dispute(kType, 9, 1, 1, 10, kWrong, 2, 20, kRight);
   t.Reset();
   Check(!t.OpenDisputes(), "pair disputes: a new run starts without them");
+
+  // Regression: --stop-on-error ended the run before the faulty CPU was named.
+  // A dispute counts as unsettled from the error on, also while it is repeated.
+  bool counted = !t.UnsettledDisputes();
+  {
+    const RelayTable::Hold hold(t);
+    counted &= t.UnsettledDisputes() == 1; // error counted, dispute not open yet
+    t.Dispute(kType, 9, 1, 1, 10, kWrong, 2, 20, kRight);
+  }
+  counted &= t.UnsettledDisputes() == 1 && t.TakeDispute(3, e) && !t.OpenDisputes() && t.UnsettledDisputes() == 1;
+  t.PutBack(e); // interrupted
+  counted &= t.UnsettledDisputes() == 1 && t.TakeDispute(1, e) &&
+             t.Settle(e, 1, 10, kWrong, kWrong) == RelayVerdict::Confirmed && t.UnsettledDisputes() == 1 &&
+             t.TakeDispute(3, e) && t.Settle(e, 3, 30, kRight, kRight) == RelayVerdict::SuspectFirst &&
+             !t.UnsettledDisputes();
+  t.Store(kType, 11, 100, kRight, 1, 10, 1, 10); // agreed on one core, then another differs
+  counted &= !t.UnsettledDisputes() && t.Take(kType, 2, e) &&
+             t.Settle(e, 2, 20, kWrong, kWrong) == RelayVerdict::Disputed && t.UnsettledDisputes() == 1 &&
+             t.TakeDispute(3, e);
+  t.Reset(); // the next run begins while core 3 repeats the job
+  counted &= t.Settle(e, 3, 30, kRight, kRight) == RelayVerdict::Agree && !t.UnsettledDisputes();
+  t.PutBack(e);
+  counted &= !t.Size() && !t.UnsettledDisputes();
+  for (uint64_t s = 0; s < RelayTable::kCapacity + 5; ++s) t.Dispute(kType, s, 1, 1, 10, kWrong, 2, 20, kRight);
+  counted &= t.UnsettledDisputes() == (int)RelayTable::kCapacity && t.OpenDisputes() == t.UnsettledDisputes();
+  Check(counted, "pair disputes: unsettled from the error until the verdict, never across runs",
+        std::to_string(t.UnsettledDisputes()) + " unsettled");
+
+  ErrorStop stop(3);
+  bool waits = !stop.Due(0, 0) && !stop.Due(0, 1);                         // no error
+  for (int i = 0; i < 3; ++i) waits &= !stop.Due(1, 1);                    // the verdict is on its way
+  Check(waits && stop.Due(1, 1) && ErrorStop(3).Due(1, 0) && ErrorStop(3).Due(5, 0),
+        "stop on error: waits for the faulty CPU's name, but not for ever");
 }
 
 void TestStaircase(SelfCheckFn check) {

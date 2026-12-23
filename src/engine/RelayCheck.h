@@ -23,6 +23,7 @@ struct RelayEntry {
   uint64_t otherResult = 0;
   bool confirmed = true; // `core` computed `result` more than once
   int skipCore = -1; // last core that repeated it without settling it
+  uint32_t run = 0;  // contents of the table it belongs to (Reset)
 };
 
 enum class RelayVerdict {
@@ -60,7 +61,9 @@ public:
   // take it as long as it has not repeated its result.
   bool TakeDispute(int core, RelayEntry &out);
   int OpenDisputes() const { return disputes_.load(std::memory_order_relaxed); }
-  void PutBack(const RelayEntry &e); // the repetition was interrupted
+  // Those plus the ones a core is repeating right now or is about to open (Hold).
+  int UnsettledDisputes() const { return unsettled_.load() + holds_.load(); }
+  void PutBack(const RelayEntry &e) { Insert(e, false); } // the repetition was interrupted
   size_t Size();
 
   // True when `mine` needs a second execution on `core` before Settle.
@@ -70,12 +73,43 @@ public:
   // interrupted) and keeps the entry where another core can still use it.
   RelayVerdict Settle(const RelayEntry &e, int core, int lp, uint64_t mine, uint64_t again);
 
+  // Counts as an unsettled dispute while it lives: between counting an error and
+  // opening its dispute the watchdog must not take the error for a settled one.
+  class Hold {
+  public:
+    explicit Hold(RelayTable &t) : t_(t) { ++t_.holds_; }
+    ~Hold() { --t_.holds_; }
+    Hold(const Hold &) = delete;
+    Hold &operator=(const Hold &) = delete;
+
+  private:
+    RelayTable &t_;
+  };
+
 private:
   static bool Usable(const RelayEntry &e, int core);
+  // `opens`: `e` is a new dispute. Entries of an earlier run are dropped.
+  void Insert(const RelayEntry &e, bool opens);
+  bool Close(const RelayEntry &e); // its dispute is decided; false: of an earlier run
   void Remove(std::deque<RelayEntry>::iterator it); // caller holds mtx_
   std::mutex mtx_;
   std::deque<RelayEntry> entries_; // oldest first
   std::atomic<int> disputes_{0};   // disputed ones among them
+  std::atomic<int> unsettled_{0};  // and those taken out to be repeated
+  std::atomic<int> holds_{0};
+  std::atomic<uint32_t> run_{0};
 };
 
 RelayTable &GlobalRelayTable();
+
+// --stop-on-error: when the first error ends the run. A pair that differed only
+// names the faulty CPU after other runs of its job, so unsettled disputes get
+// `checks` watchdog checks; two cores that both repeat their result never settle.
+class ErrorStop {
+public:
+  explicit ErrorStop(int checks) : checks_(checks) {}
+  bool Due(uint64_t errors, int unsettled) { return errors && (unsettled <= 0 || ++waited_ > checks_); }
+
+private:
+  int checks_, waited_ = 0;
+};

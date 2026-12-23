@@ -6,6 +6,7 @@
 #include "engine/AuxStress.h"
 #include "engine/BenchProof.h"
 #include "engine/RateMeter.h"
+#include "engine/RelayCheck.h"
 #include "engine/Scheduler.h"
 #include "engine/StallDetector.h"
 #include "engine/StoragePrep.h"
@@ -62,12 +63,14 @@ static void CheckStalledWorkers(StallDetector &stalls) {
       ReportHardwareError(ErrorSource::Cpu, w.lp.load(),
                           who + L" made no progress for " + std::to_wstring(StallChecks() / 4) + L" s in " +
                               DescribeWorkerJob(w) +
-                              L": a job that never ends points to corrupted data or a faulty core");
+                              L": a job that never ends points to corrupted data or a faulty core",
+                          true);
     else if (e == StallEvent::Endless)
       ReportHardwareError(ErrorSource::Cpu, w.lp.load(),
                           who + L" has been in one job for " + std::to_wstring(EndlessJobChecks() / 4) + L" s: " +
                               DescribeWorkerJob(w) +
-                              L". The largest jobs take about a second: corrupted data or a faulty core");
+                              L". The largest jobs take about a second: corrupted data or a faulty core",
+                          true);
     else
       g_App.Log(L"Stalled " + who + L" continued");
   }
@@ -173,6 +176,7 @@ void Watchdog() {
   uint32_t minutesLogged = 0;
   StartWheaMonitor();
   StallDetector stalls(StallChecks(), EndlessJobChecks());
+  ErrorStop errorStop(12); // up to 3 s for the runs that name the faulty CPU
 
   while (!g_App.quit) {
     bool currentRunning = g_App.running;
@@ -311,7 +315,8 @@ void Watchdog() {
       if (g_App.maxDuration.load() > 0 && runStart > 0 && !cutPending &&
           (now - runStart) / 1000 >= g_App.maxDuration.load())
         stopReason = L"Max duration reached. Stopping.";
-      else if (g_RunOpts.stopOnError && g_App.errors.load() > 0)
+      else if (g_RunOpts.stopOnError &&
+               errorStop.Due(g_App.errors.load(), GlobalRelayTable().UnsettledDisputes()))
         stopReason = L"Error found (--stop-on-error). Stopping.";
       else if (g_RunOpts.stopOnWhea && WheaCpuOrMemoryErrors() > 0)
         stopReason = L"Windows reported a CPU or memory error (--stop-on-whea). Stopping.";

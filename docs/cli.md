@@ -54,7 +54,7 @@ Windows ships one GUI executable plus a tiny `.com` launcher for the CLI path.
 | `--dwell` | `<seconds>` | `--mode corecycle` | Time per core in core-cycle mode (default 60). With `--isa auto` the time is split between the load types (from 10 s every core gets all of them per visit). |
 | `--decomp-core` | `<n>` | `--mode decompress` | Runs one decoder on physical core rank N (1-based, in the topology's worker order). |
 | `--decomp-seed` | `<n>` | `--mode decompress` | First corpus seed as an unsigned decimal integer. Use the corpus seed from the error log to replay the same data. |
-| `--stop-on-error` | none | run commands | Ends the run at the first error (exit 5). The results show when and during which load it was found. |
+| `--stop-on-error` | none | run commands | Ends the run at the first error (exit 5). The results show when and during which load it was found. If two cores disagree, the run goes on for up to 3 seconds until other runs of the job name the faulty one. |
 | `--stop-on-whea` | none | run commands, Windows | Ends the run (exit 5) when Windows reports a CPU or memory error, corrected or not. PCIe errors do not count. |
 | `--no-ram` | none | run commands | Never activates the RAM tester. |
 | `--no-io` | none | run commands | Never activates the storage tester (no temp file is written). |
@@ -93,7 +93,7 @@ The wizard is intentionally limited to interactive terminal sessions.
 
 - Decode-only runs default to 15 seconds and report fixed corpus checks and worker-seconds spent on corpus generation, staging, decode and verification. On Windows, the package-power average uses sensor samples that end at least two seconds into the run. Start the CLI as administrator for access to the sensor.
 - Runtime logs are written to `ShaderStress.log` in the current working directory. A log that holds errors is kept as `ShaderStress-previous.log` at the next start (one file; the latest such log replaces it). A start while another instance runs a test in the same folder writes `ShaderStress-second.log`.
-- Of many errors of one kind, the log lists the first 100 and then only every hundredth, thousandth and so on. All are counted.
+- Of many error lines of one kind (error source and logical CPU), the log lists the first 100 and then only every hundredth, thousandth and so on. All errors are counted. Stalled workers are always listed.
 - `Coverage incomplete: ...` in the results means that the RAM or storage tester could not work, with the reason.
 - While a run is active, `ShaderStress-running.txt` (512 bytes, same folder) records the current load, the time into the run and the error count (at least every 10 seconds). If it is still there at the next start, the last run was never stopped (freeze, restart, killed program): this is printed once, and the log of that run is kept as `ShaderStress-previous.log`. On Windows the notice includes the hardware errors that Windows logged since that run started.
 - Interactive terminal sessions show a live ANSI dashboard unless `--quiet` is used.

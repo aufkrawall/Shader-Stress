@@ -156,16 +156,31 @@ void TestErrorLimits(SelfCheckFn check) {
             ErrorWorthLogging(1000) && !ErrorWorthLogging(1100) && ErrorWorthLogging(1000000) && lines < 150,
         "errors: a flood of errors is counted, not written line by line", std::to_string(lines) + " lines per million");
 
-  // Exact post-increment count returned by AddHardwareErrors (avoids racing load).
+  // Regression: words that were only added up used up the lines of later, different
+  // faults; so did the errors of another core. Verdicts were not limited at all.
   const uint64_t savedErrors = g_App.errors.load();
-  const uint64_t baseIo = GetVerifyStats().ioErrors;
-  const uint64_t n0 = AddHardwareErrors(ErrorSource::Io, -1, 0);
-  const uint64_t n1 = AddHardwareErrors(ErrorSource::Io, -1, 1);
-  const uint64_t n2 = AddHardwareErrors(ErrorSource::Io, -1, 3);
+  auto logged = [](const wchar_t *text) {
+    int n = 0;
+    for (const std::wstring &line : g_App.GetLogHistorySnapshot()) n += line.find(text) != std::wstring::npos;
+    return n;
+  };
+  constexpr int kCpuA = 70001, kCpuB = 70002; // no real CPU
+  AddHardwareErrors(ErrorSource::Ram, -1, 5000);
+  ReportHardwareError(ErrorSource::Ram, -1, L"limit test: RAM word after a burst");
+  for (int i = 0; i < 250; ++i) {
+    ReportHardwareError(ErrorSource::Cpu, kCpuA, L"limit test: flood");
+    LogErrorVerdict(kCpuA, L"limit test: verdict");
+  }
+  ReportHardwareError(ErrorSource::Cpu, kCpuB, L"limit test: second core");
+  ReportHardwareError(ErrorSource::Cpu, kCpuA, L"limit test: stalled", true);
   g_App.errors = savedErrors;
-  check(n0 == 0 && n1 == baseIo + 1 && n2 == baseIo + 4,
-        "errors: AddHardwareErrors returns the exact updated per-source sequence number",
-        std::to_string(n1) + ", " + std::to_string(n2));
+  check(logged(L"RAM word after a burst") == 1 && logged(L"limit test: second core") == 1 &&
+            logged(L"limit test: stalled") == 1,
+        "errors: a burst leaves room for other faults, other cores and rare reports", "");
+  check(logged(L"limit test: flood") == 101 && logged(L"limit test: verdict") == 101 &&
+            logged(L"[report 200 of this kind") == 2,
+        "errors: error lines and dispute verdicts are both limited",
+        std::to_string(logged(L"limit test: flood")) + " / " + std::to_string(logged(L"limit test: verdict")));
 
   // Regression: a storage or RAM tester that could not work left no trace in the
   // results, and the run counted as passed.

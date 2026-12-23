@@ -29,6 +29,22 @@ std::vector<CoverageGap> s_gaps;
 
 std::mutex s_lpErrMtx;
 std::map<int, uint64_t> s_lpErrors; // lp -> count (lp -1 = unknown)
+
+// Reports offered to the log per kind: error source or verdict, and logical CPU.
+constexpr int kVerdictLine = 100;
+std::mutex s_reportMtx;
+std::map<std::pair<int, int>, uint64_t> s_reports;
+
+void LogLimited(int kind, int lp, const std::wstring &line, bool always) {
+  uint64_t n;
+  {
+    std::lock_guard<std::mutex> lk(s_reportMtx);
+    n = ++s_reports[{kind, lp}];
+  }
+  if (!always && !ErrorWorthLogging(n)) return;
+  g_App.Log(line + (n >= 100 ? L" [report " + std::to_wstring(n) + L" of this kind; from here on only some are listed]"
+                             : L""));
+}
 } // namespace
 
 int ComplexityForPair(uint64_t pairId, uint64_t runSeed, int mode) {
@@ -261,14 +277,18 @@ void ResetVerification() {
     std::lock_guard<std::mutex> lk(s_lpErrMtx);
     s_lpErrors.clear();
   }
+  {
+    std::lock_guard<std::mutex> lk(s_reportMtx);
+    s_reports.clear();
+  }
   g_App.Log(L"Verification reset: run seed " + FmtHex64(GlobalJobStream().RunSeed()));
   if (!g_Golden.startupFault.empty())
     ReportHardwareError(ErrorSource::Cpu, -1,
                         L"reference jobs at program start gave wrong results (" + g_Golden.startupFault + L")");
 }
 
-uint64_t AddHardwareErrors(ErrorSource src, int lp, uint64_t count) {
-  if (count == 0) return 0;
+void AddHardwareErrors(ErrorSource src, int lp, uint64_t count) {
+  if (count == 0) return;
   g_App.errors.fetch_add(count, std::memory_order_relaxed);
   if (!s_firstErrorMs.load(std::memory_order_relaxed)) {
     std::lock_guard<std::mutex> lk(s_firstErrorMtx);
@@ -278,20 +298,20 @@ uint64_t AddHardwareErrors(ErrorSource src, int lp, uint64_t count) {
     }
   }
   switch (src) {
-  case ErrorSource::Cpu: {
-    const uint64_t n = s_cpuErrors.fetch_add(count, std::memory_order_relaxed) + count;
+  case ErrorSource::Cpu:
+    s_cpuErrors.fetch_add(count, std::memory_order_relaxed);
     {
       std::lock_guard<std::mutex> lk(s_lpErrMtx);
       s_lpErrors[lp] += count;
     }
-    return n;
-  }
+    break;
   case ErrorSource::Ram:
-    return s_ramErrors.fetch_add(count, std::memory_order_relaxed) + count;
+    s_ramErrors.fetch_add(count, std::memory_order_relaxed);
+    break;
   case ErrorSource::Io:
-    return s_ioErrors.fetch_add(count, std::memory_order_relaxed) + count;
+    s_ioErrors.fetch_add(count, std::memory_order_relaxed);
+    break;
   }
-  return 0;
 }
 
 void AttributeCpuError(int lp) {
@@ -314,14 +334,15 @@ bool ErrorWorthLogging(uint64_t n) {
   return n <= 100 || n % (step * 100) == 0;
 }
 
-void ReportHardwareError(ErrorSource src, int lp, const std::wstring &detail) {
-  const uint64_t n = AddHardwareErrors(src, lp, 1);
-  if (!ErrorWorthLogging(n)) return;
+void ReportHardwareError(ErrorSource src, int lp, const std::wstring &detail, bool always) {
+  AddHardwareErrors(src, lp, 1);
   const wchar_t *tag = src == ErrorSource::Cpu ? L"CPU" : src == ErrorSource::Ram ? L"RAM" : L"I/O";
   const std::wstring context = RunContextText();
-  g_App.Log(std::wstring(tag) + L" ERROR: " + detail + (context.empty() ? L"" : L" [during " + context + L"]") +
-            (n >= 100 ? L" [error " + std::to_wstring(n) + L" of this kind; from here on only some are listed]" : L""));
+  LogLimited((int)src, lp, std::wstring(tag) + L" ERROR: " + detail + (context.empty() ? L"" : L" [during " + context + L"]"),
+             always);
 }
+
+void LogErrorVerdict(int lp, const std::wstring &line) { LogLimited(kVerdictLine, lp, line, false); }
 
 void ClearCoverageGaps() {
   std::lock_guard<std::mutex> lk(s_gapMtx);

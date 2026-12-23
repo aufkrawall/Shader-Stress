@@ -44,6 +44,7 @@ void ResolveMismatch(WorkloadType type, const JobSpec &spec, uint64_t mine, int 
       ReportHardwareError(ErrorSource::Cpu, peer.lp, base + L" -> suspect this core");
     } else {
       // Error first: whoever settles the dispute moves it to the faulty CPU.
+      const RelayTable::Hold hold(GlobalRelayTable());
       ReportHardwareError(ErrorSource::Cpu, -1,
                           base + (core >= 0 && peerCore >= 0 ? L", one of the two is wrong: other runs of the job decide"
                                                              : L", culprit unknown"));
@@ -101,11 +102,12 @@ bool RepeatRelayJob(Worker &w, const RelayEntry &e, int core, int lp) {
   if (decided) { // the error itself was counted when the dispute was found
     const int suspect = verdict == RelayVerdict::SuspectFirst ? e.lp : e.otherLp;
     AttributeCpuError(suspect);
-    g_App.Log(L"CPU ERROR (decided): " + msg +
-              (core == e.core ? L"; it did not get its own result again" : L"; two cores agree") + L" -> suspect " +
-              DescribeLp(suspect));
+    LogErrorVerdict(suspect, L"CPU ERROR (decided): " + msg +
+                                 (core == e.core ? L"; it did not get its own result again" : L"; two cores agree") +
+                                 L" -> suspect " + DescribeLp(suspect));
   } else if (verdict == RelayVerdict::Confirmed) {
-    g_App.Log(L"CPU ERROR (open): " + msg + L"; both cores reproduce their own result: a third core decides");
+    LogErrorVerdict(-1, L"CPU ERROR (open): " + msg +
+                            L"; both cores reproduce their own result: a third core decides");
   } else if (verdict == RelayVerdict::Disputed) {
     ReportHardwareError(ErrorSource::Cpu, -1,
                         msg + (cut ? L"; re-check interrupted" : L"; both cores reproduce their own result") +
