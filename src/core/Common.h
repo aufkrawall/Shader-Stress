@@ -354,8 +354,9 @@ extern bool g_ForceNoAVX512;
 extern bool g_ForceNoAVX2;
 
 // Faults injected once into a run by the regression tests: the first compute
-// worker crashes, never returns from a job, or computes one wrong result.
-enum class TestFault { None, Crash, Hang, WrongResult };
+// worker crashes, never returns from a job (without or with stop checks), or
+// computes one wrong result.
+enum class TestFault { None, Crash, Hang, Endless, WrongResult };
 
 // Options that shape a stress run (CLI flags; GUI uses defaults).
 struct RunOptions {
@@ -688,6 +689,7 @@ struct alignas(64) Worker {
   std::atomic<uint64_t> localShaders{0};
   uint64_t streamJobs = 0; // job-stream jobs finished (golden cadence; worker thread only)
   std::atomic<uint64_t> beats{0}; // stop checks so far: progress (StallDetector.h)
+  std::atomic<uint64_t> jobs{0};  // jobs begun so far
   // Current job, for reports about this worker from other threads.
   std::atomic<uint64_t> jobSeed{0};
   std::atomic<int> jobWorkload{0}, jobComplexity{0};

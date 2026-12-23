@@ -4,6 +4,7 @@
 // truncated blocks never read or write out of range: ASan-checked in the
 // sanitizer build), the pinned dataset digest (identical on every compiler),
 // fault attribution and one short verified job. Single-threaded, a few MiB.
+#include "engine/Verification.h"
 #include "workloads/Decompress.h"
 #include "workloads/Workloads.h"
 #include <bit>
@@ -308,6 +309,22 @@ void TestDataset(SelfCheckFn check) {
   const uint32_t attr = RunDecompressAttributionTest();
   Check(attr == 0, "decompress: fault attribution (transient, compressed, history, persistent)",
         "failed bits " + std::to_string(attr));
+  // Regression: data that changed while stored counted as a RAM error, although
+  // the 4 MiB working set mostly stays in the CPU caches.
+  DecompressJobResult fault;
+  bool blame = true;
+  for (DecompFault f : {DecompFault::Transient, DecompFault::Persistent, DecompFault::GoldenMismatch}) {
+    fault.firstFault = f;
+    blame &= DecompSuspectLp(fault, 6) == 6;
+  }
+  for (DecompFault f : {DecompFault::CompressedCorrupt, DecompFault::HistoryCorrupt}) {
+    fault.firstFault = f;
+    blame &= DecompSuspectLp(fault, 6) == -1;
+  }
+  fault.firstFault = DecompFault::Transient;
+  fault.referenceCorrupt = true;
+  Check(blame && DecompSuspectLp(fault, 6) == -1,
+        "decompress: wrong output blames the core, changed data neither RAM nor a core for certain");
 
   const DecompressJobResult r = RunDecompressJob(kDecompGoldenSeed, kDecompChunks * 48, nullptr, nullptr, true);
   Check(r.passes == kDecompChunks && r.failures == 0 && !r.aborted &&

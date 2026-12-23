@@ -290,8 +290,15 @@ void AddHardwareErrors(ErrorSource src, int lp, uint64_t count) {
 void AttributeCpuError(int lp) {
   std::lock_guard<std::mutex> lk(s_lpErrMtx);
   const auto unknown = s_lpErrors.find(-1);
-  if (unknown != s_lpErrors.end() && --unknown->second == 0) s_lpErrors.erase(unknown);
+  if (unknown == s_lpErrors.end()) return; // its run ended meanwhile
+  if (--unknown->second == 0) s_lpErrors.erase(unknown);
   ++s_lpErrors[lp];
+}
+
+int DecompSuspectLp(const DecompressJobResult &r, int lp) {
+  const bool stored = r.firstFault == DecompFault::CompressedCorrupt || r.firstFault == DecompFault::HistoryCorrupt ||
+                      r.referenceCorrupt;
+  return stored ? -1 : lp;
 }
 
 void ReportHardwareError(ErrorSource src, int lp, const std::wstring &detail) {

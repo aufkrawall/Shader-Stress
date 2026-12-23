@@ -194,6 +194,13 @@ int SweepDwellMs(int cores) { return std::max(1000, SweepPhaseMs(cores) / std::m
 
 int SweepVisits(int cores) { return std::clamp(SweepPhaseMs(cores) / SweepDwellMs(cores), 1, std::max(1, cores)); }
 
+std::vector<int> StaircasePlan(int workers) {
+  const int steps = std::clamp(workers, 1, DYNAMIC_PHASE_MS / 100);
+  std::vector<int> plan;
+  for (int k = 1; k <= steps; ++k) plan.push_back((int)(((int64_t)std::max(1, workers) * k + steps - 1) / steps));
+  return plan;
+}
+
 std::vector<SweepWindow> SweepPlan(uint64_t sweep, int dwellMs) {
   static const int kOthers[3] = {kIsaLight, kIsaMix, kIsaHeavy};
   if (dwellMs < 2000) return {{kIsaSim, false, 40}, {kIsaSim, true, 30}, {kOthers[sweep % 3], false, 30}};
@@ -448,10 +455,10 @@ void DynamicLoop() {
       break;
     case kPhaseRamp: { // staircase: 1, 2, ... all workers (load-line / VRM step response)
       Start(DynamicPhaseIsaClass(pIdx, loop, rng()));
-      const int stepMs = std::max(100, dur / std::max(1, cpu));
-      for (int n = 1; ok && n <= cpu && elapsedMs() < dur; ++n) {
-        SetWork(n, 0, false, false);
-        ok = Sleep(stepMs);
+      const std::vector<int> plan = StaircasePlan(cpu);
+      for (size_t i = 0; ok && i < plan.size(); ++i) { // counted, so the last step is always all workers
+        SetWork(plan[i], 0, false, false);
+        ok = Sleep(dur / (int)plan.size());
       }
       break;
     }

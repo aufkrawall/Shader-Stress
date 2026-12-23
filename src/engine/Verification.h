@@ -133,6 +133,11 @@ void AddHardwareErrors(ErrorSource src, int lp, uint64_t count);
 // Moves one CPU error counted without a known culprit (lp -1) to `lp` once a
 // later check decided it. Totals stay unchanged.
 void AttributeCpuError(int lp);
+struct DecompressJobResult;
+// CPU to blame for a failed decompression pass on `lp`. -1 when the data itself
+// changed while it was stored: the working set is small enough to stay in the
+// CPU caches most of the time, so neither RAM nor this core is proven faulty.
+int DecompSuspectLp(const DecompressJobResult &r, int lp);
 
 struct VerifyStats {
   uint64_t pairsMatched = 0;
@@ -166,7 +171,6 @@ void CountGoldenCheck(bool failed);
 void CountRelayCheck(bool failed);
 void CountHandoff(uint64_t bytes);
 void CountHandoffJob();
-struct DecompressJobResult;
 void CountDecompPasses(const DecompressJobResult &result);
 void CountRamVerified(uint64_t bytes);
 void CountIoVerified(uint64_t bytes);

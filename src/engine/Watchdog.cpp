@@ -54,7 +54,8 @@ static void CheckStalledWorkers(StallDetector &stalls) {
     // RAM and I/O workers may wait for the system (page locking, the drive),
     // handoff members for a packet.
     const bool expected = !a.paused && (role == WorkerRole::Compute || role == WorkerRole::Decompress);
-    const StallEvent e = stalls.Observe(i, expected, w.beats.load(std::memory_order_relaxed));
+    const StallEvent e = stalls.Observe(i, expected, w.beats.load(std::memory_order_relaxed),
+                                        w.jobs.load(std::memory_order_relaxed));
     if (e == StallEvent::None) continue;
     const std::wstring who = L"worker " + std::to_wstring(i) + L" on " + DescribeLp(w.lp.load());
     if (e == StallEvent::Stalled)
@@ -62,6 +63,11 @@ static void CheckStalledWorkers(StallDetector &stalls) {
                           who + L" made no progress for " + std::to_wstring(StallChecks() / 4) + L" s in " +
                               DescribeWorkerJob(w) +
                               L": a job that never ends points to corrupted data or a faulty core");
+    else if (e == StallEvent::Endless)
+      ReportHardwareError(ErrorSource::Cpu, w.lp.load(),
+                          who + L" has been in one job for " + std::to_wstring(EndlessJobChecks() / 4) + L" s: " +
+                              DescribeWorkerJob(w) +
+                              L". The largest jobs take about a second: corrupted data or a faulty core");
     else
       g_App.Log(L"Stalled " + who + L" continued");
   }
@@ -166,7 +172,7 @@ void Watchdog() {
   uint64_t windowGen = 0, cutGen = 0;
   uint32_t minutesLogged = 0;
   StartWheaMonitor();
-  StallDetector stalls(StallChecks());
+  StallDetector stalls(StallChecks(), EndlessJobChecks());
 
   while (!g_App.quit) {
     bool currentRunning = g_App.running;

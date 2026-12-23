@@ -34,10 +34,22 @@ void ResolveMismatch(WorkloadType type, const JobSpec &spec, uint64_t mine, int 
                       DescribeLp(peer.lp) + L" -> " + FmtHex64(peer.result);
   if (aborted) {
     ReportHardwareError(ErrorSource::Cpu, -1, base + L"; re-check interrupted, culprit unknown");
-  } else if (third == mine && third != peer.result) {
-    ReportHardwareError(ErrorSource::Cpu, peer.lp,
-                        base + L"; re-check on " + DescribeLp(lp) +
-                            L" reproduced its result -> suspect " + DescribeLp(peer.lp));
+  } else if (third == mine) {
+    // Not proof against the peer: a faulty core can be wrong the same way every
+    // time. The next cores repeat the job (SettleDisputes); two runs on one core
+    // that differ leave no other suspect.
+    base += L"; re-check on " + DescribeLp(lp) + L" reproduced its result";
+    const int core = CoreOfLp(lp), peerCore = CoreOfLp(peer.lp);
+    if (core >= 0 && core == peerCore) {
+      ReportHardwareError(ErrorSource::Cpu, peer.lp, base + L" -> suspect this core");
+    } else {
+      // Error first: whoever settles the dispute moves it to the faulty CPU.
+      ReportHardwareError(ErrorSource::Cpu, -1,
+                          base + (core >= 0 && peerCore >= 0 ? L", one of the two is wrong: other runs of the job decide"
+                                                             : L", culprit unknown"));
+      GlobalRelayTable().Dispute((uint32_t)type, spec.seed, spec.complexity, peerCore, peer.lp, peer.result, core,
+                                 lp, mine);
+    }
   } else if (third == peer.result) {
     ReportHardwareError(ErrorSource::Cpu, lp,
                         base + L"; re-check on " + DescribeLp(lp) +
@@ -56,12 +68,10 @@ bool RelayActive(int mode) {
   return mode != MODE_BENCHMARK && g_App.activeCompilers.load(std::memory_order_relaxed) == 1;
 }
 
-// Repeats one job that another core finished earlier and compares the results
+// Repeats a job that another core finished earlier and compares the results
 // (RelayCheck.h). Returns false when the job was interrupted.
-bool RunRelayCheck(Worker &w, WorkloadType type, int lp) {
-  const int core = CoreOfLp(lp);
-  RelayEntry e;
-  if (!GlobalRelayTable().Take((uint32_t)type, core, e)) return true;
+bool RepeatRelayJob(Worker &w, const RelayEntry &e, int core, int lp) {
+  const WorkloadType type = (WorkloadType)e.type;
   auto interrupted = [] { return CurrentJob().stopped || g_App.quit.load(std::memory_order_relaxed); };
   BeginJob(type, e.seed, e.complexity);
   const uint64_t mine = RunComputeWorkload(type, e.seed, e.complexity);
@@ -80,7 +90,7 @@ bool RunRelayCheck(Worker &w, WorkloadType type, int lp) {
   }
   const RelayVerdict verdict = GlobalRelayTable().Settle(e, core, lp, mine, again);
   const bool decided = verdict == RelayVerdict::SuspectFirst || verdict == RelayVerdict::SuspectOther;
-  CountRelayCheck(verdict != RelayVerdict::Agree && !decided);
+  CountRelayCheck(verdict == RelayVerdict::SuspectSelf || verdict == RelayVerdict::Disputed);
   if (verdict == RelayVerdict::Agree) return true;
 
   std::wstring msg = L"cross-core mismatch " + JobLabel(type, e.seed, e.complexity) + L": " +
@@ -91,7 +101,11 @@ bool RunRelayCheck(Worker &w, WorkloadType type, int lp) {
   if (decided) { // the error itself was counted when the dispute was found
     const int suspect = verdict == RelayVerdict::SuspectFirst ? e.lp : e.otherLp;
     AttributeCpuError(suspect);
-    g_App.Log(L"CPU ERROR (decided): " + msg + L"; two cores agree -> suspect " + DescribeLp(suspect));
+    g_App.Log(L"CPU ERROR (decided): " + msg +
+              (core == e.core ? L"; it did not get its own result again" : L"; two cores agree") + L" -> suspect " +
+              DescribeLp(suspect));
+  } else if (verdict == RelayVerdict::Confirmed) {
+    g_App.Log(L"CPU ERROR (open): " + msg + L"; both cores reproduce their own result: a third core decides");
   } else if (verdict == RelayVerdict::Disputed) {
     ReportHardwareError(ErrorSource::Cpu, -1,
                         msg + (cut ? L"; re-check interrupted" : L"; both cores reproduce their own result") +
@@ -104,6 +118,21 @@ bool RunRelayCheck(Worker &w, WorkloadType type, int lp) {
                             L" -> suspect " + DescribeLp(lp));
   }
   return !cut;
+}
+
+// Single-core loads: repeats one stored job of another core.
+bool RunRelayCheck(Worker &w, WorkloadType type, int lp) {
+  const int core = CoreOfLp(lp);
+  RelayEntry e;
+  return !GlobalRelayTable().Take((uint32_t)type, core, e) || RepeatRelayJob(w, e, core, lp);
+}
+
+// Any load: repeats the job of an open dispute if this core can decide it.
+bool SettleDispute(Worker &w, int lp) {
+  if (GlobalRelayTable().OpenDisputes() <= 0) return true;
+  const int core = CoreOfLp(lp);
+  RelayEntry e;
+  return !GlobalRelayTable().TakeDispute(core, e) || RepeatRelayJob(w, e, core, lp);
 }
 
 } // namespace
@@ -148,6 +177,9 @@ void InjectTestFault(uint64_t &result) {
   case TestFault::Crash: *reinterpret_cast<volatile int *>((uintptr_t)0x10) = 1; break;
   case TestFault::Hang:
     for (;;) std::this_thread::sleep_for(std::chrono::milliseconds(50)); // never polls for a stop
+  case TestFault::Endless: // polls, but has far more to do than intended
+    while (!StopRequested()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    break;
   case TestFault::WrongResult: result ^= 1; break;
   case TestFault::None: break;
   }
@@ -183,6 +215,7 @@ void RunComputeJob(int idx, Worker &w, int lp) {
     CountPairPlacement(lp, peer.lp);
   if (outcome == PairOutcome::Mismatch)
     ResolveMismatch(type, spec, result, lp, peer);
+  if (outcome != PairOutcome::Mismatch && !SettleDispute(w, lp)) return;
   if (outcome == PairOutcome::Match && RelayActive(mode)) {
     GlobalRelayTable().Store((uint32_t)type, spec.seed, spec.complexity, result, CoreOfLp(peer.lp),
                              peer.lp, CoreOfLp(lp), lp);
@@ -290,11 +323,8 @@ void RunDecompJob(int idx, int lp, uint64_t &datasets, int workload = JOB_WORKLO
               std::to_wstring(idx) + L")");
   }
   if (r.failures) {
-    // Data that changed in memory (compressed input, decoded history, the
-    // original copy) points at RAM; wrong output from intact inputs at the CPU.
-    const bool memory = r.firstFault == DecompFault::CompressedCorrupt ||
-                        r.firstFault == DecompFault::HistoryCorrupt || r.referenceCorrupt;
-    ReportHardwareError(memory ? ErrorSource::Ram : ErrorSource::Cpu, lp,
+    const int suspect = DecompSuspectLp(r, lp);
+    ReportHardwareError(ErrorSource::Cpu, suspect,
                         L"decompression output mismatch on " + DescribeLp(lp) + L": " +
                             std::to_wstring(r.failures) + L"/" + std::to_wstring(r.passes) +
                             L" passes wrong (corpus seed " + std::to_wstring(r.datasetSeed) +
@@ -302,6 +332,7 @@ void RunDecompJob(int idx, int lp, uint64_t &datasets, int workload = JOB_WORKLO
                             FmtHex64(r.firstBadHash) + L", expected " + FmtHex64(r.expectedHash) +
                             L"; " + ToWide(DecompFaultName(r.firstFault)) +
                             (r.referenceCorrupt ? L"; original copy also changed in memory" : L"") +
+                            (suspect < 0 ? L" -> CPU caches, this core or RAM" : L"") +
                             L", worker " + std::to_wstring(idx) + L")");
   }
 }

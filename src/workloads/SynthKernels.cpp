@@ -59,6 +59,7 @@ void BeginJob(int workload, uint64_t seed, int complexity) {
     w->jobWorkload.store(workload, std::memory_order_relaxed);
     w->jobSeed.store(seed, std::memory_order_relaxed);
     w->jobComplexity.store(complexity, std::memory_order_relaxed);
+    w->jobs.store(w->jobs.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
   }
   JobAdmitted(); // sets ctx.stopped when the admission was revoked
 }

@@ -49,7 +49,13 @@ void TestJournal(SelfCheckFn check) {
 
 void TestStallDetector(SelfCheckFn check) {
   auto Check = [check](bool ok, const char *name, const std::string &detail = {}) { check(ok, name, detail); };
-  StallDetector d(3);
+  StallDetector detector(3, 1000);
+  // Polls and jobs move together here; TestEndlessJobs tells them apart.
+  struct {
+    StallDetector &d;
+    StallEvent Observe(size_t i, bool expected, uint64_t beats) { return d.Observe(i, expected, beats, beats); }
+    void Reset() { d.Reset(); }
+  } d{detector};
   bool quiet = true;
   for (uint64_t beat = 1; beat <= 20; ++beat) quiet &= d.Observe(0, true, beat) == StallEvent::None;
   Check(quiet, "stall: a polling worker is never reported");
@@ -78,18 +84,43 @@ void TestStallDetector(SelfCheckFn check) {
   Worker w;
   CurrentJob().slot = &w;
   CurrentJob().preemptible = false;
+  BeginJob(WL_SCALAR, 77, 4);
   BeginJob(WL_SCALAR, 77, 5);
-  const uint64_t before = w.beats.load();
+  const uint64_t before = w.beats.load(), jobs = w.jobs.load();
   RunComputeWorkload(WL_SCALAR, 77, 50);
   const uint64_t kernel = w.beats.load();
   RunComputeWorkload(WL_SCALAR_SIM, 77, 500);
   const uint64_t sim = w.beats.load();
   const std::wstring job = DescribeWorkerJob(w);
   CurrentJob() = saved;
-  Check(kernel > before && sim > kernel, "stall: jobs count progress at every stop check",
+  Check(kernel > before && sim > kernel && jobs == 2, "stall: jobs count progress at every stop check",
         std::to_string(kernel - before) + " / " + std::to_string(sim - kernel));
   Check(job.find(L"--repro 77 5 --isa scalar") != std::wstring::npos,
         "stall: another thread can name the job of a worker", ToNarrow(job));
+}
+
+// Regression: a job whose amount of work was corrupted kept polling for a stop,
+// so its worker looked alive for ever and nothing was reported.
+void TestEndlessJobs(SelfCheckFn check) {
+  auto Check = [check](bool ok, const char *name, const std::string &detail = {}) { check(ok, name, detail); };
+  StallDetector d(3, 5);
+  uint64_t beat = 0;
+  auto poll = [&](uint64_t job, bool expected = true) { return d.Observe(0, expected, ++beat, job); };
+  bool quiet = true;
+  for (uint64_t job = 1; job <= 10; ++job) // four checks per job: long, but they end
+    for (int i = 0; i < 5; ++i) quiet &= poll(job) == StallEvent::None;
+  for (int i = 0; i < 20; ++i) quiet &= poll(11, false) == StallEvent::None; // parked by a pause
+  Check(quiet, "stall: long and parked jobs are not reported");
+  int events = 0;
+  StallEvent seen = StallEvent::None;
+  for (int i = 0; i < 20; ++i)
+    if (const StallEvent e = poll(11); e != StallEvent::None) ++events, seen = e;
+  Check(events == 1 && seen == StallEvent::Endless && poll(12) == StallEvent::Recovered,
+        "stall: a job that polls but never ends is reported once", std::to_string(events));
+  // Without polls the earlier limit applies, and it stays one report.
+  events = 0;
+  for (int i = 0; i < 20; ++i) events += d.Observe(0, true, beat, 12) != StallEvent::None;
+  Check(events == 1, "stall: a hanging job is not reported a second time as endless", std::to_string(events));
 }
 
 void TestKnownGoldens(SelfCheckFn check) {
@@ -154,6 +185,7 @@ void TestSimdMix(SelfCheckFn check) {
 void RunFaultSelfTests(void (*check)(bool ok, const char *name, const std::string &detail)) {
   TestJournal(check);
   TestStallDetector(check);
+  TestEndlessJobs(check);
   TestKnownGoldens(check);
   TestSimdMix(check);
 }

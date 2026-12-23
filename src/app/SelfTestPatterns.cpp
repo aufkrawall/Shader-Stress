@@ -370,6 +370,7 @@ void TestRelayChecks(SelfCheckFn check) {
       case RelayVerdict::Disputed: ++r.disputed; break;
       case RelayVerdict::SuspectFirst: ++r.first; r.suspectLp = e.lp; break;
       case RelayVerdict::SuspectOther: ++r.other; r.suspectLp = e.otherLp; break;
+      case RelayVerdict::Confirmed: break; // pair disputes only (TestPairDisputes)
       }
     }
     for (int i = 0; i < 4; ++i, ++nextSeed)
@@ -452,6 +453,61 @@ void TestRelayChecks(SelfCheckFn check) {
   Check(unknown && FormatErrorCpus(64).find(L"CPU ?") == std::wstring::npos &&
             GetVerifyStats().cpuErrors == cpuErrors + 1,
         "relay: a decided dispute moves its error to the faulty CPU without counting it twice");
+  const std::wstring before = FormatErrorCpus(64);
+  AttributeCpuError(GetTopology().cpus[0].lp);
+  Check(FormatErrorCpus(64) == before, "relay: a dispute settled after its run ended blames nobody");
+}
+
+// Regression: when a job pair differed, the second core repeated the job and
+// blamed the other one if it got its own result again. A core that is wrong in
+// the same way every time therefore accused a healthy one.
+void TestPairDisputes(SelfCheckFn check) {
+  auto Check = [check](bool ok, const char *name, const std::string &detail = {}) { check(ok, name, detail); };
+  constexpr uint32_t kType = WL_AVX2;
+  constexpr uint64_t kRight = 0x55, kWrong = 0x57;
+  // Core 1 (lp 10) finished first, core 2 (lp 20) found the difference.
+  auto blamed = [&](uint64_t first, uint64_t second, int judge, uint64_t judged, RelayVerdict *verdict) {
+    RelayTable t;
+    t.Dispute(kType, 9, 400000, 1, 10, first, 2, 20, second);
+    RelayEntry e;
+    if (t.OpenDisputes() != 1 || t.TakeDispute(2, e) || !t.TakeDispute(judge, e) || t.OpenDisputes()) return -2;
+    *verdict = t.Settle(e, judge, judge * 10, judged, judged);
+    return *verdict == RelayVerdict::SuspectFirst ? e.lp : *verdict == RelayVerdict::SuspectOther ? e.otherLp : -1;
+  };
+  RelayVerdict v;
+  Check(blamed(kRight, kWrong, 3, kRight, &v) == 20 && blamed(kWrong, kRight, 3, kRight, &v) == 10,
+        "pair disputes: a third core names the wrong one, whichever found the difference");
+  Check(blamed(kWrong, kRight, 1, kRight, &v) == 10 && blamed(kWrong, kRight, 1, 0x77, &v) == 10,
+        "pair disputes: a core that cannot repeat its own result is the faulty one (no third core needed)");
+
+  RelayTable t;
+  RelayEntry e;
+  t.Dispute(kType, 9, 400000, 1, 10, kWrong, 2, 20, kRight);
+  bool open = t.TakeDispute(1, e) && t.Settle(e, 1, 10, kWrong, kWrong) == RelayVerdict::Confirmed;
+  open &= t.OpenDisputes() == 1 && !t.TakeDispute(1, e) && !t.TakeDispute(2, e);
+  open &= t.TakeDispute(3, e) && t.Settle(e, 3, 30, 0x99, 0x99) == RelayVerdict::SuspectSelf;
+  open &= !t.TakeDispute(3, e) && t.TakeDispute(4, e) && t.Settle(e, 4, 40, kRight, kRight) == RelayVerdict::SuspectFirst;
+  Check(open && !t.OpenDisputes() && !t.Size(),
+        "pair disputes: stay open while both cores repeat their result or the third is unstable itself");
+  Check(!t.Dispute(kType, 1, 1, 1, 10, 1, 1, 11, 2) && !t.Dispute(kType, 1, 1, -1, -1, 1, 2, 20, 2) && !t.Size(),
+        "pair disputes: SMT siblings and unknown cores have no other core to ask");
+  t.Dispute(kType, 9, 1, 1, 10, kWrong, 2, 20, kRight);
+  t.Reset();
+  Check(!t.OpenDisputes(), "pair disputes: a new run starts without them");
+}
+
+void TestStaircase(SelfCheckFn check) {
+  bool ok = true;
+  std::string bad;
+  for (int workers = 1; workers <= 600; ++workers) {
+    const std::vector<int> plan = StaircasePlan(workers);
+    bool good = !plan.empty() && plan.front() >= 1 && plan.back() == workers &&
+                DYNAMIC_PHASE_MS / (int)plan.size() >= 100 && (workers > 80 || plan.size() == (size_t)workers);
+    for (size_t i = 1; i < plan.size(); ++i) good &= plan[i] > plan[i - 1];
+    if (!good && ok) bad = std::to_string(workers) + " workers";
+    ok &= good;
+  }
+  check(ok, "patterns: the staircase rises to all workers on every CPU (it stopped at 80)", bad);
 }
 } // namespace
 
@@ -459,4 +515,6 @@ void RunPatternSelfTests(SelfCheckFn check) {
   TestPauseAndPulse(check);
   TestPhasePlan(check);
   TestRelayChecks(check);
+  TestPairDisputes(check);
+  TestStaircase(check);
 }

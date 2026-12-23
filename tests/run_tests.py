@@ -941,7 +941,7 @@ def test_smoke_corecycle(b):
     check("ISA auto: 2 windows per visit" in log and len(visits) >= 1,
           "corecycle on Auto adds bursts from idle to the constant load",
           "\n".join(l for l in log.splitlines() if "ore cycle" in l)[-1500:])
-    check(re.search(r"Cross-core checks: [1-9]\d* single-core jobs repeated on another core \(0 differed\)",
+    check(re.search(r"Cross-core checks: [1-9]\d* jobs repeated on another core \(0 differed\)",
                     out) is not None,
           "corecycle repeats each core's jobs on the next core", out)
 
@@ -957,6 +957,19 @@ def test_smoke_injected_faults(b):
     check(ret == 5 and "first error after " in out and "during Steady" in out and
           time.monotonic() - start < 15 and re.search(r"CPU ERROR: result mismatch .*\[during Steady", log),
           "a wrong result ends the run with --stop-on-error; time and load are reported", out + err)
+    # Without --stop-on-error the cores settle which of them was wrong.
+    ret, out, err = run(b, ["--mode", "steady", "--duration", "2", "--no-ram", "--no-io", "--no-decompress"] + LIGHT +
+                        ["--test-fault", "wrong", "--isa", "scalar"])
+    log = log_path.read_text(encoding="utf-8", errors="replace")
+    check(ret == 5 and "Errors: 1 (CPU 1," in out and re.search(r"Error CPUs: CPU \d+ [^,]*, [^,]* x1\s*$", out, re.M) and
+          re.search(r"did not get its own result again -> suspect|matched the peer -> suspect", log),
+          "a one-time wrong result is traced to its CPU by repeating the job",
+          out + err + "\n".join(l for l in log.splitlines() if "CPU ERROR" in l))
+    start = time.monotonic()
+    ret, out, err = run(b, base + ["--stop-on-error", "--test-fault", "endless", "--isa", "scalar"])
+    log = log_path.read_text(encoding="utf-8", errors="replace")
+    check(ret == 5 and "has been in one job for" in log and "never stopped" not in out and time.monotonic() - start < 18,
+          "a job that polls for a stop but never ends is reported", out + err + log[-1500:])
     start = time.monotonic()
     ret, out, err = run(b, base + ["--stop-on-error", "--test-fault", "hang", "--isa", "scalar"])
     log = log_path.read_text(encoding="utf-8", errors="replace")

@@ -15,6 +15,8 @@ void StopWorkerPool();
 // Watchdog checks (250 ms each) without progress that count as a stalled
 // worker, and the same time as the limit for leaving after a stop request.
 int StallChecks();
+// Watchdog checks within one job that count as a job without end.
+int EndlessJobChecks();
 // Last action of a worker thread.
 void ReportWorkerStopped(Worker &w);
 // True once a worker had to be left behind. Its memory must stay valid, so no
@@ -75,6 +77,10 @@ int DynamicPhaseIsaClass(int phase0, int loop, uint64_t random);
 int SweepPhaseMs(int cores);
 int SweepDwellMs(int cores); // per core, at least 1 s
 int SweepVisits(int cores);  // cores visited per phase: all of them, at most 48
+// Staircase ramp: busy workers of each step (equally long, at least 100 ms),
+// rising to all `workers`. Several per step where the phase is too short for
+// one at a time. Pure (unit tested).
+std::vector<int> StaircasePlan(int workers);
 // What one visit runs, in order; `percent` of the visit each (sum 100). Visits
 // under 2 s hold compiler sim, decompression and one of the other classes,
 // which changes with every complete sweep. Pure (unit tested).

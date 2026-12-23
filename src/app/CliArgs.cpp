@@ -164,7 +164,7 @@ void PrintCliHelp() {
       << "  --repro <seed> <complexity>\n"
       << "                           Run one job twice and compare (exit 5 on mismatch).\n"
       << "  --self-test              Run the built-in unit tests (fast, no stress).\n"
-      << "  --test-fault <kind>      Internal: inject a crash, hang or wrong result into a run.\n"
+      << "  --test-fault <kind>      Internal: inject a crash, hang, endless job or wrong result.\n"
       << "  --hash-roundtrip         Internal: verify hash encode/decode roundtrip.\n"
       << "  --perf-stats             Single-thread cost and health of every kernel.\n"
       << "  --no-avx512              Disable AVX-512 use.\n"
@@ -217,10 +217,11 @@ CliParseResult ParseCliArgs(const std::vector<std::wstring> &args) {
       const std::wstring kind = i + 1 < args.size() ? ToLowerCopy(args[++i]) : std::wstring();
       o.run.testFault = kind == L"crash"  ? TestFault::Crash
                         : kind == L"hang"  ? TestFault::Hang
+                        : kind == L"endless" ? TestFault::Endless
                         : kind == L"wrong" ? TestFault::WrongResult
                                            : TestFault::None;
       if (o.run.testFault == TestFault::None)
-        AddError(result.errors, L"--test-fault requires crash, hang or wrong.");
+        AddError(result.errors, L"--test-fault requires crash, hang, endless or wrong.");
       o.hasRunTuning = true;
       continue;
     }

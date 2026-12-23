@@ -223,8 +223,8 @@ void ReportNew(RamTester &t, int idx, RamPhase found) {
   for (; t.reportedRecords < t.recorded; ++t.reportedRecords, ++t.reported) {
     const PatternError &e = t.records[t.reportedRecords];
     const std::wstring where = L"tester " + std::to_wstring(idx) + L" pass " +
-                               std::to_wstring(t.pass) + L" " + RamPhaseName(found) +
-                               L" offset " + FmtHex64((e.index - t.baseIndex) * 8);
+                               std::to_wstring(t.pass) + L" " + RamPhaseName(found) + L" on " +
+                               DescribeLp(CurrentJob().lp) + L" offset " + FmtHex64((e.index - t.baseIndex) * 8);
     if (e.transient)
       ReportHardwareError(ErrorSource::Ram, -1,
                           L"transient read error: " + where + L" expected " + FmtHex64(e.expected) +
@@ -415,7 +415,13 @@ bool RunRamTesterSlice(int workerIdx, int testerIdx, int testerCount, uint64_t m
   uint64_t *p = t.mem.As<uint64_t>();
   const uint64_t seed = Mix64(t.threadSeed + t.pass);
   const uint64_t invert = (t.pass & 1) ? ~0ull : 0ull; // moving inversions
-  for (uint64_t step = 0; step < maxSteps && !StopRequested(); ++step) {
+  // The next load can keep this worker on RAM with another tester: leave this
+  // one for its new owner, which would otherwise wait for the rest of the pass.
+  auto mine = [&] {
+    return RamPoolIndexOf(workerIdx, WorkAssignment::Unpack(g_App.assignment.load(std::memory_order_acquire)),
+                          testerCount) == testerIdx;
+  };
+  for (uint64_t step = 0; step < maxSteps && !StopRequested() && mine(); ++step) {
     const auto t0 = std::chrono::steady_clock::now();
     const size_t errorsBefore = t.errors;
     // On ascending passes, interleave verification of old regions with the

@@ -5,6 +5,17 @@
 void RelayTable::Reset() {
   std::lock_guard<std::mutex> lk(mtx_);
   entries_.clear();
+  disputes_ = 0;
+}
+
+void RelayTable::Remove(std::deque<RelayEntry>::iterator it) {
+  if (it->disputed) disputes_.fetch_sub(1, std::memory_order_relaxed);
+  entries_.erase(it);
+}
+
+bool RelayTable::Usable(const RelayEntry &e, int core) {
+  if (e.disputed && !e.confirmed && e.core == core) return true; // was its result a one-time error?
+  return e.core != core && e.otherCore != core && e.skipCore != core;
 }
 
 void RelayTable::PutBack(const RelayEntry &e) {
@@ -16,9 +27,10 @@ void RelayTable::PutBack(const RelayEntry &e) {
     auto victim = std::find_if(entries_.begin(), entries_.end(),
                                [&](const RelayEntry &x) { return x.type == e.type && !x.disputed; });
     if (victim == entries_.end()) victim = std::find_if(entries_.begin(), entries_.end(), sameType);
-    entries_.erase(victim);
+    Remove(victim);
   }
   entries_.push_back(e);
+  if (e.disputed) disputes_.fetch_add(1, std::memory_order_relaxed);
 }
 
 void RelayTable::Store(uint32_t type, uint64_t seed, int complexity, uint64_t result, int coreA,
@@ -38,12 +50,40 @@ void RelayTable::Store(uint32_t type, uint64_t seed, int complexity, uint64_t re
   PutBack(e);
 }
 
+bool RelayTable::Dispute(uint32_t type, uint64_t seed, int complexity, int coreA, int lpA, uint64_t resultA,
+                         int coreB, int lpB, uint64_t resultB) {
+  if (coreA < 0 || coreB < 0 || coreA == coreB) return false;
+  RelayEntry e;
+  e.type = type;
+  e.seed = seed;
+  e.complexity = complexity; // any size: one repetition settles it
+  e.result = resultA;
+  e.core = coreA;
+  e.lp = lpA;
+  e.otherCore = coreB;
+  e.otherLp = lpB;
+  e.otherResult = resultB;
+  e.disputed = true;
+  e.confirmed = false;
+  PutBack(e);
+  return true;
+}
+
+bool RelayTable::TakeDispute(int core, RelayEntry &out) {
+  if (core < 0) return false;
+  std::lock_guard<std::mutex> lk(mtx_);
+  const auto it = std::find_if(entries_.begin(), entries_.end(),
+                               [&](const RelayEntry &e) { return e.disputed && Usable(e, core); });
+  if (it == entries_.end()) return false;
+  out = *it;
+  Remove(it);
+  return true;
+}
+
 bool RelayTable::Take(uint32_t type, int core, RelayEntry &out) {
   if (core < 0) return false;
   std::lock_guard<std::mutex> lk(mtx_);
-  auto usable = [&](const RelayEntry &e) {
-    return e.type == type && e.core != core && e.otherCore != core && e.skipCore != core;
-  };
+  auto usable = [&](const RelayEntry &e) { return e.type == type && Usable(e, core); };
   auto pick = entries_.end();
   for (auto it = entries_.end(); it != entries_.begin();) {
     --it;
@@ -56,7 +96,7 @@ bool RelayTable::Take(uint32_t type, int core, RelayEntry &out) {
   }
   if (pick == entries_.end()) return false;
   out = *pick;
-  entries_.erase(pick);
+  Remove(pick);
   return true;
 }
 
@@ -71,6 +111,12 @@ bool RelayTable::NeedsRerun(const RelayEntry &e, uint64_t mine) {
 
 RelayVerdict RelayTable::Settle(const RelayEntry &e, int core, int lp, uint64_t mine, uint64_t again) {
   RelayEntry unsettled = e; // for another core, not for this one again
+  if (e.disputed && core == e.core) {
+    if (mine != e.result) return RelayVerdict::SuspectFirst; // it cannot repeat its own result
+    unsettled.confirmed = true;
+    PutBack(unsettled);
+    return RelayVerdict::Confirmed;
+  }
   unsettled.skipCore = core;
   if (e.disputed) {
     if (mine == e.result) return RelayVerdict::SuspectOther;

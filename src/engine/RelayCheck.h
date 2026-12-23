@@ -3,7 +3,9 @@
 // pair then run on the same core, so a core that is wrong in the same way
 // every time agrees with itself. Finished pairs are therefore kept and
 // repeated by the next core; where two cores disagree reproducibly, a third
-// core decides which of them is wrong.
+// core decides which of them is wrong. Job pairs of the other loads that differ
+// end up here as well (Dispute): one of the two cores repeating its own result
+// does not prove the other one wrong.
 #pragma once
 #include "core/Common.h"
 #include "engine/Verification.h"
@@ -19,6 +21,7 @@ struct RelayEntry {
   int otherCore = -1, otherLp = -1;
   bool disputed = false;
   uint64_t otherResult = 0;
+  bool confirmed = true; // `core` computed `result` more than once
   int skipCore = -1; // last core that repeated it without settling it
 };
 
@@ -28,6 +31,7 @@ enum class RelayVerdict {
   Disputed,     // two cores, each reproducing its own result: undecided
   SuspectFirst, // decided here: the dispute's first core was wrong
   SuspectOther, // decided here: the dispute's second core was wrong
+  Confirmed,    // the first core got its disputed result again: still undecided
 };
 
 class RelayTable {
@@ -45,9 +49,17 @@ public:
   // physical cores coreA and coreB; < 0 = unknown placement, not kept).
   void Store(uint32_t type, uint64_t seed, int complexity, uint64_t result, int coreA, int lpA,
              int coreB, int lpB);
+  // A pair that differed: core A computed `resultA` once, core B `resultB`
+  // twice. False if no other execution can decide it (unknown or same core).
+  bool Dispute(uint32_t type, uint64_t seed, int complexity, int coreA, int lpA, uint64_t resultA,
+               int coreB, int lpB, uint64_t resultB);
   // Removes and returns a job of `type` that `core` has not computed yet:
   // open disputes first, then the newest. False if there is none.
   bool Take(uint32_t type, int core, RelayEntry &out);
+  // The same for open disputes of any type. The first core of a dispute may
+  // take it as long as it has not repeated its result.
+  bool TakeDispute(int core, RelayEntry &out);
+  int OpenDisputes() const { return disputes_.load(std::memory_order_relaxed); }
   void PutBack(const RelayEntry &e); // the repetition was interrupted
   size_t Size();
 
@@ -59,8 +71,11 @@ public:
   RelayVerdict Settle(const RelayEntry &e, int core, int lp, uint64_t mine, uint64_t again);
 
 private:
+  static bool Usable(const RelayEntry &e, int core);
+  void Remove(std::deque<RelayEntry>::iterator it); // caller holds mtx_
   std::mutex mtx_;
   std::deque<RelayEntry> entries_; // oldest first
+  std::atomic<int> disputes_{0};   // disputed ones among them
 };
 
 RelayTable &GlobalRelayTable();

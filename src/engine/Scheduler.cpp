@@ -337,6 +337,8 @@ void StopWorkerPool() {
 
 int StallChecks() { return g_RunOpts.testFault == TestFault::None ? 120 : 8; } // 30 s; tests 2 s
 
+int EndlessJobChecks() { return StallChecks() * (g_RunOpts.testFault == TestFault::None ? 4 : 1); } // 2 min
+
 void ReportWorkerStopped(Worker &w) {
   // Under the lock: the waiter in StopWorkerPool either sees the state or is
   // already waiting for the notification.

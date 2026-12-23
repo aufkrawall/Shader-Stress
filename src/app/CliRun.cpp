@@ -375,7 +375,7 @@ static void PrintFinalResults(const CliOptions &options) {
             << ToNarrow(FmtBytes(v.ioBytesVerified)) << "\n";
   if (v.relayChecks)
     std::cout << "Cross-core checks: " << v.relayChecks
-              << " single-core jobs repeated on another core (" << v.relayMismatches << " differed)\n";
+              << " jobs repeated on another core (" << v.relayMismatches << " differed)\n";
   if (v.handoffs)
     std::cout << "Core handoffs: " << v.handoffs << " packets checked (" << ToNarrow(FmtBytes(v.handoffBytes))
               << "), " << v.handoffJobs << " jobs repeated on the next core\n";

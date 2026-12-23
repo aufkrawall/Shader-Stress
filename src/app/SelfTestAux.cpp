@@ -7,6 +7,7 @@
 #include "engine/Verification.h"
 #include "workloads/Workloads.h"
 #include <string>
+#include <thread>
 
 using SelfCheckFn = void (*)(bool ok, const char *name, const std::string &detail);
 
@@ -488,6 +489,51 @@ void TestRamInterruptedPass(SelfCheckFn check) {
   g_RunOpts.ramBytes = savedRamBytes;
   CurrentJob() = savedCtx;
 }
+
+// Regression: a RAM worker kept its tester when the next load gave it another
+// one, because only the role was compared; the new owner of that tester waited
+// for the rest of the pass. The new assignment is published while the slice is
+// parked at its first stop check: no timing involved.
+void TestRamHandover(SelfCheckFn check) {
+  const uint64_t savedAssign = g_App.assignment.load(), savedRamBytes = g_RunOpts.ramBytes;
+  const int savedComps = g_App.activeCompilers.load(), savedDecomp = g_App.activeDecomp.load();
+  const bool savedRam = g_App.ramActive.load(), savedIo = g_App.ioActive.load();
+  g_RunOpts.ramBytes = 32ull << 20;
+  ConfigureRamPool(32ull << 20, 2);
+  WorkAssignment a;
+  a.ram = 2;
+  a.paused = true;
+  g_App.assignment = a.Pack();
+  const uint64_t passes = GetAuxStatus().ramPasses, verified = GetVerifyStats().ramBytesVerified;
+  const uint64_t parks = PatternParkCount();
+  bool ran = false;
+  std::thread worker([&] {
+    JobContext &ctx = CurrentJob();
+    ctx.worker = 0;
+    ctx.preemptible = true;
+    AdmitWork(WorkerRole::Ram, g_App.workGen.load() - 1);
+    ran = RunRamTesterSlice(0, 0, 2);
+  });
+  while (PatternParkCount() == parks) std::this_thread::yield();
+  a.ramPlace = 2; // worker 0 keeps the RAM role, but with tester 1
+  const bool moved = RoleOf(0, a) == WorkerRole::Ram && RamPoolIndexOf(0, a, 2) == 1 && RamPoolIndexOf(1, a, 2) == 0;
+  g_App.assignment = a.Pack();
+  PauseWork(false);
+  worker.join();
+  check(ran && moved && GetAuxStatus().ramPasses == passes && GetVerifyStats().ramBytesVerified == verified,
+        "ram: a worker that gets another tester hands over its old one at once",
+        std::to_string(GetAuxStatus().ramPasses - passes) + " passes finished on the old tester, moved " +
+            std::to_string(moved));
+  ReleaseRamTesters();
+  AuxStatusReset();
+  ConfigureRamPool(0, 1);
+  g_App.assignment = savedAssign;
+  g_App.activeCompilers = savedComps;
+  g_App.activeDecomp = savedDecomp;
+  g_App.ramActive = savedRam;
+  g_App.ioActive = savedIo;
+  g_RunOpts.ramBytes = savedRamBytes;
+}
 } // namespace
 
 void RunAuxSelfTests(SelfCheckFn check) {
@@ -496,4 +542,5 @@ void RunAuxSelfTests(SelfCheckFn check) {
   TestTransientRead(check);
   TestRamWritePhases(check);
   TestRamInterruptedPass(check);
+  TestRamHandover(check);
 }
