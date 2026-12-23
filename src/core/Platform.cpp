@@ -1,6 +1,7 @@
 // Platform.cpp - Cross-platform helpers: power requests, FPU mode, crash handlers
 #include "core/Common.h"
 #include "core/RunJournal.h"
+#include "core/SettingOverride.h"
 #include "workloads/Workloads.h"
 #include <csignal>
 #include <exception>
@@ -22,6 +23,21 @@
 static HANDLE g_PowerRequest = INVALID_HANDLE_VALUE;
 static bool g_TimerPeriodSet = false;
 
+bool KeepTimerResolution() {
+  // Windows 11 ignores timeBeginPeriod for a process whose windows are all
+  // minimised or covered, unless it opts out: Sleep(1) then takes about 10 ms and
+  // the frame and burst patterns lose their shape. Older systems reject the
+  // unknown flag and have no such rule.
+  PROCESS_POWER_THROTTLING_STATE state{};
+  state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+  state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | 0x4; // PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION
+  state.StateMask = 0;
+  if (SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof(state))) return true;
+  state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+  SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof(state));
+  return false;
+}
+
 void RequestHighPerformance() {
   REASON_CONTEXT context = {};
   context.Version = POWER_REQUEST_CONTEXT_VERSION;
@@ -33,6 +49,9 @@ void RequestHighPerformance() {
   }
   // 1 ms timer resolution while running: sharp load steps in dynamic mode.
   g_TimerPeriodSet = timeBeginPeriod(1) == TIMERR_NOERROR;
+  const bool kept = KeepTimerResolution();
+  g_App.Log(std::wstring(L"Timer: 1 ms resolution ") + (g_TimerPeriodSet ? L"on" : L"NOT available") +
+            (kept ? L", also while minimised" : L" (this Windows has no rule for minimised windows)"));
 }
 
 void ReleaseHighPerformance() {
@@ -48,6 +67,20 @@ void ReleaseHighPerformance() {
 }
 #endif
 
+#ifdef PLATFORM_LINUX
+static SettingOverride &CpuPolicy() {
+  static SettingOverride policy;
+  return policy;
+}
+#endif
+
+void RestoreCpuPolicy() {
+#ifdef PLATFORM_LINUX
+  if (const size_t n = CpuPolicy().Restore())
+    g_App.Log(L"CPU frequency policy: " + std::to_wstring(n) + L" settings put back");
+#endif
+}
+
 void DisablePowerThrottling() {
 #ifdef PLATFORM_WINDOWS
   // Opt this thread out of EcoQoS / execution-speed throttling.
@@ -58,23 +91,13 @@ void DisablePowerThrottling() {
   SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &PowerThrottling,
                        sizeof(PowerThrottling));
 #elif defined(PLATFORM_LINUX)
-  // Best effort (needs root): performance governor / EPP for this CPU.
-  int cpuIdx = sched_getcpu();
-  if (cpuIdx >= 0) {
-    const char *files[] = {"/sys/devices/system/cpu/cpu%d/cpufreq/scaling_governor",
-                           "/sys/devices/system/cpu/cpu%d/cpufreq/energy_performance_preference"};
-    for (const char *fmt : files) {
-      char path[128];
-      int len = snprintf(path, sizeof(path), fmt, cpuIdx);
-      if (len <= 0 || len >= (int)sizeof(path)) continue;
-      int fd = open(path, O_WRONLY);
-      if (fd >= 0) {
-        ssize_t w = write(fd, "performance", 11);
-        (void)w;
-        close(fd);
-      }
-    }
-  }
+  // Best effort (needs root): performance EPP / governor for this CPU until the
+  // program ends (RestoreCpuPolicy). EPP first: under the performance governor
+  // it reads as "performance" and cannot be changed.
+  const int cpu = sched_getcpu();
+  if (cpu >= 0)
+    for (const char *name : {"energy_performance_preference", "scaling_governor"})
+      CpuPolicy().Set("/sys/devices/system/cpu/cpu" + std::to_string(cpu) + "/cpufreq/" + name, "performance");
 #endif
   // macOS: No equivalent needed (no power throttling API)
 }

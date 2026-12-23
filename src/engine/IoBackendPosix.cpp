@@ -188,6 +188,7 @@ public:
         if (!open) break;
         io_event ev[64];
         const long got = syscall(SYS_io_getevents, ctx_, 1, 64, ev, nullptr);
+        if (got < 0 && errno == EINTR) continue;
         if (got <= 0) break;
         for (long k = 0; k < got; ++k) {
           const int i = (int)ev[k].data;

@@ -16,6 +16,9 @@ inline uint64_t PatternWord(uint64_t index, uint64_t seed) {
   return x ^ (x >> 29) ^ seed;
 }
 
+// Bytes of the "MemAvailable" line of /proc/meminfo, 0 without one. Pure (unit tested).
+uint64_t ParseMemAvailable(const std::string &meminfo);
+
 struct PatternError {
   uint64_t index = 0;     // word index within the verified region
   uint64_t expected = 0;
@@ -243,6 +246,12 @@ IoStreamer &GlobalIoStreamer();
 // Temp file path for the streamer (`tag` distinguishes self-test files), in
 // IoDirectory() or, when that is empty, the system temp folder.
 std::wstring IoTempFilePath(const wchar_t *tag);
+// Process id in the name of a storage tester file ("ShaderStress_io_1234.tmp",
+// "ShaderStress_io_7_1234.tmp"), 0 for any other name. Pure (unit tested).
+uint64_t IoFileOwner(const std::wstring &name);
+// Deletes such files in IoDirectory() whose program no longer runs (after a
+// freeze or power loss nobody else does). Returns their number.
+int RemoveLeftoverIoFiles();
 // Folder of the streamer's file (--io-path, GUI); empty = temp folder.
 // Thread-safe; applies the next time the streamer is configured.
 void SetIoDirectory(const std::wstring &dir);

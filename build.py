@@ -102,7 +102,7 @@ SRC_COMMON = [
     "src/app/SelfTestIo.cpp",
     "src/app/SelfTestPatterns.cpp", "src/app/SelfTestWhea.cpp", "src/app/SelfTestProof.cpp", "src/app/SelfTestBench.cpp", "src/app/SelfTestV5.cpp",
     "src/app/SelfTestDecomp.cpp", "src/app/SelfTestFaults.cpp", "src/app/SelfTestHandoff.cpp",
-    "src/app/SelfTestReference.cpp",
+    "src/app/SelfTestReference.cpp", "src/app/SelfTestSystem.cpp",
     "src/app/ShaderStress.cpp",
 ]
 

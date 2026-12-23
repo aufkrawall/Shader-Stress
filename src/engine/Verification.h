@@ -128,6 +128,21 @@ enum class ErrorSource { Cpu, Ram, Io };
 // Records a detected hardware error (increments g_App.errors, per-source and
 // per-logical-CPU counters) and logs `detail` with the load it happened under.
 void ReportHardwareError(ErrorSource src, int lp, const std::wstring &detail);
+// Whether the `n`-th error of a source gets its own log line: the first 100,
+// then one per hundred, thousand... A badly unstable system finds thousands per
+// second, and the log must neither fill the drive nor slow the workers down.
+bool ErrorWorthLogging(uint64_t n);
+// A tester of this run could not work (drive full, no free memory...): `why` is
+// shown with the results, so that nobody takes the part for tested.
+void NoteCoverageGap(ErrorSource src, const std::wstring &why);
+struct CoverageGap {
+  ErrorSource source = ErrorSource::Io;
+  std::wstring why; // the first reason
+};
+std::vector<CoverageGap> CoverageGaps();
+// "Coverage incomplete: ..." per gap, one line each. `untested`: a tester was
+// meant to run and checked nothing at all.
+std::wstring FormatCoverageGaps(bool *untested = nullptr);
 // Adds `count` errors without logging (bulk counts after detailed reports).
 void AddHardwareErrors(ErrorSource src, int lp, uint64_t count);
 // Moves one CPU error counted without a known culprit (lp -1) to `lp` once a

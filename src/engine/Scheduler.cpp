@@ -495,6 +495,14 @@ void StartModeWork() {
   g_App.patternIsaClass = -1; // dynamic-mode ISA override never leaks into other modes
   const int cpu = (int)g_Workers.size();
   PrepareRamTesters(g_App.mode.load(), cpu);
+  // Once, before this process has a storage file of its own.
+  static bool leftoversRemoved = false;
+  const int runMode = g_App.mode.load();
+  if (!leftoversRemoved && !g_RunOpts.noIo &&
+      (runMode == MODE_DYNAMIC || runMode == MODE_STEADY || runMode == MODE_STORAGE)) {
+    leftoversRemoved = true;
+    RemoveLeftoverIoFiles();
+  }
   switch (g_App.mode.load()) {
   case MODE_DYNAMIC:
     g_DynThread = std::make_unique<ThreadWrapper>();

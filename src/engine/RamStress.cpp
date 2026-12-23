@@ -24,6 +24,12 @@ uint64_t AvailablePhysicalBytes() {
   if (!GlobalMemoryStatusEx(&ms)) return 0;
   return std::min<uint64_t>(ms.ullAvailPhys, ms.ullTotalPhys);
 #elif defined(PLATFORM_LINUX)
+  // Memory that programs can get, including the file cache; free pages alone
+  // are a small part of it on a computer that has been running for a while.
+  std::ifstream info("/proc/meminfo");
+  std::stringstream text;
+  text << info.rdbuf();
+  if (const uint64_t bytes = ParseMemAvailable(text.str())) return bytes;
   long pages = sysconf(_SC_AVPHYS_PAGES);
   long pageSize = sysconf(_SC_PAGE_SIZE);
   return (pages > 0 && pageSize > 0) ? (uint64_t)pages * (uint64_t)pageSize : 0;
@@ -176,6 +182,7 @@ bool Allocate(RamTester &t, int idx, int count) {
   if (share < (16u << 20)) {
     g_App.Log(L"RAM tester " + std::to_wstring(idx) + L": not enough free memory (" +
               FmtBytes(share) + L"), coverage incomplete");
+    NoteCoverageGap(ErrorSource::Ram, L"not enough free memory");
     return false;
   }
   const auto started = std::chrono::steady_clock::now();
@@ -183,6 +190,7 @@ bool Allocate(RamTester &t, int idx, int count) {
   if (!t.mem) {
     g_App.Log(L"RAM tester " + std::to_wstring(idx) + L": allocation of " + FmtBytes(share) +
               L" failed, coverage incomplete");
+    NoteCoverageGap(ErrorSource::Ram, L"allocation of " + FmtBytes(share) + L" failed");
     return false;
   }
   std::wstring lockHow;
@@ -336,6 +344,15 @@ bool RunStep(RamTester &t, uint64_t *p, uint64_t seed, uint64_t invert) {
   return t.progress >= total;
 }
 } // namespace
+
+uint64_t ParseMemAvailable(const std::string &meminfo) {
+  const size_t at = meminfo.find("MemAvailable:");
+  if (at == std::string::npos || (at && meminfo[at - 1] != '\n')) return 0;
+  std::istringstream line(meminfo.substr(at + 13));
+  uint64_t kib = 0;
+  std::string unit;
+  return line >> kib >> unit && unit == "kB" ? kib << 10 : 0;
+}
 
 int RamThreadCountFor(int logicalCpus) {
   // More testers on big CPUs: one core cannot keep a large memory system busy.

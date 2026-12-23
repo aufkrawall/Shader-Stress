@@ -24,6 +24,9 @@ std::atomic<uint64_t> s_runStartTick{0}, s_firstErrorMs{0};
 std::mutex s_firstErrorMtx;
 std::wstring s_firstErrorContext;
 
+std::mutex s_gapMtx;
+std::vector<CoverageGap> s_gaps;
+
 std::mutex s_lpErrMtx;
 std::map<int, uint64_t> s_lpErrors; // lp -> count (lp -1 = unknown)
 } // namespace
@@ -246,6 +249,10 @@ void ResetVerification() {
   s_computeAborted = 0;
   s_runStartTick = GetTick();
   {
+    std::lock_guard<std::mutex> lk(s_gapMtx);
+    s_gaps.clear();
+  }
+  {
     std::lock_guard<std::mutex> lk(s_firstErrorMtx);
     s_firstErrorMs = 0;
     s_firstErrorContext.clear();
@@ -301,11 +308,45 @@ int DecompSuspectLp(const DecompressJobResult &r, int lp) {
   return stored ? -1 : lp;
 }
 
+bool ErrorWorthLogging(uint64_t n) {
+  uint64_t step = 1;
+  while (step <= n / 1000) step *= 10;
+  return n <= 100 || n % (step * 100) == 0;
+}
+
 void ReportHardwareError(ErrorSource src, int lp, const std::wstring &detail) {
   AddHardwareErrors(src, lp, 1);
+  const uint64_t n = (src == ErrorSource::Cpu ? s_cpuErrors : src == ErrorSource::Ram ? s_ramErrors : s_ioErrors)
+                         .load(std::memory_order_relaxed);
+  if (!ErrorWorthLogging(n)) return;
   const wchar_t *tag = src == ErrorSource::Cpu ? L"CPU" : src == ErrorSource::Ram ? L"RAM" : L"I/O";
   const std::wstring context = RunContextText();
-  g_App.Log(std::wstring(tag) + L" ERROR: " + detail + (context.empty() ? L"" : L" [during " + context + L"]"));
+  g_App.Log(std::wstring(tag) + L" ERROR: " + detail + (context.empty() ? L"" : L" [during " + context + L"]") +
+            (n >= 100 ? L" [error " + std::to_wstring(n) + L" of this kind; from here on only some are listed]" : L""));
+}
+
+void NoteCoverageGap(ErrorSource src, const std::wstring &why) {
+  std::lock_guard<std::mutex> lk(s_gapMtx);
+  for (const CoverageGap &g : s_gaps)
+    if (g.source == src) return;
+  s_gaps.push_back({src, why});
+}
+
+std::vector<CoverageGap> CoverageGaps() {
+  std::lock_guard<std::mutex> lk(s_gapMtx);
+  return s_gaps;
+}
+
+std::wstring FormatCoverageGaps(bool *untested) {
+  std::wstring text;
+  for (const CoverageGap &g : CoverageGaps()) {
+    const uint64_t checked = g.source == ErrorSource::Ram ? s_ramBytes.load() : s_ioBytes.load();
+    if (untested && !checked) *untested = true;
+    text += std::wstring(text.empty() ? L"" : L"\n") + L"Coverage incomplete: " +
+            (g.source == ErrorSource::Ram ? L"RAM" : L"storage") +
+            (checked ? L" only partly tested (" : L" NOT tested (") + g.why + L")";
+  }
+  return text;
 }
 
 std::wstring FormatFirstError() {

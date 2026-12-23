@@ -203,19 +203,60 @@ std::wstring DescribeUnfinishedRun(const JournalRecord &r, uint64_t bootEpochSec
                     : L"Unless you closed it yourself, the system may be unstable.");
 }
 
-void JournalCheckPreviousRun() {
+namespace {
+constexpr const char *kLogFile = "ShaderStress.log";
+constexpr const char *kKeptLogFile = "ShaderStress-previous.log";
+
+bool KeepLog() {
+  std::remove(kKeptLogFile);
+  return std::rename(kLogFile, kKeptLogFile) == 0;
+}
+
+bool JournalFileExists() {
+#ifdef PLATFORM_WINDOWS
+  return GetFileAttributesA(kJournalFile) != INVALID_FILE_ATTRIBUTES;
+#else
+  return access(kJournalFile, F_OK) == 0;
+#endif
+}
+} // namespace
+
+bool JournalCheckPreviousRun() {
   std::lock_guard<std::mutex> lk(s_mtx);
-  if (s_active) return;
+  if (s_active) return true;
   // Lock first, then read: a record read without the lock may belong to a run
   // that ends normally right now, or be reported by another starting instance.
-  if (!OpenLocked(false)) return; // nothing left behind (normal), or another instance is running
+  if (!OpenLocked(false)) return !JournalFileExists(); // nothing left behind (normal), or in use
   const auto record = ParseJournal(ReadRecord());
   DeleteOpenFile();
-  if (!record) return;
+  if (!record) return true;
   s_notice = DescribeUnfinishedRun(*record, BootEpoch());
-  std::remove("ShaderStress-previous.log");
-  if (std::rename("ShaderStress.log", "ShaderStress-previous.log") == 0)
-    s_notice += L" Its log was kept as ShaderStress-previous.log.";
+  if (KeepLog()) s_notice += L" Its log was kept as ShaderStress-previous.log.";
+  return true;
+}
+
+bool LogHasEvidence(std::istream &log) {
+  std::string line;
+  while (std::getline(log, line))
+    for (const char *mark : {" CPU ERROR: ", " RAM ERROR: ", " I/O ERROR: ", "[CRASH]", " WHEA: Windows reported "})
+      if (line.find(mark) != std::string::npos) return true;
+  return false;
+}
+
+LogPlan PrepareLog(bool alone) {
+  LogPlan plan;
+  if (!alone) {
+    plan.file = "ShaderStress-second.log";
+    plan.note = L"Another ShaderStress runs a test in this folder and writes ShaderStress.log";
+    return plan;
+  }
+  std::ifstream last(kLogFile, std::ios::binary);
+  if (!last || !LogHasEvidence(last)) return plan;
+  last.close();
+  plan.append = !KeepLog();
+  plan.note = plan.append ? L"The log of the last session holds errors and could not be moved: continued here"
+                          : L"The log of the last session holds errors: kept as ShaderStress-previous.log";
+  return plan;
 }
 
 std::wstring PreviousRunNotice() {

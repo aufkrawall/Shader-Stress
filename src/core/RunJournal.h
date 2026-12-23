@@ -26,8 +26,22 @@ std::optional<JournalRecord> ParseJournal(const std::string &text);
 std::wstring DescribeUnfinishedRun(const JournalRecord &r, uint64_t bootEpochSec);
 
 // Program start, before the log file is opened: picks up the file of a run that
-// was never stopped. Its log is kept as ShaderStress-previous.log.
-void JournalCheckPreviousRun();
+// was never stopped. Its log is kept as ShaderStress-previous.log. False: another
+// program is running a test in this folder right now.
+bool JournalCheckPreviousRun();
+// Which log file this start writes. The last log is kept as
+// ShaderStress-previous.log when it holds errors: the next start (the --repro
+// line of the error, for example) used to delete that evidence. Next to a
+// running test (`alone` false) a second file is used, its log stays untouched.
+struct LogPlan {
+  const char *file = "ShaderStress.log";
+  bool append = false; // the last log could not be moved away
+  std::wstring note;
+};
+LogPlan PrepareLog(bool alone);
+// True when a log holds a verification error, a crash or a hardware error that
+// Windows reported. Pure (unit tested).
+bool LogHasEvidence(std::istream &log);
 // Notice about that run; empty when there is none or a new run was started.
 std::wstring PreviousRunNotice();
 

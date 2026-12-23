@@ -13,6 +13,7 @@
 #include "engine/IoBackend.h"
 #include "engine/Verification.h"
 #include "workloads/Workloads.h"
+#include <cerrno>
 
 namespace {
 constexpr int kMaxReadFailures = 8; // consecutive failures before giving up
@@ -104,6 +105,7 @@ struct IoStreamer::Impl {
 
   void Disable(const std::wstring &why) {
     g_App.Log(L"I/O streamer: " + why + L", I/O disabled for this run (worker keeps decompressing)");
+    NoteCoverageGap(ErrorSource::Io, why);
     CloseAll();
     phase = Phase::Disabled;
     stats.disabled = true;
@@ -115,7 +117,12 @@ struct IoStreamer::Impl {
   void CreateStep() {
     if (!createBuf) {
       if (!io->CreatePatternFile(path)) {
-        Disable(L"could not create " + path);
+#ifdef PLATFORM_WINDOWS
+        const int64_t error = GetLastError();
+#else
+        const int64_t error = errno;
+#endif
+        Disable(L"could not create " + path + L" (error " + std::to_wstring(error) + L")");
         return;
       }
       fileExists = true;

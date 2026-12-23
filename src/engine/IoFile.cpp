@@ -3,6 +3,9 @@
 #include "engine/AuxStress.h"
 
 #if !defined(PLATFORM_WINDOWS)
+#include <cerrno>
+#include <csignal>
+#include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -69,7 +72,9 @@ bool IsUsableIoDirectory(const std::wstring &dir) {
 #endif
 }
 
-std::wstring IoTempFilePath(const wchar_t *tag) {
+namespace {
+// Folder of the storage tester's file, ending with a separator.
+std::wstring IoFolder() {
   std::wstring base = IoDirectory();
 #ifdef PLATFORM_WINDOWS
   if (base.empty()) {
@@ -78,13 +83,89 @@ std::wstring IoTempFilePath(const wchar_t *tag) {
     base = (n > 0 && n < MAX_PATH) ? std::wstring(dir) : std::wstring(L".\\");
   }
   if (base.back() != L'\\' && base.back() != L'/') base += L'\\';
-  return base + L"ShaderStress_" + tag + L"_" + std::to_wstring(GetCurrentProcessId()) + L".tmp";
 #else
   if (base.empty()) {
     const char *env = getenv("TMPDIR");
     base = ToWide((env && *env) ? env : (access("/var/tmp", W_OK) == 0 ? "/var/tmp" : "/tmp"));
   }
   if (base.back() != L'/') base += L'/';
-  return base + L"ShaderStress_" + tag + L"_" + std::to_wstring((long)getpid()) + L".tmp";
 #endif
+  return base;
+}
+
+uint64_t ThisProcess() {
+#ifdef PLATFORM_WINDOWS
+  return GetCurrentProcessId();
+#else
+  return (uint64_t)getpid();
+#endif
+}
+
+// In doubt true. This process has no storage file yet when the leftovers are
+// removed, so a file with its own number is an old one too.
+bool StillRuns(uint64_t pid) {
+  if (pid == ThisProcess()) return false;
+#ifdef PLATFORM_WINDOWS
+  if (pid > UINT32_MAX) return false;
+  const HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)pid);
+  if (!process) return GetLastError() != ERROR_INVALID_PARAMETER; // no such process
+  const bool runs = WaitForSingleObject(process, 0) != WAIT_OBJECT_0;
+  CloseHandle(process);
+  return runs;
+#else
+  if (pid > INT32_MAX) return false; // not a process id (kill would take it for a group)
+  return kill((pid_t)pid, 0) == 0 || errno != ESRCH;
+#endif
+}
+} // namespace
+
+std::wstring IoTempFilePath(const wchar_t *tag) {
+  return IoFolder() + L"ShaderStress_" + tag + L"_" + std::to_wstring(ThisProcess()) + L".tmp";
+}
+
+uint64_t IoFileOwner(const std::wstring &name) {
+  const std::wstring head = L"ShaderStress_io_", tail = L".tmp";
+  if (name.size() <= head.size() + tail.size() || name.compare(0, head.size(), head) != 0 ||
+      name.compare(name.size() - tail.size(), tail.size(), tail) != 0)
+    return 0;
+  std::wstring id = name.substr(head.size(), name.size() - head.size() - tail.size());
+  const size_t split = id.find(L'_');
+  if (split != std::wstring::npos) { // worker number first
+    if (split == 0 || id.find_first_not_of(L"0123456789") != split) return 0;
+    id = id.substr(split + 1);
+  }
+  if (id.empty() || id.size() > 18 || id.find_first_not_of(L"0123456789") != std::wstring::npos) return 0;
+  return std::stoull(id);
+}
+
+int RemoveLeftoverIoFiles() {
+  const std::wstring folder = IoFolder();
+  std::vector<std::wstring> names;
+#ifdef PLATFORM_WINDOWS
+  WIN32_FIND_DATAW found;
+  const HANDLE search = FindFirstFileW((folder + L"ShaderStress_io_*.tmp").c_str(), &found);
+  if (search == INVALID_HANDLE_VALUE) return 0;
+  do {
+    if (!(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) names.push_back(found.cFileName);
+  } while (FindNextFileW(search, &found));
+  FindClose(search);
+#else
+  DIR *dir = opendir(ToNarrow(folder).c_str());
+  if (!dir) return 0;
+  while (const dirent *entry = readdir(dir)) names.push_back(ToWide(entry->d_name));
+  closedir(dir);
+#endif
+  int removed = 0;
+  for (const std::wstring &name : names) {
+    const uint64_t owner = IoFileOwner(name);
+    if (!owner || StillRuns(owner)) continue;
+#ifdef PLATFORM_WINDOWS
+    const bool gone = DeleteFileW((folder + name).c_str()) != FALSE;
+#else
+    const bool gone = unlink(ToNarrow(folder + name).c_str()) == 0;
+#endif
+    removed += gone;
+    g_App.Log(L"Storage test file of an earlier run that never ended: " + name + (gone ? L" deleted" : L" could not be deleted"));
+  }
+  return removed;
 }

@@ -574,6 +574,8 @@ void RunHandoffSelfTests(void (*check)(bool ok, const char *name, const std::str
 
 // SelfTestReference.cpp: synthetic kernels against a portable build of them.
 void RunReferenceSelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
+// SelfTestSystem.cpp: logs, leftover files, timer, CPU numbers, coverage notes.
+void RunSystemSelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
 
 int RunSelfTests() {
   g_pass = g_fail = 0;
@@ -599,6 +601,7 @@ int RunSelfTests() {
   RunFaultSelfTests(CheckFn);
   RunHandoffSelfTests(CheckFn);
   RunReferenceSelfTests(CheckFn);
+  RunSystemSelfTests(CheckFn);
   std::cout << "Self-test: " << g_pass << " passed, " << g_fail << " failed"
             << (g_fail == 0 ? " - ALL PASSED" : "") << '\n';
   return g_fail;

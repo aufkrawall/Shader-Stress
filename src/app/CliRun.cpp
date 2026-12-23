@@ -105,12 +105,13 @@ void InitializeRuntime(bool quiet) {
   std::setlocale(LC_ALL, "");
 #endif
   ResetAppState();
-  JournalCheckPreviousRun();
-  g_App.log.open("ShaderStress.log", std::ios::out | std::ios::trunc);
+  const LogPlan log = PrepareLog(JournalCheckPreviousRun());
+  g_App.log.open(log.file, std::ios::out | (log.append ? std::ios::app : std::ios::trunc));
   if (!g_App.log.is_open() && !quiet)
-    std::cerr << "Warning: failed to open ShaderStress.log for writing." << '\n';
+    std::cerr << "Warning: failed to open " << log.file << " for writing." << '\n';
 
   g_App.LogRaw(L"--- Session Start (v" + std::wstring(APP_VERSION) + L") ---");
+  if (!log.note.empty()) g_App.LogRaw(log.note);
 #if defined(__clang__)
   g_App.LogRaw(L"Compiler: Clang " + ToWide(__clang_version__));
 #elif defined(_MSC_VER)
@@ -151,6 +152,7 @@ void CleanupWorkers() {
 #ifdef PLATFORM_WINDOWS
   ReleaseHighPerformance();
 #endif
+  RestoreCpuPolicy();
   ShutdownPowerMeasurement();
 }
 

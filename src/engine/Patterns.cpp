@@ -383,7 +383,13 @@ void DynamicLoop() {
                   IsaClassName(FrameIsaClass(window)));
         SetIsa(FrameIsaClass(window));
         SetHandoffWork(busy, plan, frameWindows++);
-        ok = Sleep(std::min(2000, std::max(0, dur - elapsedMs())));
+        const int startMs = elapsedMs();
+        ok = Sleep(std::min(2000, std::max(0, dur - startMs)));
+        // Far fewer frames than planned: the load was heavier than intended, or
+        // the system's timer too coarse for the idle parts.
+        if (const auto ring = CurrentHandoffRing())
+          g_App.Log(Fmt("Dynamic frames: %llu of %d planned frames in %d ms", (unsigned long long)ring->Frames(),
+                        (int)((int64_t)(elapsedMs() - startMs) * 1000 / plan.periodUs), elapsedMs() - startMs));
       }
       break;
     }

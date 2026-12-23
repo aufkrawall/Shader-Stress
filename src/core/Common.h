@@ -561,7 +561,8 @@ extern float g_Scale;
 
 inline int S(int v) { return (int)(v * g_Scale); }
 
-void DisablePowerThrottling();
+void DisablePowerThrottling(); // calling thread; Linux: also the policy of the CPU it runs on
+void RestoreCpuPolicy();       // Linux: undoes that for all CPUs
 // Sets MXCSR FTZ+DAZ bits on x86-64 for consistent FP behaviour (no-op on ARM64).
 // Call once per thread, and in the main thread before InitGoldenValues().
 void SetFpuFlushMode();
@@ -581,6 +582,7 @@ void SetCrashCleanupFile(const std::wstring &path);
 // Does NOT change the system-wide power scheme.
 #ifdef PLATFORM_WINDOWS
 void RequestHighPerformance();
+bool KeepTimerResolution(); // also while minimised; false: this Windows has no such setting
 void ReleaseHighPerformance();
 #endif
 

@@ -406,8 +406,8 @@ bool RunStorageOnly(int idx, int count) {
 } // namespace
 
 void WorkerThread(int idx) {
-  DisablePowerThrottling();
   const int lp = PinThreadToWorkerSlot(idx);
+  DisablePowerThrottling(); // pinned first: on Linux it applies to the CPU it runs on
   SetFpuFlushMode();
   Worker &w = *g_Workers[(size_t)idx];
   w.lp = lp;
