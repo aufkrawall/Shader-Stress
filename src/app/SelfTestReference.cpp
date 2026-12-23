@@ -92,7 +92,7 @@ void RunReferenceSelfTests(SelfCheckFn check) {
   if (g_Cpu.hasAVX512F)
     Check(true, "reference: the AVX-512 kernel matches its portable build", SynthKernelAVX512(42, 30, nullptr),
           ReferenceAvx512(42, 30));
-#elif defined(__aarch64__)
+#elif defined(__aarch64__) || defined(_M_ARM64)
   Check(true, "reference: the NEON kernel matches its portable build", SynthKernel128(42, 30, nullptr), ReferenceNeon(42, 30));
 #endif
   if constexpr (!DEFAULT_SYNTH_KERNELS) return; // tuning builds have no built-in values

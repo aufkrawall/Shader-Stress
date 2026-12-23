@@ -7,6 +7,7 @@
 #include "core/Topology.h"
 #include "core/WheaMonitor.h"
 #include "engine/AuxStress.h"
+#include "engine/Scheduler.h"
 #include "engine/Verification.h"
 #include <string>
 
@@ -41,6 +42,25 @@ void TestLogEvidence(SelfCheckFn check) {
             !holds("[1] Health: errors 0 (CPU 0, RAM 0, I/O 0)\n[1] WHEA: watching the Windows log for hardware errors\n") &&
             !holds("[1] Repro result 0x1 MISMATCH re-run 0x2\n") && !holds(""),
         "log: kept for the next start when it holds errors, crashes or hardware error reports", "");
+  // Regression: KeepLog deleted the previous log before rename succeeded, losing it
+  // if the current log was missing or held open by another process.
+  const std::wstring cur = IoTempFilePath(L"log_cur"), prev = IoTempFilePath(L"log_prev");
+  const std::string curA = ToNarrow(cur), prevA = ToNarrow(prev);
+  std::remove(curA.c_str());
+  WriteText(prev, "old-evidence");
+  bool kept = !KeepLogFile(curA.c_str(), prevA.c_str()) && ReadText(prev) == "old-evidence";
+  WriteText(cur, "new-evidence");
+#ifdef PLATFORM_WINDOWS
+  HANDLE lock = CreateFileA(curA.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+  if (lock != INVALID_HANDLE_VALUE) {
+    kept &= !KeepLogFile(curA.c_str(), prevA.c_str()) && ReadText(prev) == "old-evidence";
+    CloseHandle(lock);
+  }
+#endif
+  kept &= KeepLogFile(curA.c_str(), prevA.c_str()) && ReadText(prev) == "new-evidence" && !Exists(cur);
+  check(kept, "log: keeping a log never deletes the previous one when the move fails", ReadText(prev));
+  std::remove(curA.c_str());
+  std::remove(prevA.c_str());
 }
 
 // Regression: after a freeze or power loss the storage test file stayed for good.
@@ -98,6 +118,11 @@ void TestMemInfo(SelfCheckFn check) {
 }
 
 void TestApicIds(SelfCheckFn check) {
+  // Regression: when max_leaf >= 0xB but leaf 0xB returns EBX == 0 (e.g. AMD
+  // Zen 1 or VMs), leaf 1 EBX[31:24] must be used instead of leaf 0xB EBX.
+  check(ApicIdFromCpuid(true, 1, 42, 7u << 24) == 42 && ApicIdFromCpuid(true, 0, 0, 7u << 24) == 7 &&
+            ApicIdFromCpuid(false, 1, 42, 5u << 24) == 5,
+        "topology: APIC ID falls back to CPUID leaf 1 when leaf 0xB is empty", "");
 #if defined(__x86_64__) || defined(_M_X64)
   const CpuTopology &t = GetTopology();
   if (!t.pinningSupported) return;
@@ -112,14 +137,14 @@ void TestApicIds(SelfCheckFn check) {
   check(unique && LpOfApicId(0xFFFFFFF0u) == -1, "topology: every CPU has its own APIC ID", std::to_string(found) + " found");
   WheaEvent e;
   e.kind = WheaKind::Cpu;
-  e.detail = L"ApicId 0x0";
+  e.detail = L"ApicId 0x0, MCABank 5, ErrorType 9";
   NameWheaCpu(e);
-  const bool unnamed = e.detail == L"ApicId 0x0"; // no ID parsed
+  const bool unnamed = e.detail == L"ApicId 0x0, MCABank 5, ErrorType 9"; // no ID parsed
   for (uint32_t id = 0; id < 65536 && e.apicId < 0; ++id)
     if (LpOfApicId(id) == t.cpus.back().lp) e.apicId = id;
   NameWheaCpu(e);
-  check(unnamed && e.detail == L"ApicId 0x0 = " + DescribeLp(t.cpus.back().lp),
-        "whea: a CPU error names the logical CPU and core", ToNarrow(e.detail));
+  check(unnamed && e.detail == L"ApicId 0x0 = " + DescribeLp(t.cpus.back().lp) + L", MCABank 5, ErrorType 9",
+        "whea: a CPU error names the logical CPU and core next to ApicId", ToNarrow(e.detail));
 #endif
   (void)check;
 }
@@ -131,6 +156,17 @@ void TestErrorLimits(SelfCheckFn check) {
             ErrorWorthLogging(1000) && !ErrorWorthLogging(1100) && ErrorWorthLogging(1000000) && lines < 150,
         "errors: a flood of errors is counted, not written line by line", std::to_string(lines) + " lines per million");
 
+  // Exact post-increment count returned by AddHardwareErrors (avoids racing load).
+  const uint64_t savedErrors = g_App.errors.load();
+  const uint64_t baseIo = GetVerifyStats().ioErrors;
+  const uint64_t n0 = AddHardwareErrors(ErrorSource::Io, -1, 0);
+  const uint64_t n1 = AddHardwareErrors(ErrorSource::Io, -1, 1);
+  const uint64_t n2 = AddHardwareErrors(ErrorSource::Io, -1, 3);
+  g_App.errors = savedErrors;
+  check(n0 == 0 && n1 == baseIo + 1 && n2 == baseIo + 4,
+        "errors: AddHardwareErrors returns the exact updated per-source sequence number",
+        std::to_string(n1) + ", " + std::to_string(n2));
+
   // Regression: a storage or RAM tester that could not work left no trace in the
   // results, and the run counted as passed.
   bool untested = false;
@@ -141,9 +177,22 @@ void TestErrorLimits(SelfCheckFn check) {
   const std::wstring text = FormatCoverageGaps(&untested);
   // Earlier units checked RAM, so this one counts as partly tested.
   const bool partly = GetVerifyStats().ramBytesVerified > 0;
+  ClearCoverageGaps();
   check(none && untested == !partly && text == std::wstring(L"Coverage incomplete: RAM ") + (partly ? L"only partly tested" : L"NOT tested") + L" (first)" &&
-            g_App.errors.load() == errors,
+            g_App.errors.load() == errors && CoverageGaps().empty(),
         "coverage: a tester that cannot work is told once, with the first reason, not as an error", ToNarrow(text));
+
+  // Regression: --test-fault wrong used to shorten EndlessJobChecks to 2 s.
+  const TestFault savedFault = g_RunOpts.testFault;
+  g_RunOpts.testFault = TestFault::WrongResult;
+  const bool wrongNormal = StallChecks() == 120 && EndlessJobChecks() == 480;
+  g_RunOpts.testFault = TestFault::Hang;
+  const bool hangShort = StallChecks() == 8 && EndlessJobChecks() == 32;
+  g_RunOpts.testFault = TestFault::Endless;
+  const bool endlessShort = StallChecks() == 120 && EndlessJobChecks() == 8;
+  g_RunOpts.testFault = savedFault;
+  check(wrongNormal && hangShort && endlessShort,
+        "stall: shortened test thresholds apply only to their matching fault kind", "");
 }
 
 void TestTimer(SelfCheckFn check) {
@@ -171,8 +220,13 @@ void TestCliAdditions(SelfCheckFn check) {
              cpu = parse({L"--repro", L"1", L"2", L"--cpu", L"0"});
   check(ram.errors.empty() && ram.options.mode == MODE_RAM && CliRunDurationSeconds(ram.options) == 0 &&
             compile.errors.empty() && compile.options.mode == MODE_COMPILE && cpu.errors.empty() &&
-            cpu.options.reproCpu == 0 && parse({L"--repro", L"1", L"2"}).options.reproCpu == -1,
-        "cli: RAM-only and compiler-only runs, --repro on a chosen CPU", "");
+            cpu.options.reproCpu == 0 && parse({L"--repro", L"1", L"2"}).options.reproCpu == -1 &&
+            DashboardIsaText(MODE_COMPILE, WL_AUTO, -1) == GetResolvedISAName(WL_SCALAR_SIM) &&
+            DashboardIsaText(MODE_RAM, WL_AUTO, -1).empty() &&
+            DashboardIsaText(MODE_STORAGE, WL_AUTO, -1).empty() &&
+            DashboardIsaText(MODE_DECOMPRESS, WL_AUTO, -1).empty() &&
+            DashboardIsaText(MODE_DYNAMIC, WL_AUTO, WL_SCALAR) == L"auto, now " + GetResolvedISAName(WL_SCALAR),
+        "cli: RAM-only and compiler-only runs, --repro on a chosen CPU, dashboard ISA", "");
 }
 } // namespace
 

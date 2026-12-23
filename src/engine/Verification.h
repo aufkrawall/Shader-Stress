@@ -143,8 +143,11 @@ std::vector<CoverageGap> CoverageGaps();
 // "Coverage incomplete: ..." per gap, one line each. `untested`: a tester was
 // meant to run and checked nothing at all.
 std::wstring FormatCoverageGaps(bool *untested = nullptr);
+// Clears recorded coverage gaps (self-tests).
+void ClearCoverageGaps();
 // Adds `count` errors without logging (bulk counts after detailed reports).
-void AddHardwareErrors(ErrorSource src, int lp, uint64_t count);
+// Returns the updated per-source error count (0 if `count` is 0).
+uint64_t AddHardwareErrors(ErrorSource src, int lp, uint64_t count);
 // Moves one CPU error counted without a known culprit (lp -1) to `lp` once a
 // later check decided it. Totals stay unchanged.
 void AttributeCpuError(int lp);

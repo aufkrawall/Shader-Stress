@@ -28,6 +28,9 @@ std::wstring WheaQuery(uint64_t sinceEpochSec);
 // What that log holds since then in one sentence, empty when nothing. A fatal
 // CPU error is only written after the restart it caused.
 std::wstring DescribeWheaSince(uint64_t sinceEpochSec);
+// Formats a sequence of parsed WHEA events into one summary sentence,
+// prioritizing uncorrected errors ahead of corrected ones. Pure (unit tested).
+std::wstring FormatWheaSummary(const std::vector<WheaEvent> &events);
 
 // Counts events and decides which are worth a log line.
 class WheaLog {

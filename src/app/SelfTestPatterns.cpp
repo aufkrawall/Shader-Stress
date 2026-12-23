@@ -363,7 +363,7 @@ void TestRelayChecks(SelfCheckFn check) {
     RelayEntry e;
     while (t.Take(kType, core, e)) {
       const uint64_t mine = compute(e.seed);
-      const uint64_t again = RelayTable::NeedsRerun(e, mine) ? compute(e.seed) : mine;
+      const uint64_t again = RelayTable::NeedsRerun(e, core, mine) ? compute(e.seed) : mine;
       switch (t.Settle(e, core, core * 10, mine, again)) {
       case RelayVerdict::Agree: ++r.agree; break;
       case RelayVerdict::SuspectSelf: ++r.self; break;
@@ -413,7 +413,7 @@ void TestRelayChecks(SelfCheckFn check) {
   t.Reset();
   t.Store(kType, 5, 12000, truth(5), 0, 0, 0, 0);
   RelayEntry e;
-  const bool offered = t.Take(kType, 1, e) && RelayTable::NeedsRerun(e, 1);
+  const bool offered = t.Take(kType, 1, e) && RelayTable::NeedsRerun(e, 1, 1);
   const bool self = offered && t.Settle(e, 1, 10, 1, truth(5)) == RelayVerdict::SuspectSelf;
   RelayEntry again;
   Check(self && !t.Take(kType, 1, again) && t.Take(kType, 2, again) && !again.disputed,
@@ -483,9 +483,11 @@ void TestPairDisputes(SelfCheckFn check) {
   RelayTable t;
   RelayEntry e;
   t.Dispute(kType, 9, 400000, 1, 10, kWrong, 2, 20, kRight);
-  bool open = t.TakeDispute(1, e) && t.Settle(e, 1, 10, kWrong, kWrong) == RelayVerdict::Confirmed;
+  bool open = t.TakeDispute(1, e) && !RelayTable::NeedsRerun(e, 1, 0x77) &&
+              t.Settle(e, 1, 10, kWrong, kWrong) == RelayVerdict::Confirmed;
   open &= t.OpenDisputes() == 1 && !t.TakeDispute(1, e) && !t.TakeDispute(2, e);
-  open &= t.TakeDispute(3, e) && t.Settle(e, 3, 30, 0x99, 0x99) == RelayVerdict::SuspectSelf;
+  open &= t.TakeDispute(3, e) && RelayTable::NeedsRerun(e, 3, 0x99) &&
+          t.Settle(e, 3, 30, 0x99, 0x99) == RelayVerdict::SuspectSelf;
   open &= !t.TakeDispute(3, e) && t.TakeDispute(4, e) && t.Settle(e, 4, 40, kRight, kRight) == RelayVerdict::SuspectFirst;
   Check(open && !t.OpenDisputes() && !t.Size(),
         "pair disputes: stay open while both cores repeat their result or the third is unstable itself");

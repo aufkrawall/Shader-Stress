@@ -105,7 +105,8 @@ size_t RelayTable::Size() {
   return entries_.size();
 }
 
-bool RelayTable::NeedsRerun(const RelayEntry &e, uint64_t mine) {
+bool RelayTable::NeedsRerun(const RelayEntry &e, int core, uint64_t mine) {
+  if (e.disputed && core == e.core) return false; // first core already settles on a single run
   return mine != e.result && !(e.disputed && mine == e.otherResult);
 }
 

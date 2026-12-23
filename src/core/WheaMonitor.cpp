@@ -2,6 +2,8 @@
 // (WheaMonitor.h).
 #include "core/WheaMonitor.h"
 #include "core/Topology.h"
+#include <cerrno>
+#include <climits>
 #include <ctime>
 #ifdef PLATFORM_WINDOWS
 #include <winevt.h>
@@ -77,9 +79,13 @@ bool ParseWheaEvent(const std::wstring &xml, WheaEvent &out) {
     out.kind = WheaKind::Cpu;
     take(kCpu);
     const std::string id = ToNarrow(DataField(xml, L"ApicId"));
-    char *end = nullptr;
-    const unsigned long v = strtoul(id.c_str(), &end, 0); // decimal or 0x...
-    if (!id.empty() && *end == '\0') out.apicId = (int64_t)v;
+    if (!id.empty()) {
+      const bool hex = id.size() > 2 && id[0] == '0' && (id[1] == 'x' || id[1] == 'X');
+      char *end = nullptr;
+      errno = 0;
+      const unsigned long long v = strtoull(id.c_str(), &end, hex ? 16 : 10);
+      if (errno == 0 && end != id.c_str() && *end == '\0' && v <= UINT32_MAX) out.apicId = (int64_t)v;
+    }
   } else if (!DataField(xml, L"PhysicalAddress").empty() || !DataField(xml, L"Module").empty() ||
              !DataField(xml, L"Card").empty()) {
     out.kind = WheaKind::Memory;
@@ -96,7 +102,15 @@ bool ParseWheaEvent(const std::wstring &xml, WheaEvent &out) {
 void NameWheaCpu(WheaEvent &e) {
   if (e.apicId < 0) return;
   const int lp = LpOfApicId((uint32_t)e.apicId);
-  if (lp >= 0) e.detail += L" = " + DescribeLp(lp);
+  if (lp < 0) return;
+  const std::wstring cpu = DescribeLp(lp);
+  if (e.detail.rfind(L"ApicId ", 0) == 0) {
+    const size_t comma = e.detail.find(L',');
+    if (comma == std::wstring::npos) e.detail += L" = " + cpu;
+    else e.detail.insert(comma, L" = " + cpu);
+  } else {
+    e.detail += (e.detail.empty() ? L"" : L", ") + cpu;
+  }
 }
 
 std::wstring WheaQuery(uint64_t sinceEpochSec) {
@@ -116,27 +130,45 @@ std::wstring WheaQuery(uint64_t sinceEpochSec) {
   return L"*[System[Provider[@Name='Microsoft-Windows-WHEA-Logger'] and (Level=1 or Level=2 or Level=3)" + time + L"]]";
 }
 
+std::wstring FormatWheaSummary(const std::vector<WheaEvent> &events) {
+  WheaLog log;
+  std::vector<std::wstring> uncorr, corr;
+  for (const WheaEvent &e : events) {
+    const std::wstring line = log.Add(e);
+    if (line.empty()) continue;
+    const size_t at = line.find(L"reported a ");
+    if (at == std::wstring::npos) continue;
+    const std::wstring desc = line.substr(at + 11);
+    auto &bucket = e.corrected ? corr : uncorr;
+    if (bucket.size() < 2) bucket.push_back(desc);
+  }
+  std::vector<std::wstring> lines;
+  for (const auto &s : uncorr)
+    if (lines.size() < 2) lines.push_back(s);
+  for (const auto &s : corr)
+    if (lines.size() < 2) lines.push_back(s);
+  if (lines.empty()) return {};
+  std::wstring text = L"Since that run started, Windows logged " + std::to_wstring(log.Uncorrected()) +
+                      L" uncorrected and " + std::to_wstring(log.Corrected()) + L" corrected hardware errors: ";
+  for (size_t i = 0; i < lines.size(); ++i) text += (i ? L"; " : L"") + lines[i];
+  return text + L".";
+}
+
 std::wstring DescribeWheaSince(uint64_t sinceEpochSec) {
 #ifdef PLATFORM_WINDOWS
   EventLogReader reader(L"System", WheaQuery(sinceEpochSec).c_str(), true);
-  WheaLog log;
-  std::vector<std::wstring> lines;
+  std::vector<WheaEvent> parsed;
   for (int batch = 0; batch < 16; ++batch) {
     const std::vector<std::wstring> events = reader.Poll();
     for (const std::wstring &xml : events) {
       WheaEvent e;
       if (!ParseWheaEvent(xml, e)) continue;
       NameWheaCpu(e);
-      const std::wstring line = log.Add(e);
-      if (!line.empty() && lines.size() < 2) lines.push_back(line.substr(line.find(L"reported a ") + 11));
+      parsed.push_back(std::move(e));
     }
     if (events.size() < 64) break;
   }
-  if (lines.empty()) return {};
-  std::wstring text = L"Since that run started, Windows logged " + std::to_wstring(log.Uncorrected()) +
-                      L" uncorrected and " + std::to_wstring(log.Corrected()) + L" corrected hardware errors: ";
-  for (size_t i = 0; i < lines.size(); ++i) text += (i ? L"; " : L"") + lines[i];
-  return text + L".";
+  return FormatWheaSummary(parsed);
 #else
   (void)sinceEpochSec;
   return {};

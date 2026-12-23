@@ -65,10 +65,15 @@ static int PrintLauncherError(const wchar_t *message, const wchar_t *path) {
 // process must outlive it, or the shell shows its prompt before the results and
 // loses the exit code.
 static BOOL WINAPI ConsoleHandler(DWORD type) {
-  if (type != CTRL_C_EVENT && type != CTRL_BREAK_EVENT) {
-    Sleep(INFINITE); // closed: returning ends this process, wmain does it later
+  if (type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT) {
+    return TRUE;
   }
-  return TRUE;
+  if (type == CTRL_CLOSE_EVENT || type == CTRL_LOGOFF_EVENT ||
+      type == CTRL_SHUTDOWN_EVENT) {
+    Sleep(INFINITE); // closed: returning ends this process, wmain does it later
+    return TRUE;
+  }
+  return FALSE;
 }
 
 int wmain(void) {

@@ -352,26 +352,35 @@ bool PinThreadToLp(int lp) {
   return false;
 }
 
+uint32_t ApicIdFromCpuid(bool hasLeafB, uint32_t leafBEbx, uint32_t leafBEdx, uint32_t leaf1Ebx) {
+  return (hasLeafB && leafBEbx) ? leafBEdx : (leaf1Ebx >> 24);
+}
+
 int LpOfApicId(uint32_t apicId) {
 #if defined(__x86_64__) || defined(_M_X64)
   // Each CPU only knows its own ID: ask them in turn, on a thread of its own.
   static const std::vector<std::pair<uint32_t, int>> ids = [] {
     std::vector<std::pair<uint32_t, int>> found;
+    auto cpuid = [](uint32_t leaf, uint32_t sub, uint32_t out[4]) {
+#if defined(_MSC_VER) && !defined(__clang__)
+      int v[4];
+      __cpuidex(v, (int)leaf, (int)sub);
+      for (int i = 0; i < 4; ++i) out[i] = (uint32_t)v[i];
+#else
+      __cpuid_count(leaf, sub, out[0], out[1], out[2], out[3]);
+#endif
+    };
     std::thread([&] {
       for (const LogicalCpu &c : GetTopology().cpus) {
         if (!GetTopology().pinningSupported || PinThreadTo(c) != 0) continue;
-        uint32_t r[4] = {};
-#if defined(_MSC_VER) && !defined(__clang__)
-        int v[4];
-        __cpuid(v, 0);
-        const bool extended = v[0] >= 0xB;
-        __cpuidex(v, extended ? 0xB : 1, 0);
-        for (int i = 0; i < 4; ++i) r[i] = (uint32_t)v[i];
-#else
-        const bool extended = __get_cpuid_max(0, nullptr) >= 0xB;
-        __cpuid_count(extended ? 0xB : 1, 0, r[0], r[1], r[2], r[3]);
-#endif
-        found.emplace_back(extended && r[1] ? r[3] : r[1] >> 24, c.lp);
+        uint32_t r0[4] = {}, rb[4] = {}, r1[4] = {};
+        cpuid(0, 0, r0);
+        const bool hasLeafB = r0[0] >= 0xB;
+        if (hasLeafB) cpuid(0xB, 0, rb);
+        // Leaf 0xB can be absent (EBX == 0) even when max_leaf >= 0xB (e.g. AMD
+        // Zen 1 / hypervisors): fall back to leaf 1 EBX[31:24] explicitly.
+        if (!hasLeafB || !rb[1]) cpuid(1, 0, r1);
+        found.emplace_back(ApicIdFromCpuid(hasLeafB, rb[1], rb[3], r1[1]), c.lp);
       }
     }).join();
     return found;

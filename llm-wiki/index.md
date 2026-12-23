@@ -2,7 +2,7 @@
 
 | Page | Purpose | Last Verified | Stale Risk |
 |------|---------|---------------|------------|
-| [overview.md](overview.md) | Architecture, source map, modes, build, tests, invariants | 2026-12-17 | Low |
+| [overview.md](overview.md) | Architecture, source map, modes, build, tests, invariants | 2026-12-23 | Low |
 | [verification.md](verification.md) | Error detection, crash / hang / unfinished-run reports, isolated mode configuration, fault attribution, how to compare detection speed | 2026-12-23 | Low (comparative fault detection unmeasured) |
 | [opt-audit.md](opt-audit.md) | Power/heat design: kernel structure, build flags, traffic-rate model, realistic V5 model, RAM/I/O slots, dynamic patterns, rejected approaches | 2026-12-17 | Medium (V5 is the default since 2026-10-07; dynamic-mode detection speed unmeasured; tested settings do not prove exhaustion) |
 | [online-leaderboard.md](online-leaderboard.md) | Online scalar-sim leaderboard: architecture, work-proof protocol, threat model, phases | 2026-10-13 | High (under construction) |
@@ -12,5 +12,5 @@
 | [debug-tools-security-audit.md](debug-tools-security-audit.md) | Security/binary-analysis tool inventory + project risk notes | 2026-10-13 | Medium |
 | [secret-leak-prevention.md](secret-leak-prevention.md) | Mandatory pre/post-commit secret checks, gitleaks commands, sensitive artifacts | 2026-10-13 | Low |
 | [changelog-guidelines.md](changelog-guidelines.md) | How to maintain `CHANGELOG.md` / release notes | 2026-10-03 | Low |
-| [log/recent.md](log/recent.md) | Recent changes (newest first) | 2026-12-18 | Low |
+| [log/recent.md](log/recent.md) | Recent changes (newest first) | 2026-12-23 | Low |
 | [log/archive/](log/archive/) | Archived log entries and the pre-3.6 optimization history | 2026-10-03 | Historical |

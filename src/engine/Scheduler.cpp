@@ -335,9 +335,9 @@ void StopWorkerPool() {
   JournalEnd();
 }
 
-int StallChecks() { return g_RunOpts.testFault == TestFault::None ? 120 : 8; } // 30 s; tests 2 s
+int StallChecks() { return g_RunOpts.testFault == TestFault::Hang ? 8 : 120; } // 30 s; hang test 2 s
 
-int EndlessJobChecks() { return StallChecks() * (g_RunOpts.testFault == TestFault::None ? 4 : 1); } // 2 min
+int EndlessJobChecks() { return g_RunOpts.testFault == TestFault::Endless ? 8 : StallChecks() * 4; } // 2 min; endless test 2 s
 
 void ReportWorkerStopped(Worker &w) {
   // Under the lock: the waiter in StopWorkerPool either sees the state or is
@@ -495,13 +495,21 @@ void StartModeWork() {
   g_App.patternIsaClass = -1; // dynamic-mode ISA override never leaks into other modes
   const int cpu = (int)g_Workers.size();
   PrepareRamTesters(g_App.mode.load(), cpu);
-  // Once, before this process has a storage file of its own.
-  static bool leftoversRemoved = false;
+  // Once per folder, before this process creates a storage file there.
+  static std::mutex s_cleanedMtx;
+  static std::vector<std::wstring> s_cleanedFolders;
   const int runMode = g_App.mode.load();
-  if (!leftoversRemoved && !g_RunOpts.noIo &&
-      (runMode == MODE_DYNAMIC || runMode == MODE_STEADY || runMode == MODE_STORAGE)) {
-    leftoversRemoved = true;
-    RemoveLeftoverIoFiles();
+  if (!g_RunOpts.noIo && (runMode == MODE_DYNAMIC || runMode == MODE_STEADY || runMode == MODE_STORAGE)) {
+    const std::wstring dir = IoDirectory();
+    bool clean = false;
+    {
+      std::lock_guard<std::mutex> lk(s_cleanedMtx);
+      if (std::find(s_cleanedFolders.begin(), s_cleanedFolders.end(), dir) == s_cleanedFolders.end()) {
+        s_cleanedFolders.push_back(dir);
+        clean = true;
+      }
+    }
+    if (clean) RemoveLeftoverIoFiles();
   }
   switch (g_App.mode.load()) {
   case MODE_DYNAMIC:

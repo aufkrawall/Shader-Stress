@@ -56,9 +56,11 @@ void RunWheaSelfTests(SelfCheckFn check) {
             cpuNoBank.detail == L"ApicId 0x2, ErrorType 1",
         "whea: uncorrectable PCIe, address-less memory and MCABank-less CPU events are classified",
         ToNarrow(pcieUncorr.detail + L" | " + memNoAddr.detail + L" | " + cpuNoBank.detail));
-  WheaEvent decimal;
+  WheaEvent decimal, leadZero, overflow;
   Check(cpu.apicId == 6 && cpuNoBank.apicId == 2 && pcie.apicId == -1 &&
-            ParseWheaEvent(EventXml(19, 3, L"<Data Name='ApicId'>17</Data>"), decimal) && decimal.apicId == 17,
+            ParseWheaEvent(EventXml(19, 3, L"<Data Name='ApicId'>17</Data>"), decimal) && decimal.apicId == 17 &&
+            ParseWheaEvent(EventXml(19, 3, L"<Data Name='ApicId'>010</Data>"), leadZero) && leadZero.apicId == 10 &&
+            ParseWheaEvent(EventXml(19, 3, L"<Data Name='ApicId'>0x100000000</Data>"), overflow) && overflow.apicId == -1,
         "whea: the APIC ID of a CPU error is read as a number", std::to_string(cpu.apicId));
   Check(!ParseWheaEvent(EventXml(1, 4, L""), info) && !ParseWheaEvent(L"", info) &&
             !ParseWheaEvent(L"<Event><EventID>19", info) && !ParseWheaEvent(L"<EventID/><Level>3</Level>", info),
@@ -92,6 +94,14 @@ void RunWheaSelfTests(SelfCheckFn check) {
   Check(WheaQuery(0).find(L"TimeCreated") == std::wstring::npos &&
             WheaQuery(1800000000).find(L" and TimeCreated[@SystemTime>='2027-01-15T08:00:00.000Z']]]") != std::wstring::npos,
         "whea: reports since the start of an unfinished run are selected by time", ToNarrow(WheaQuery(1800000000)));
+  // Regression: two earlier corrected warnings hid a later fatal uncorrected error.
+  WheaEvent pcie2 = pcie;
+  pcie2.detail = L"Bus 0x2, VendorID 0x10de";
+  const std::wstring summary = FormatWheaSummary({pcie, pcie2, cpuNoBank});
+  Check(summary.find(L"1 uncorrected and 2 corrected") != std::wstring::npos &&
+            summary.find(L"uncorrected CPU error (event 18") != std::wstring::npos &&
+            FormatWheaSummary({}).empty(),
+        "whea: unfinished-run summary puts uncorrected errors ahead of corrected ones", ToNarrow(summary));
 
 #ifdef PLATFORM_WINDOWS
   // The real path from the subscription to the XML, with events every Windows

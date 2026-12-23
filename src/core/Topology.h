@@ -40,6 +40,9 @@ bool PinThreadToLp(int lp);
 // Logical processor with that x86 APIC ID (hardware error reports name CPUs by
 // it), -1 when unknown.
 int LpOfApicId(uint32_t apicId);
+// Extracts the x86 APIC ID from CPUID leaf 0xB (when supported and EBX != 0)
+// or leaf 1 EBX[31:24]. Pure (unit tested).
+uint32_t ApicIdFromCpuid(bool hasLeafB, uint32_t leafBEbx, uint32_t leafBEdx, uint32_t leaf1Ebx);
 // Dense physical core index of logical processor `lp`, or -1 when unknown.
 int CoreOfLp(int lp);
 // Human-readable description, e.g. "CPU 6 (core 3, SMT 0)".

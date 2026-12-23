@@ -1,5 +1,20 @@
 # Recent Changes Log
 
+## 2026-12-23 — Review follow-up of today's audit commits
+
+- Trigger: code review of the 5 audit commits (`53390728..3d78f2d0`).
+- Fixed:
+  - `LpOfApicId` (`Topology.cpp`): explicitly query CPUID leaf `1` when leaf `0xB` returns `EBX == 0` (AMD Zen 1 / VMs with `max_leaf >= 0xB`), via pure `ApicIdFromCpuid`.
+  - `KeepLogFile` (`RunJournal.cpp`): atomic `MoveFileExA(MOVEFILE_REPLACE_EXISTING)` on Windows / `rename` on POSIX instead of `remove` + `rename`, preserving `ShaderStress-previous.log` if the current log is locked or missing.
+  - `ReportHardwareError` (`Verification.cpp`): use the atomic post-increment count returned by `AddHardwareErrors` instead of a racing second `.load()`.
+  - `WheaMonitor.cpp`: `FormatWheaSummary` prioritizes uncorrected events ahead of corrected ones; `NameWheaCpu` inserts `= CPU ...` next to `ApicId` instead of at the end of `detail`; `ApicId` parsing uses explicit base 10/16 with `UINT32_MAX` range check.
+  - `CliRun.cpp`: `DashboardIsaText` reports `Scalar (Realistic)` in `--mode compile` and omits ISA in non-compute isolated modes.
+  - `SelfTestReference.cpp`: add `_M_ARM64` alongside `__aarch64__`.
+  - `Scheduler.cpp`: shorten `StallChecks()` only for `Hang` and `EndlessJobChecks()` only for `Endless`; track cleaned I/O folders per directory instead of one process-wide flag.
+  - `RelayCheck.cpp`: `NeedsRerun(e, core, mine)` skips redundant reruns for the first core of a dispute.
+  - `cli_launcher.c`: explicitly match close/logoff/shutdown events in `ConsoleHandler`; `tests/run_tests.py`: unlink stale `ShaderStress-running.txt` in `_interrupt`; `SelfTestSystem.cpp`: clear `s_gaps` after coverage test.
+- Added focused regression units in `SelfTestSystem.cpp`, `SelfTestWhea.cpp`, and `SelfTestPatterns.cpp`.
+
 ## 2026-12-23 — Audit of all stability tests, findings fixed
 
 - Trigger: user asked for a full audit, then for all recommended improvements. Details:

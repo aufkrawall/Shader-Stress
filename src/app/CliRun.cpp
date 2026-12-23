@@ -284,17 +284,23 @@ static int RunReproCommand(const CliOptions &options) {
   return WasInterrupted() ? (int)CliExitCode::Interrupted : (int)CliExitCode::Success;
 }
 
+std::wstring DashboardIsaText(int mode, int selectedWorkload, int patternWorkload) {
+  if (mode == MODE_DECOMPRESS || mode == MODE_STORAGE || mode == MODE_RAM) return {};
+  if (mode == MODE_COMPILE) return GetResolvedISAName(WL_SCALAR_SIM);
+  if ((mode == MODE_DYNAMIC || mode == MODE_CORE_CYCLE) && patternWorkload >= 0)
+    return L"auto, now " + GetResolvedISAName(patternWorkload);
+  return GetResolvedISAName(selectedWorkload);
+}
+
 // --- Live dashboard -----------------------------------------------------------
 static std::vector<std::string> BuildDashboardLines() {
   std::vector<std::string> L;
   const int mode = g_App.mode.load();
   L.push_back("ShaderStress " + ToNarrow(APP_VERSION) + " | " + ToNarrow(GetRuntimeOsName()) +
               " (" + ToNarrow(GetArchName()) + ") | " + ToNarrow(g_Cpu.brand));
-  const int patternIsa = PatternWorkloadNow();
-  const std::wstring isa = ((mode == MODE_DYNAMIC || mode == MODE_CORE_CYCLE) && patternIsa >= 0)
-                               ? L"auto, now " + GetResolvedISAName(patternIsa)
-                               : GetResolvedISAName(g_App.selectedWorkload.load());
-  L.push_back("Mode: " + ToNarrow(GetModeName(mode)) + " | ISA: " + ToNarrow(isa) + " | Threads: " +
+  const std::wstring isa = DashboardIsaText(mode, g_App.selectedWorkload.load(), PatternWorkloadNow());
+  L.push_back("Mode: " + ToNarrow(GetModeName(mode)) +
+              (isa.empty() ? std::string() : " | ISA: " + ToNarrow(isa)) + " | Threads: " +
               std::to_string(g_Workers.size()) + " (" + ToNarrow(TopologySummary()) + ")");
   const bool preparing = mode == MODE_STORAGE && GlobalStoragePrep().Waiting();
   std::string perf = "Time: " + ToNarrow(FmtTime(g_App.elapsed.load())) +

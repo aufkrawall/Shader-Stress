@@ -85,6 +85,8 @@ struct WizardIsa {
   const char *label;
 };
 std::vector<WizardIsa> WizardIsaChoices(int mode);
+// ISA label for the live CLI dashboard (empty for non-compute modes). Pure (unit tested).
+std::wstring DashboardIsaText(int mode, int selectedWorkload, int patternWorkload);
 
 // Dispatches a parsed command line (wizard, run, repro, verify, ...).
 int RunCliCommand(CliOptions options, const CliEnvironment &environment, bool implicitWizard);

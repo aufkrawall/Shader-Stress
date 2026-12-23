@@ -82,7 +82,7 @@ bool RepeatRelayJob(Worker &w, const RelayEntry &e, int core, int lp) {
   w.localShaders.fetch_add(1, std::memory_order_relaxed);
   uint64_t again = mine;
   bool cut = false;
-  if (RelayTable::NeedsRerun(e, mine)) {
+  if (RelayTable::NeedsRerun(e, core, mine)) {
     BeginJob(type, e.seed, e.complexity);
     again = RunComputeWorkload(type, e.seed, e.complexity);
     cut = interrupted();

@@ -980,6 +980,7 @@ def _interrupt(b, args, marker):
     """Starts a run, sends Ctrl+C (Windows: Ctrl+Break, handled alike) once the run
     record holds `marker`, returns the exit code and the output written by then."""
     journal, out_path = Path(WORK_DIR, "ShaderStress-running.txt"), Path(WORK_DIR, "interrupt-out.txt")
+    journal.unlink(missing_ok=True)
     flags = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if IS_WINDOWS else {}
     with open(out_path, "wb") as out:
         p = subprocess.Popen([b, "--mode", "steady", "--duration", "30", "--no-ram", "--no-io", "--isa", "scalar"] + args + LIGHT,

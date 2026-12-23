@@ -208,10 +208,7 @@ namespace {
 constexpr const char *kLogFile = "ShaderStress.log";
 constexpr const char *kKeptLogFile = "ShaderStress-previous.log";
 
-bool KeepLog() {
-  std::remove(kKeptLogFile);
-  return std::rename(kLogFile, kKeptLogFile) == 0;
-}
+bool KeepLog() { return KeepLogFile(kLogFile, kKeptLogFile); }
 
 bool JournalFileExists() {
 #ifdef PLATFORM_WINDOWS
@@ -236,6 +233,16 @@ bool JournalCheckPreviousRun() {
   const std::wstring whea = DescribeWheaSince(record->epochSec - std::min(record->epochSec, record->elapsedSec));
   if (!whea.empty()) s_notice += L" " + whea;
   return true;
+}
+
+bool KeepLogFile(const char *from, const char *to) {
+#ifdef PLATFORM_WINDOWS
+  // Replace atomically: unlike remove()+rename(), leaves `to` intact if `from`
+  // is missing or held open by another process (e.g. an idle GUI window).
+  return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+  return std::rename(from, to) == 0;
+#endif
 }
 
 bool LogHasEvidence(std::istream &log) {

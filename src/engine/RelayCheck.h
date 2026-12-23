@@ -63,8 +63,8 @@ public:
   void PutBack(const RelayEntry &e); // the repetition was interrupted
   size_t Size();
 
-  // True when `mine` needs a second execution on this core before Settle.
-  static bool NeedsRerun(const RelayEntry &e, uint64_t mine);
+  // True when `mine` needs a second execution on `core` before Settle.
+  static bool NeedsRerun(const RelayEntry &e, int core, uint64_t mine);
   // Judges the repetition of `e` on (core, lp): first result `mine`, second
   // result `again` (pass `mine` when no rerun was needed or it was
   // interrupted) and keeps the entry where another core can still use it.

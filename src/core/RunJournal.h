@@ -39,6 +39,9 @@ struct LogPlan {
   std::wstring note;
 };
 LogPlan PrepareLog(bool alone);
+// Atomically moves `from` onto `to` without removing `to` first if the move
+// fails (e.g. `from` is missing or held open by another process). Unit tested.
+bool KeepLogFile(const char *from, const char *to);
 // True when a log holds a verification error, a crash or a hardware error that
 // Windows reported. Pure (unit tested).
 bool LogHasEvidence(std::istream &log);

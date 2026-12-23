@@ -267,8 +267,8 @@ void ResetVerification() {
                         L"reference jobs at program start gave wrong results (" + g_Golden.startupFault + L")");
 }
 
-void AddHardwareErrors(ErrorSource src, int lp, uint64_t count) {
-  if (count == 0) return;
+uint64_t AddHardwareErrors(ErrorSource src, int lp, uint64_t count) {
+  if (count == 0) return 0;
   g_App.errors.fetch_add(count, std::memory_order_relaxed);
   if (!s_firstErrorMs.load(std::memory_order_relaxed)) {
     std::lock_guard<std::mutex> lk(s_firstErrorMtx);
@@ -278,20 +278,20 @@ void AddHardwareErrors(ErrorSource src, int lp, uint64_t count) {
     }
   }
   switch (src) {
-  case ErrorSource::Cpu:
-    s_cpuErrors.fetch_add(count, std::memory_order_relaxed);
+  case ErrorSource::Cpu: {
+    const uint64_t n = s_cpuErrors.fetch_add(count, std::memory_order_relaxed) + count;
     {
       std::lock_guard<std::mutex> lk(s_lpErrMtx);
       s_lpErrors[lp] += count;
     }
-    break;
-  case ErrorSource::Ram:
-    s_ramErrors.fetch_add(count, std::memory_order_relaxed);
-    break;
-  case ErrorSource::Io:
-    s_ioErrors.fetch_add(count, std::memory_order_relaxed);
-    break;
+    return n;
   }
+  case ErrorSource::Ram:
+    return s_ramErrors.fetch_add(count, std::memory_order_relaxed) + count;
+  case ErrorSource::Io:
+    return s_ioErrors.fetch_add(count, std::memory_order_relaxed) + count;
+  }
+  return 0;
 }
 
 void AttributeCpuError(int lp) {
@@ -315,14 +315,17 @@ bool ErrorWorthLogging(uint64_t n) {
 }
 
 void ReportHardwareError(ErrorSource src, int lp, const std::wstring &detail) {
-  AddHardwareErrors(src, lp, 1);
-  const uint64_t n = (src == ErrorSource::Cpu ? s_cpuErrors : src == ErrorSource::Ram ? s_ramErrors : s_ioErrors)
-                         .load(std::memory_order_relaxed);
+  const uint64_t n = AddHardwareErrors(src, lp, 1);
   if (!ErrorWorthLogging(n)) return;
   const wchar_t *tag = src == ErrorSource::Cpu ? L"CPU" : src == ErrorSource::Ram ? L"RAM" : L"I/O";
   const std::wstring context = RunContextText();
   g_App.Log(std::wstring(tag) + L" ERROR: " + detail + (context.empty() ? L"" : L" [during " + context + L"]") +
             (n >= 100 ? L" [error " + std::to_wstring(n) + L" of this kind; from here on only some are listed]" : L""));
+}
+
+void ClearCoverageGaps() {
+  std::lock_guard<std::mutex> lk(s_gapMtx);
+  s_gaps.clear();
 }
 
 void NoteCoverageGap(ErrorSource src, const std::wstring &why) {
