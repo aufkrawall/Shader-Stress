@@ -1,5 +1,22 @@
 # Recent Changes Log
 
+## 2026-12-23 — Second review of today's commits, 11 findings fixed
+
+- Trigger: user asked for a review of `ceaa355..f2436f3`, then for all fixes. Details: verification.md,
+  docs/cli.md, CHANGELOG.
+- Regressions of the same day: Ctrl+C in the second `--repro` run gave exit 5 (partial checksum
+  compared); the error line limit counted bulk RAM errors and did not cover dispute verdicts;
+  `--stop-on-error` could end before a dispute named the CPU.
+- Gaps in new features: `--mode ram` with a small `--ram-mb` tested nothing (reproduced on the old
+  build), `--stop-on-whea` without a readable log, fatal WHEA events hidden by a flood of corrected
+  ones, `ShaderStress-second.log` emptied, GUI mode switch lost the storage note, leftover cleanup
+  could delete the file in use after a folder change.
+- The `--stop-on-error` race did not show in 4 runs of the old build; the unit tests of
+  `UnsettledDisputes` / `ErrorStop` cover it, the smoke test only checks the result. The GUI paths
+  are covered through `PrepareIoStream` and `RemoveLeftoverIoFiles`, not by clicks.
+- Checked and fine: `EvtNext` with timeout 0 returns every match of a sparse query right after
+  subscribing (compared with `EvtQuery` on a real System log).
+
 ## 2026-12-23 — Review follow-up of today's audit commits
 
 - Trigger: code review of the 5 audit commits (`53390728..3d78f2d0`).

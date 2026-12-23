@@ -33,7 +33,7 @@ Windows ships one GUI executable plus a tiny `.com` launcher for the CLI path.
 | `--benchmark` | none | no | Windows `.com` launcher, Linux, macOS | Shortcut for benchmark mode. |
 | `--verify` | `<hash>` | no | Windows `.com` launcher, Linux, macOS | Validates and decodes a benchmark hash. |
 | `--verify-result` | `<file>` | no | Windows `.com` launcher, Linux, macOS | Checks a benchmark result file's work proof and recomputes its sampled jobs (combine only with `--threads`, `--quiet`). Exits 4 if the proof fails. |
-| `--repro` | `<seed> <complexity>` | no | Windows `.com` launcher, Linux, macOS | Runs one workload case twice on one thread, prints the checksum, exits 5 if the runs differ. `--cpu <n>` runs it on logical CPU n (as named in the log; not on macOS). |
+| `--repro` | `<seed> <complexity>` | no | Windows `.com` launcher, Linux, macOS | Runs one workload case twice on one thread, prints the checksum, exits 5 if the runs differ. Interrupted before both are complete, it compares nothing and exits 130. `--cpu <n>` runs it on logical CPU n (as named in the log; not on macOS). |
 | `--self-test` | none | no | Windows `.com` launcher, Linux, macOS | Runs the built-in unit tests (a few seconds). |
 | `--perf-stats` | none | no | Windows `.com` launcher, Linux, macOS | Single-thread cost and numeric health (energy drift, max value, non-finite count) of each kernel. |
 | `--help` | none | no | Windows `.com` launcher, Linux, macOS | Prints CLI usage. |
@@ -92,7 +92,7 @@ The wizard is intentionally limited to interactive terminal sessions.
 ## Output and Logging
 
 - Decode-only runs default to 15 seconds and report fixed corpus checks and worker-seconds spent on corpus generation, staging, decode and verification. On Windows, the package-power average uses sensor samples that end at least two seconds into the run. Start the CLI as administrator for access to the sensor.
-- Runtime logs are written to `ShaderStress.log` in the current working directory. A log that holds errors is kept as `ShaderStress-previous.log` at the next start (one file; the latest such log replaces it). A start while another instance runs a test in the same folder writes `ShaderStress-second.log`.
+- Runtime logs are written to `ShaderStress.log` in the current working directory. A log that holds errors is kept as `ShaderStress-previous.log` at the next start (one file; the latest such log replaces it). A start while another instance runs a test in the same folder adds to `ShaderStress-second.log`, which is never emptied.
 - Of many error lines of one kind (error source and logical CPU), the log lists the first 100 and then only every hundredth, thousandth and so on. All errors are counted. Stalled workers are always listed.
 - `Coverage incomplete: ...` in the results means that the RAM or storage tester could not work, with the reason.
 - While a run is active, `ShaderStress-running.txt` (512 bytes, same folder) records the current load, the time into the run and the error count (at least every 10 seconds). If it is still there at the next start, the last run was never stopped (freeze, restart, killed program): this is printed once, and the log of that run is kept as `ShaderStress-previous.log`. On Windows the notice includes the hardware errors that Windows logged since that run started.

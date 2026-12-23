@@ -1150,21 +1150,24 @@ def test_smoke_unfinished_run(b):
     p = subprocess.Popen([exe, "--mode", "steady", "--duration", "30", "--no-ram", "--no-io", "--isa", "scalar",
                           "--test-fault", "wrong"] +
                          LIGHT, cwd=WORK_DIR, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    record = ""
+    record, second_log = "", Path(WORK_DIR, "ShaderStress-second.log")
+    second_log.unlink(missing_ok=True)
     try:
         while p.poll() is None and "\nerrors=1\n" not in record:  # readiness signal: the record itself
             time.sleep(0.05)
             record = _read_journal(journal)
         _, other, _ = run(b, ["--repro", "1", "1", "--isa", "scalar"])
+        run(b, ["--repro", "1", "1", "--isa", "scalar"])
     finally:
         p.kill()
         p.wait()
     check("\nerrors=1\n" in record, "the record of a constant load follows the error count", record)
     check("never stopped" not in other, "a running instance is not mistaken for an unfinished run", other)
     log = Path(WORK_DIR, "ShaderStress.log").read_text(encoding="utf-8", errors="replace")
-    second = Path(WORK_DIR, "ShaderStress-second.log").read_text(encoding="utf-8", errors="replace")
+    second = second_log.read_text(encoding="utf-8", errors="replace")
     check("Repro Mode" in second and "Repro Mode" not in log and "Session Start" in log and "Worker pool: started" in log,
           "a start next to a running test leaves its log alone", log[-600:] + second[:600])
+    check(second.count("Repro Mode") == 2, "the second log keeps what earlier starts wrote", second)
     ret, out, _ = run(b, ["--repro", "1", "1", "--isa", "scalar"])
     check(ret == 0 and "last run was never stopped: the program ended" in out and "during: Steady" in out and
           "(errors by then: 1)" in out and

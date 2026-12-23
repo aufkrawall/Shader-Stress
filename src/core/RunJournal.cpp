@@ -257,6 +257,7 @@ LogPlan PrepareLog(bool alone) {
   LogPlan plan;
   if (!alone) {
     plan.file = "ShaderStress-second.log";
+    plan.append = true;
     plan.note = L"Another ShaderStress runs a test in this folder and writes ShaderStress.log";
     return plan;
   }

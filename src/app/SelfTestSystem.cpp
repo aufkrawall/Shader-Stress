@@ -9,6 +9,7 @@
 #include "engine/AuxStress.h"
 #include "engine/Scheduler.h"
 #include "engine/Verification.h"
+#include "workloads/Workloads.h"
 #include <string>
 
 using SelfCheckFn = void (*)(bool ok, const char *name, const std::string &detail);
@@ -61,6 +62,10 @@ void TestLogEvidence(SelfCheckFn check) {
   check(kept, "log: keeping a log never deletes the previous one when the move fails", ReadText(prev));
   std::remove(curA.c_str());
   std::remove(prevA.c_str());
+  // Regression: the file for starts next to a running test lost its errors.
+  const LogPlan second = PrepareLog(false);
+  check(second.append && std::string(second.file) == "ShaderStress-second.log" && !second.note.empty(),
+        "log: a start next to a running test adds to the second log", second.file);
 }
 
 // Regression: after a freeze or power loss the storage test file stayed for good.
@@ -226,6 +231,31 @@ void TestTimer(SelfCheckFn check) {
   (void)check;
 }
 
+// Regression: Ctrl+C during the second run left a partial result, and the
+// comparison with the complete first one was reported as a hardware error.
+void TestReproInterrupt(SelfCheckFn check) {
+  const JobContext saved = CurrentJob();
+  CurrentJob() = JobContext{};
+  int runs = 0, stopIn = 0;
+  auto job = [&] {
+    BeginJob(WL_SCALAR, 5, 20);
+    if (++runs == stopIn) g_App.quit = true; // what the Ctrl+C handler does
+    return RunComputeWorkload(WL_SCALAR, 5, 20);
+  };
+  const ReproResult whole = RunReproJob(job);
+  runs = 0, stopIn = 2;
+  const ReproResult second = RunReproJob(job);
+  g_App.quit = false;
+  runs = 0, stopIn = 1;
+  const ReproResult first = RunReproJob(job);
+  const int startedAfterStop = runs - 1;
+  g_App.quit = false;
+  CurrentJob() = saved;
+  check(!whole.cut && whole.first == whole.second && second.cut && second.first == whole.first &&
+            second.second != whole.first && first.cut && !startedAfterStop,
+        "cli: an interrupted --repro compares nothing", "");
+}
+
 void TestCliAdditions(SelfCheckFn check) {
   auto parse = [](std::vector<std::wstring> args) {
     args.insert(args.begin(), L"ShaderStress");
@@ -255,5 +285,6 @@ void RunSystemSelfTests(SelfCheckFn check) {
   TestApicIds(check);
   TestErrorLimits(check);
   TestTimer(check);
+  TestReproInterrupt(check);
   TestCliAdditions(check);
 }

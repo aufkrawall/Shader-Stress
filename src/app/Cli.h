@@ -1,6 +1,7 @@
 // Cli.h - Command-line options, parsing and command entry points
 #pragma once
 #include "core/Common.h"
+#include <functional>
 
 enum class CliExitCode : int {
   Success = 0,
@@ -87,6 +88,15 @@ struct WizardIsa {
 std::vector<WizardIsa> WizardIsaChoices(int mode);
 // ISA label for the live CLI dashboard (empty for non-compute modes). Pure (unit tested).
 std::wstring DashboardIsaText(int mode, int selectedWorkload, int patternWorkload);
+
+// Two executions of one job (--repro). `cut`: one of them was stopped, so its
+// partial result says nothing about the hardware.
+struct ReproResult {
+  uint64_t first = 0, second = 0;
+  bool cut = false;
+};
+// `job` begins and runs the job on this thread.
+ReproResult RunReproJob(const std::function<uint64_t()> &job);
 
 // Dispatches a parsed command line (wizard, run, repro, verify, ...).
 int RunCliCommand(CliOptions options, const CliEnvironment &environment, bool implicitWizard);

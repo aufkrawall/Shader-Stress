@@ -32,10 +32,11 @@ bool JournalCheckPreviousRun();
 // Which log file this start writes. The last log is kept as
 // ShaderStress-previous.log when it holds errors: the next start (the --repro
 // line of the error, for example) used to delete that evidence. Next to a
-// running test (`alone` false) a second file is used, its log stays untouched.
+// running test (`alone` false) a second file is used, its log stays untouched;
+// that file is always continued: a third program may be writing it right now.
 struct LogPlan {
   const char *file = "ShaderStress.log";
-  bool append = false; // the last log could not be moved away
+  bool append = false; // keep what the file holds
   std::wstring note;
 };
 LogPlan PrepareLog(bool alone);

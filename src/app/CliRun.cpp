@@ -235,6 +235,16 @@ static int RunVerifyCommand(const CliOptions &options) {
   return (int)CliExitCode::Success;
 }
 
+ReproResult RunReproJob(const std::function<uint64_t()> &job) {
+  ReproResult r;
+  auto complete = [&](uint64_t &result) {
+    result = job();
+    return !CurrentJob().stopped;
+  };
+  r.cut = !complete(r.first) || !complete(r.second);
+  return r;
+}
+
 static int RunReproCommand(const CliOptions &options) {
   InitializeRuntime(options.quiet);
   ApplyRunOptions(options);
@@ -264,19 +274,22 @@ static int RunReproCommand(const CliOptions &options) {
             L" complexity=" + std::to_wstring(options.reproComplexity));
 
   // Same job twice on this thread; any difference is a hardware fault.
-  BeginJob(type, options.reproSeed, options.reproComplexity);
-  uint64_t a = RunComputeWorkload(type, options.reproSeed, options.reproComplexity);
-  BeginJob(type, options.reproSeed, options.reproComplexity);
-  uint64_t b = WasInterrupted() ? a
-                                : RunComputeWorkload(type, options.reproSeed,
-                                                     options.reproComplexity);
-  const bool match = a == b;
-  g_App.Log(L"Repro result " + FmtHex64(a) + (match ? L" (re-run matches)"
-                                                    : L" MISMATCH re-run " + FmtHex64(b)));
+  const ReproResult r = RunReproJob([&] {
+    BeginJob(type, options.reproSeed, options.reproComplexity);
+    return RunComputeWorkload(type, options.reproSeed, options.reproComplexity);
+  });
+  const bool match = r.first == r.second;
+  g_App.Log(r.cut ? std::wstring(L"Repro interrupted: not compared")
+                  : L"Repro result " + FmtHex64(r.first) +
+                        (match ? L" (re-run matches)" : L" MISMATCH re-run " + FmtHex64(r.second)));
   CleanupWorkers();
   RemoveInterruptHandlers();
+  if (r.cut) {
+    if (!options.quiet) std::cout << "Repro interrupted: the two runs were not compared." << std::endl;
+    return (int)CliExitCode::Interrupted;
+  }
   if (!options.quiet) {
-    std::cout << "Result: " << ToNarrow(FmtHex64(a)) << '\n';
+    std::cout << "Result: " << ToNarrow(FmtHex64(r.first)) << '\n';
     std::cout << (match ? "Repro completed: re-run matches." : "Repro FAILED: re-run differs!")
               << std::endl;
   }
