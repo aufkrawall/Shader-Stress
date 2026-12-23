@@ -395,6 +395,36 @@ def test_invariant_lhm(b):
           "LHM power readout wiring (lhm/ subfolder, 1 s stream, every reading logged, shutdown, parser)")
 
 
+def test_lhm_hash_source(b):
+    """The sensor files used to be checked against a hash list from the server
+    they came from: whoever could change the files could change the list too."""
+    sys.path.insert(0, PROJECT_ROOT) if PROJECT_ROOT not in sys.path else None
+    import build
+    work = Path(WORK_DIR, "lhm-fetch")
+    shutil.rmtree(work, ignore_errors=True)
+    (work / "lhm-deps").mkdir(parents=True)
+    good, bad = b"good\n", b"evil\n"
+    digest = hashlib.sha256(good).hexdigest()
+    (work / "lhm-deps" / "SHA256SUMS.txt").write_text("".join(f"{digest}  {n}\n" for n in ("a.dll", "n.txt")))
+    server = {"a.dll": bad, "n.txt": good,
+              "SHA256SUMS.txt": f"{hashlib.sha256(bad).hexdigest()}  a.dll\n{digest}  n.txt\n".encode()}
+    with mock.patch.multiple(build, BASE_DIR=work, LHM_DEPS_FILES=["n.txt", "a.dll"], verify_signatures=lambda d: None,
+                             download_file=lambda url: server[url.rsplit("/", 1)[1]], log=lambda m: None):
+        refused = False
+        try:
+            build.fetch_lhm_deps()
+        except SystemExit:
+            refused = True
+        check(refused and not (work / "vendor/lhm/a.dll").exists(),
+              "a sensor file that differs from the committed hash is refused, whatever the server's list says")
+        server["a.dll"] = good
+        (work / "lhm-deps" / "n.txt").write_bytes(b"good\r\n")  # checked out with Windows line endings
+        build.fetch_lhm_deps()
+        check((work / "vendor/lhm/a.dll").read_bytes() == good and (work / "vendor/lhm/n.txt").exists(),
+              "matching sensor files are fetched, or copied from the checkout")
+    shutil.rmtree(work, ignore_errors=True)
+
+
 def test_invariant_v5_hot_files_no_local_vectors(b):
     """Realistic V5 compiles reuse thread-persistent buffers (Mach, arenas): a
     local std::vector in a per-job path is a CRT allocation per compile that a
@@ -770,6 +800,7 @@ LIGHTWEIGHT_TESTS = [
     test_invariant_ram_io_verified,
     test_invariant_build_sanitizer_and_symbols,
     test_invariant_lhm,
+    test_lhm_hash_source,
     test_invariant_v5_hot_files_no_local_vectors,
     test_invariant_file_sizes,
     test_cpu_level_guard,

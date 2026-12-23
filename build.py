@@ -546,33 +546,26 @@ def build_zig_target(config):
 
 
 def fetch_lhm_deps():
-    """Download LHM dependency files from GitHub if not present locally.
-    Aborts the build if SHA256 hashes or digital signatures are invalid."""
+    """Puts the LHM dependency files into vendor/lhm, from this checkout or from
+    GitHub. Aborts the build if a file differs from the committed hash list (a
+    list from the download server would prove nothing) or a signature is invalid."""
     lhm_dir = BASE_DIR / "vendor" / "lhm"
-    sha_file = lhm_dir / "SHA256SUMS.txt"
-    if sha_file.exists():
-        hashes = parse_sha_list(sha_file.read_text(encoding="utf-8"))
-        all_ok = all(
-            (lhm_dir / f).exists() and file_sha256(lhm_dir / f) == h
-            for f, h in hashes.items() if f in LHM_DEPS_FILES
-        )
-        if all_ok:
-            verify_signatures(lhm_dir)
-            return
-
-    log("Fetching LHM dependencies from GitHub...")
+    committed = BASE_DIR / "lhm-deps"
+    sha_file = committed / "SHA256SUMS.txt"
+    if not sha_file.exists():
+        fail("lhm-deps/SHA256SUMS.txt is missing from the checkout")
+    hashes = parse_sha_list(sha_file.read_text(encoding="utf-8"))
     lhm_dir.mkdir(parents=True, exist_ok=True)
-    sha_content = download_file(f"{LHM_DEPS_URL}/SHA256SUMS.txt")
-    if not sha_content:
-        fail("Could not download SHA256SUMS.txt from GitHub")
-    (lhm_dir / "SHA256SUMS.txt").write_bytes(sha_content)
-    hashes = parse_sha_list(sha_content.decode("utf-8"))
     for name in LHM_DEPS_FILES:
         dest = lhm_dir / name
         expected = hashes.get(name)
         if not expected:
-            fail(f"No hash for {name} in SHA256SUMS.txt")
-        if dest.exists() and file_sha256(dest) == expected:
+            fail(f"No hash for {name} in lhm-deps/SHA256SUMS.txt")
+        if matches_sha256(dest, expected):
+            continue
+        local = committed / name
+        if matches_sha256(local, expected):
+            shutil.copyfile(local, dest)
             continue
         url = f"{LHM_DEPS_URL}/{name}"
         data = download_file(url)
@@ -584,6 +577,15 @@ def fetch_lhm_deps():
         dest.write_bytes(data)
         log(f"  Downloaded {name} (hash OK)")
     verify_signatures(lhm_dir)
+
+
+def matches_sha256(path, expected):
+    """Text files may have been checked out with Windows line endings."""
+    if not path.exists():
+        return False
+    data = path.read_bytes()
+    variants = [data] + ([data.replace(b"\r\n", b"\n")] if path.suffix == ".txt" else [])
+    return any(hashlib.sha256(v).hexdigest() == expected for v in variants)
 
 
 def parse_sha_list(text):

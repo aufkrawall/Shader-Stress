@@ -64,6 +64,10 @@ Target version: 3.6.0 (`VERSION`).
 - **Power readout lost its decimals on systems with a decimal-comma locale** (e.g. German Windows).
 - **Power readout timestamp collisions during rapid sensor reads**: when LibreHardwareMonitor returned multiple readings within the 15.6 ms Windows timer tick resolution, `PublishPower` now guarantees strictly monotonic acquisition timestamps, preventing spurious duplicate-timestamp errors during high-load power measurements.
 
+### Security
+
+- **Sensor files are checked against the hash list in the repository** when building. The list used to come from the same server as the files.
+
 ### New
 
 - **Dynamic mode tests every core longer at full boost:** the single-core sweep now gives each core 3 seconds per loop (up to 16 cores, less beyond) instead of one, with compiler sim, decompression, light, mixed and heavy SIMD in every visit; before, a core needed three loops to see all load types. Hot-drop and single-core burst windows go through all cores before repeating one instead of picking at random. A loop takes 2:24 on 8 cores and 2:48 on 16. How much sooner this finds an unstable core has not been measured.
