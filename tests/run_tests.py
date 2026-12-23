@@ -948,6 +948,10 @@ def test_smoke_isolated_ram_compile(b):
     ret, out, err = run(b, ["--mode", "ram", "--duration", "2"] + LIGHT)
     check(ret == 0 and "RAM 0 B" not in out and "Verified: 0 job pairs, 0 golden checks, 0 decompression passes" in out and
           "I/O 0 B" in out and "Errors: 0 (" in out, "RAM-only 2 s (2 threads, 64 MiB)", out + err)
+    # Too little for a tester per thread: every one of them gave up and nothing was tested.
+    ret, out, err = run(b, ["--mode", "ram", "--duration", "2", "--threads", "2", "--ram-mb", "16", "--quiet"])
+    check(ret == 0 and "RAM 0 B" not in out and "Coverage incomplete" not in out,
+          "RAM-only with a small test size uses fewer testers", out + err)
     ret, out, err = run(b, ["--mode", "compile", "--duration", "2"] + LIGHT)
     check(ret == 0 and re.search(r"Verified: [1-9]\d* job pairs, \d+ golden checks, 0 decompression passes, RAM 0 B, I/O 0 B",
                                  out) and "Errors: 0 (" in out, "compiler-only 2 s (2 threads)", out + err)

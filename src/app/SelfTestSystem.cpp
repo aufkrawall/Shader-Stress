@@ -76,7 +76,9 @@ void TestLeftoverFiles(SelfCheckFn check) {
   // Beyond the range of process numbers: certainly not running.
   const std::wstring folder = TempFolder(), dead = folder + L"ShaderStress_io_3_4294967291.tmp",
                      foreign = folder + L"ShaderStress_io_note_4294967291.tmp";
+  const std::wstring reused = IoTempFilePath(L"io_9"); // an earlier program had this process's number
   WriteText(dead, "x");
+  WriteText(reused, "x");
   WriteText(foreign, "x");
 #ifdef PLATFORM_WINDOWS
   const std::wstring alive = folder + L"ShaderStress_io_4.tmp"; // the System process
@@ -86,7 +88,7 @@ void TestLeftoverFiles(SelfCheckFn check) {
   const bool had = Exists(alive);
   if (!had) WriteText(alive, "x");
   const int removed = RemoveLeftoverIoFiles();
-  Check(removed >= 1 && !Exists(dead) && Exists(foreign) && Exists(alive),
+  Check(removed >= 2 && !Exists(dead) && !Exists(reused) && Exists(foreign) && Exists(alive),
         "leftover files: deleted when their program is gone, kept when it runs", std::to_string(removed) + " removed");
   std::remove(ToNarrow(foreign).c_str());
   if (!had) std::remove(ToNarrow(alive).c_str());

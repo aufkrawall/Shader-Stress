@@ -17,6 +17,10 @@ void StopWorkerPool();
 int StallChecks();
 // Watchdog checks within one job that count as a job without end.
 int EndlessJobChecks();
+// Storage tester of a starting mode. One that gave up in the previous mode (a
+// switch during a run) is released: it tries again, and if that fails the new
+// run says that storage is not tested. Also removes old files (CleanIoFolderOnce).
+void PrepareIoStream(int mode);
 // Last action of a worker thread.
 void ReportWorkerStopped(Worker &w);
 // True once a worker had to be left behind. Its memory must stay valid, so no

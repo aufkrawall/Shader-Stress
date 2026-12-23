@@ -422,6 +422,19 @@ static void PrepareRamTesters(int mode, int slots) {
   ConfigureRamPool(bytes, testers);
 }
 
+void PrepareIoStream(int mode) {
+  {
+    std::lock_guard<std::mutex> lk(s_setWorkMtx);
+    WorkAssignment a = WorkAssignment::Unpack(g_App.assignment.load());
+    if (a.io) { // its worker leaves the streamer at the next stop check
+      a.io = 0;
+      PublishAssignment(a);
+    }
+    if (ReleaseIoStream(true)) g_App.Log(L"I/O streamer: tries again in the new mode");
+  }
+  if (!g_RunOpts.noIo && (mode == MODE_DYNAMIC || mode == MODE_STEADY || mode == MODE_STORAGE)) CleanIoFolderOnce();
+}
+
 void SetWork(int requestComps, int requestDecomp, bool io, bool ram, int offset, RamPlan plan) {
   std::lock_guard<std::mutex> lock(s_setWorkMtx);
 
@@ -434,7 +447,7 @@ void SetWork(int requestComps, int requestDecomp, bool io, bool ram, int offset,
   if (g_RunOpts.noRam) ram = false;
 
   const int cpuTotal = (int)g_Workers.size();
-  const int ramWanted = !ram ? 0 : plan.all ? RamPoolTesters() : RamThreadCountFor(cpuTotal);
+  const int ramWanted = !ram ? 0 : plan.all ? RamPoolTesters() : std::min(RamThreadCountFor(cpuTotal), RamPoolTesters());
   WorkAssignment a = PlanWork(cpuTotal, ramWanted, requestComps, requestDecomp, io, ram,
                               offset, g_RunOpts.noDecomp);
   if (a.ram) a.ramPlace = plan.place;
@@ -495,22 +508,7 @@ void StartModeWork() {
   g_App.patternIsaClass = -1; // dynamic-mode ISA override never leaks into other modes
   const int cpu = (int)g_Workers.size();
   PrepareRamTesters(g_App.mode.load(), cpu);
-  // Once per folder, before this process creates a storage file there.
-  static std::mutex s_cleanedMtx;
-  static std::vector<std::wstring> s_cleanedFolders;
-  const int runMode = g_App.mode.load();
-  if (!g_RunOpts.noIo && (runMode == MODE_DYNAMIC || runMode == MODE_STEADY || runMode == MODE_STORAGE)) {
-    const std::wstring dir = IoDirectory();
-    bool clean = false;
-    {
-      std::lock_guard<std::mutex> lk(s_cleanedMtx);
-      if (std::find(s_cleanedFolders.begin(), s_cleanedFolders.end(), dir) == s_cleanedFolders.end()) {
-        s_cleanedFolders.push_back(dir);
-        clean = true;
-      }
-    }
-    if (clean) RemoveLeftoverIoFiles();
-  }
+  PrepareIoStream(g_App.mode.load());
   switch (g_App.mode.load()) {
   case MODE_DYNAMIC:
     g_DynThread = std::make_unique<ThreadWrapper>();
@@ -532,7 +530,8 @@ void StartModeWork() {
     std::lock_guard<std::mutex> lock(s_setWorkMtx);
     const auto mode = (RunMode)g_App.mode.load();
     const int core = g_RunOpts.decompCore ? WorkerSlotForCoreRank(g_RunOpts.decompCore - 1) : -1;
-    const WorkAssignment a = PlanIsolatedWork(mode, cpu, core);
+    // A small --ram-mb is enough for some testers only: the other workers stay idle.
+    const WorkAssignment a = PlanIsolatedWork(mode, mode == MODE_RAM ? std::min(cpu, RamPoolTesters()) : cpu, core);
     if (mode == MODE_STORAGE) GlobalStoragePrep().Begin(a.io);
     StartWorkerThreads();
     g_App.pulsePeriod = 0;

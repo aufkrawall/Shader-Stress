@@ -5,6 +5,7 @@
 #include "engine/AuxStress.h"
 #include "engine/IoAssets.h"
 #include "engine/IoBackend.h"
+#include "engine/Scheduler.h"
 #include "engine/StoragePrep.h"
 #include "engine/Verification.h"
 #include "workloads/Workloads.h"
@@ -102,6 +103,32 @@ void TestIoStreamer(SelfCheckFn check) {
   Check(st.writes == 0 && st.sectorSize >= 4096 && st.queueDepth >= 1,
         "io stream: read-only mode never rewrites; sector size queried",
         "writes " + std::to_string(st.writes) + " sector " + std::to_string(st.sectorSize));
+}
+
+// Regression: a mode switch in the GUI kept a streamer that had given up, but
+// cleared the note about it; and with a folder chosen during the run it deleted
+// the file in use as a leftover of an earlier run.
+void TestIoStreamModeSwitch(SelfCheckFn check) {
+  auto Check = [check](bool ok, const char *name, const std::string &detail = {}) { check(ok, name, detail); };
+  const std::wstring path = IoTempFilePath(L"io_7");
+  IoStreamer &io = GlobalIoStreamer();
+  io.Configure(path + L".missing/x.tmp", 1u << 20, 1, 4, 0); // a folder that does not exist
+  io.Service(true);
+  const bool gaveUp = io.Stats().disabled && !CoverageGaps().empty();
+  ClearCoverageGaps(); // the new run
+  PrepareIoStream(MODE_STEADY);
+  Check(gaveUp && !io.Configured(), "io stream: one that gave up starts again with the next mode");
+
+  io.Configure(path, 1u << 20, 1, 4, 0);
+  io.Service(true); // creates the file, not finished yet
+  RemoveLeftoverIoFiles();
+  const bool kept = FileExists(path);
+  PrepareIoStream(MODE_STEADY); // a working one goes on
+  for (int i = 0; i < 64 && !io.Stats().ready && !io.Stats().disabled; ++i) io.Service(true);
+  Check(kept && io.Stats().ready && CoverageGaps().empty(),
+        "io stream: the file in use is no leftover, and a mode switch keeps it");
+  ReleaseIoStream();
+  Check(!FileExists(path), "io stream: released with its file");
 }
 
 // Rewrites with generation tags and mismatch classification on a real 1 MiB
@@ -389,6 +416,7 @@ void TestStorageStart(SelfCheckFn check) {
 void RunIoSelfTests(SelfCheckFn check) {
   TestIoPattern(check);
   TestIoStreamer(check);
+  TestIoStreamModeSwitch(check);
   TestIoStreamerWrites(check);
   TestIoAssets(check);
   TestIoAssetStreaming(check);

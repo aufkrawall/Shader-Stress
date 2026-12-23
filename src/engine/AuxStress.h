@@ -117,12 +117,15 @@ uint64_t ComputeRamTestBytes();
 // Least memory per tester of the all-core RAM phase. Smaller test sizes use
 // fewer testers, so each still has more than it finds in its own caches.
 constexpr uint64_t RAM_POOL_MIN_SHARE = 64ull << 20;
+// A tester does not start with less than this.
+constexpr uint64_t RAM_MIN_SHARE = 16ull << 20;
 // Dynamic mode: testers that share the test memory, one per fast core (all of
 // them run in the RAM phase, `mixed` at a time elsewhere). Pure (unit tested).
 int RamPoolTestersFor(int fastCores, int mixed, uint64_t bytes);
 // Fixes the memory and number of testers for a run, before the first one
 // allocates: free memory shrinks with every tester, so measuring it per tester
-// gave the later ones less. 0 bytes = measure at allocation (self-test).
+// gave the later ones less. 0 bytes = measure at allocation (self-test). Fewer
+// testers than asked for when each would get less than RAM_MIN_SHARE.
 void ConfigureRamPool(uint64_t bytes, int testers);
 int RamPoolTesters(); // at least 1
 // Runs RAM tester `testerIdx` (of `testerCount`) on the calling pinned worker
@@ -252,14 +255,20 @@ uint64_t IoFileOwner(const std::wstring &name);
 // Deletes such files in IoDirectory() whose program no longer runs (after a
 // freeze or power loss nobody else does). Returns their number.
 int RemoveLeftoverIoFiles();
+// The same once per folder: at a run start and when another folder is chosen.
+void CleanIoFolderOnce();
+// The streamer names its file here while it exists: one with this process's
+// number is otherwise taken for a leftover (process numbers are used again).
+void MarkIoFile(const std::wstring &path, bool inUse);
 // Folder of the streamer's file (--io-path, GUI); empty = temp folder.
 // Thread-safe; applies the next time the streamer is configured.
 void SetIoDirectory(const std::wstring &dir);
 std::wstring IoDirectory();
 // An existing directory (writable, where that can be checked up front).
 bool IsUsableIoDirectory(const std::wstring &dir);
-// Shuts the global streamer down (waits for its current holder). True if it was configured.
-bool ReleaseIoStream();
+// Shuts the global streamer down (waits for its current holder). True if it was
+// configured. `onlyDisabled`: leaves a working one alone.
+bool ReleaseIoStream(bool onlyDisabled = false);
 
 // Display helpers
 struct AuxStatus {

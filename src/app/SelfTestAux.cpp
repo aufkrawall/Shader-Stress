@@ -452,6 +452,16 @@ void TestRamInterruptedPass(SelfCheckFn check) {
   ReleaseRamTesters();
   AuxStatusReset();
 
+  // Regression: --mode ram with a small --ram-mb gave every worker less than a
+  // tester accepts; all of them gave up and the run tested nothing.
+  auto testersFor = [](uint64_t mib, int wanted) {
+    ConfigureRamPool(mib << 20, wanted);
+    return RamPoolTesters();
+  };
+  Check(testersFor(128, 16) == 8 && testersFor(16, 4) == 1 && testersFor(33, 2) == 2 && testersFor(8, 2) == 1 &&
+            testersFor(4096, 16) == 16 && testersFor(0, 3) == 3,
+        "ram: no more testers than the test size has room for");
+
   // Regression: every tester measured free memory itself, so later ones got
   // less (4 testers: 54% instead of 70%). The size is fixed before the first
   // allocation; changing the limit in between stands for shrinking memory.

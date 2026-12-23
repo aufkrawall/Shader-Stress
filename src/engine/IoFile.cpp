@@ -1,6 +1,7 @@
 // IoFile.cpp - Contents and location of the storage tester's file: the tagged
 // pattern blocks (pure functions, unit tested) and the folder it is created in.
 #include "engine/AuxStress.h"
+#include <set>
 
 #if !defined(PLATFORM_WINDOWS)
 #include <cerrno>
@@ -101,10 +102,13 @@ uint64_t ThisProcess() {
 #endif
 }
 
-// In doubt true. This process has no storage file yet when the leftovers are
-// removed, so a file with its own number is an old one too.
+std::mutex s_ownMtx;
+std::set<std::wstring> s_ownFiles; // names without the folder, which can be spelled in several ways
+
+std::wstring FileName(const std::wstring &path) { return path.substr(path.find_last_of(L"\\/") + 1); }
+
+// Another process; in doubt true.
 bool StillRuns(uint64_t pid) {
-  if (pid == ThisProcess()) return false;
 #ifdef PLATFORM_WINDOWS
   if (pid > UINT32_MAX) return false;
   const HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)pid);
@@ -158,7 +162,8 @@ int RemoveLeftoverIoFiles() {
   int removed = 0;
   for (const std::wstring &name : names) {
     const uint64_t owner = IoFileOwner(name);
-    if (!owner || StillRuns(owner)) continue;
+    std::lock_guard<std::mutex> lk(s_ownMtx); // the streamer cannot create it in between
+    if (!owner || (owner == ThisProcess() ? s_ownFiles.count(name) != 0 : StillRuns(owner))) continue;
 #ifdef PLATFORM_WINDOWS
     const bool gone = DeleteFileW((folder + name).c_str()) != FALSE;
 #else
@@ -168,4 +173,20 @@ int RemoveLeftoverIoFiles() {
     g_App.Log(L"Storage test file of an earlier run that never ended: " + name + (gone ? L" deleted" : L" could not be deleted"));
   }
   return removed;
+}
+
+void CleanIoFolderOnce() {
+  static std::mutex mtx;
+  static std::set<std::wstring> cleaned;
+  {
+    std::lock_guard<std::mutex> lk(mtx);
+    if (!cleaned.insert(IoDirectory()).second) return;
+  }
+  RemoveLeftoverIoFiles();
+}
+
+void MarkIoFile(const std::wstring &path, bool inUse) {
+  std::lock_guard<std::mutex> lk(s_ownMtx);
+  if (inUse) s_ownFiles.insert(FileName(path));
+  else s_ownFiles.erase(FileName(path));
 }

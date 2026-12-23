@@ -179,7 +179,7 @@ bool Allocate(RamTester &t, int idx, int count) {
   const uint64_t budget = s_poolBytes.load();
   const uint64_t total = budget ? budget : ComputeRamTestBytes();
   uint64_t share = (total / (uint64_t)std::max(1, count)) & ~(uint64_t)4095;
-  if (share < (16u << 20)) {
+  if (share < RAM_MIN_SHARE) {
     g_App.Log(L"RAM tester " + std::to_wstring(idx) + L": not enough free memory (" +
               FmtBytes(share) + L"), coverage incomplete");
     NoteCoverageGap(ErrorSource::Ram, L"not enough free memory");
@@ -385,11 +385,15 @@ int RamPoolTestersFor(int fastCores, int mixed, uint64_t bytes) {
 }
 
 void ConfigureRamPool(uint64_t bytes, int testers) {
+  const int wanted = std::max(1, testers);
+  const int count = bytes ? (int)std::clamp<uint64_t>(bytes / RAM_MIN_SHARE, 1, (uint64_t)wanted) : wanted;
   s_poolBytes = bytes;
-  s_poolTesters = std::max(1, testers);
+  s_poolTesters = count;
   if (bytes)
-    g_App.Log(L"RAM testers: " + std::to_wstring(std::max(1, testers)) + L" share " + FmtBytes(bytes) +
-              L" (fixed at the start of the run)");
+    g_App.Log(L"RAM testers: " + std::to_wstring(count) +
+              (count < wanted ? L" instead of " + std::to_wstring(wanted) + L" (at least " + FmtBytes(RAM_MIN_SHARE) + L" each)"
+                              : std::wstring()) +
+              L" share " + FmtBytes(bytes) + L" (fixed at the start of the run)");
 }
 
 int RamPoolTesters() { return s_poolTesters.load(); }

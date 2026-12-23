@@ -90,6 +90,7 @@ static void ChooseIoFolder(HWND h) {
     wchar_t dir[MAX_PATH] = {};
     if (SHGetPathFromIDListW(pidl, dir) && IsUsableIoDirectory(dir)) {
       SetIoDirectory(dir);
+      CleanIoFolderOnce();
       const bool restarted = ReleaseIoStream();
       g_App.Log(L"I/O folder set to " + std::wstring(dir) +
                 (restarted ? L" (storage tester restarts there)" : L" (applies when the storage tester starts)"));

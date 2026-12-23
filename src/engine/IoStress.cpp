@@ -116,6 +116,7 @@ struct IoStreamer::Impl {
   // Create phase: one chunk per call.
   void CreateStep() {
     if (!createBuf) {
+      MarkIoFile(path, true); // first: from here on it is no leftover
       if (!io->CreatePatternFile(path)) {
 #ifdef PLATFORM_WINDOWS
         const int64_t error = GetLastError();
@@ -633,6 +634,7 @@ struct IoStreamer::Impl {
       io->Close();
       if (fileExists) io->Delete(path);
     }
+    MarkIoFile(path, false);
     if (fileExists) {
 #ifndef PLATFORM_WINDOWS
       SetCrashCleanupFile(L"");
@@ -728,10 +730,10 @@ IoStreamer &GlobalIoStreamer() {
   return s;
 }
 
-bool ReleaseIoStream() {
+bool ReleaseIoStream(bool onlyDisabled) {
   std::lock_guard<std::mutex> lk(IoStreamMutex());
   IoStreamer &s = GlobalIoStreamer();
-  if (!s.Configured()) return false;
+  if (!s.Configured() || (onlyDisabled && !s.Stats().disabled)) return false;
   s.Shutdown(false);
   return true;
 }

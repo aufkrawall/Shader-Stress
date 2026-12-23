@@ -59,7 +59,7 @@ Windows ships one GUI executable plus a tiny `.com` launcher for the CLI path.
 | `--no-ram` | none | run commands | Never activates the RAM tester. |
 | `--no-io` | none | run commands | Never activates the storage tester (no temp file is written). |
 | `--no-decompress` | none | run commands | Assigns compute work where decompression workers would run (pure FP load). With `--mode storage`: raw pattern reads only, no compressed blocks. |
-| `--ram-mb` | `<MiB>` | run commands | RAM tester size (min 16; default 70% of available RAM, max 16 GiB; capped at 90% of available). |
+| `--ram-mb` | `<MiB>` | run commands | RAM tester size (min 16; default 70% of available RAM, max 16 GiB; capped at 90% of available). Each tester needs 16 MiB: a small size uses fewer of them, and with `--mode ram` the other threads stay idle. |
 | `--io-mb` | `<MiB>` | run commands | Storage tester file size (min 16, default 512). |
 | `--io-depth` | `<n>` | runs with I/O enabled | Maximum queued I/O requests (1–64, default 16). A synchronous backend uses one slot. |
 | `--io-readonly` | none | runs with I/O enabled | Skips rewrites after creating the storage test file. |
