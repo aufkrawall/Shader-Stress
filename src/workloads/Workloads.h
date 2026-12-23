@@ -85,6 +85,14 @@ struct KernelDiag {
 #define SYNTH_BLOCKS_GENERIC 300
 #endif
 
+// Built-in results (seed 42, VERIFY_COMPLEXITY) hold for these settings only.
+constexpr bool DEFAULT_SYNTH_KERNELS = SYNTH_BUF_KIB == 512 && SYNTH_ROUNDS == 1 && SYNTH_BLOCKS_SSE2 == 300 &&
+                                       SYNTH_BLOCKS_AVX2 == 300 && SYNTH_BLOCKS_AVX512 == 200;
+// Of instruction sets the development computer lacks: taken from the portable
+// build of the kernels, which every --self-test compares (SelfTestReference.cpp).
+constexpr uint64_t GOLDEN_AVX512 = 0xb96f7e7199cdefe8ull;
+constexpr uint64_t GOLDEN_NEON = 0xeb37bddcca0f5194ull;
+
 uint64_t SynthKernel128(uint64_t seed, int complexity, KernelDiag *diag);
 uint64_t SynthKernelAVX2(uint64_t seed, int complexity, KernelDiag *diag);
 uint64_t SynthKernelAVX512(uint64_t seed, int complexity, KernelDiag *diag);

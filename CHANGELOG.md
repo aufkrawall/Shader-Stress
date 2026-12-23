@@ -6,7 +6,7 @@ Target version: 3.6.0 (`VERSION`).
 
 ### Fixed
 
-- **Reference results were taken from the CPU under test.** The golden values were computed at program start, so a CPU that was already wrong at that moment set a wrong reference. They are now compared with built-in values (x64 SSE2, AVX2 and compiler sim); a difference counts as a CPU error.
+- **Reference results were taken from the CPU under test.** The golden values were computed at program start, so a CPU that was already wrong at that moment set a wrong reference. They are now compared with built-in values (x64 SSE2, AVX2, AVX-512, mixed SIMD and compiler sim; ARM64 NEON); a difference counts as a CPU error.
 - **Dynamic mode: RAM testers could block each other at the start of the RAM phase.** A thread that was already testing RAM kept its memory block although the new phase gave it another one, and the thread that should take over waited for the rest of that pass. Blocks now change hands within milliseconds.
 - **A healthy core could be blamed for another core's error.** When two cores disagreed, the second one repeated the job and blamed the first if it got its own result again. A core that is wrong in the same way every time therefore accused a good one. The two results now stay open until another run decides: a third core, or the first core failing to get its own result again.
 - **Jobs that never end but still react to a stop** (a corrupted amount of work) were not noticed. After two minutes in one job this now counts as a CPU error.

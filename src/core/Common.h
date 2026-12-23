@@ -662,8 +662,8 @@ extern GoldenValues g_Golden;
 // Returns the canonical StressConfig used for golden value computation and verification.
 StressConfig GetVerifyConfig();
 void InitGoldenValues();
-// Known golden value of a workload type in the default build, 0 = none (other
-// architectures, AVX-512, tuning builds): those rely on the start-up result.
+// Known golden value of a workload type in the default build, 0 = none (some
+// workloads on ARM64, tuning builds): those rely on the start-up result.
 uint64_t KnownGoldenValue(int type);
 // Golden-value input of a workload type (see SIM_GOLDEN_SEED).
 GoldenInput GoldenInputFor(int type);

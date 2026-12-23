@@ -127,9 +127,11 @@ void TestKnownGoldens(SelfCheckFn check) {
   bool ok = true;
   std::string detail;
   int known = 0;
-  for (int type : {(int)WL_SCALAR, (int)WL_AVX2, (int)WL_SCALAR_SIM, (int)WL_SIMD_MIX}) {
+  for (int type : {(int)WL_SCALAR, (int)WL_AVX2, (int)WL_AVX512, (int)WL_SCALAR_SIM, (int)WL_SIMD_MIX}) {
     const uint64_t want = KnownGoldenValue(type);
-    if (!want || ((type == WL_AVX2 || type == WL_SIMD_MIX) && !(g_Cpu.hasAVX2 && g_Cpu.hasFMA))) continue;
+    if (!want || ((type == WL_AVX2 || type == WL_SIMD_MIX) && !(g_Cpu.hasAVX2 && g_Cpu.hasFMA)) ||
+        (type == WL_AVX512 && !g_Cpu.hasAVX512F))
+      continue;
     const GoldenInput in = GoldenInputFor(type);
     const uint64_t got = RunComputeWorkload((WorkloadType)type, in.seed, in.complexity);
     ++known;

@@ -572,6 +572,9 @@ void RunFaultSelfTests(void (*check)(bool ok, const char *name, const std::strin
 // SelfTestHandoff.cpp: frame load with packets passed between cores.
 void RunHandoffSelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
 
+// SelfTestReference.cpp: synthetic kernels against a portable build of them.
+void RunReferenceSelfTests(void (*check)(bool ok, const char *name, const std::string &detail));
+
 int RunSelfTests() {
   g_pass = g_fail = 0;
   std::cout << "ShaderStress " << ToNarrow(APP_VERSION) << " self-test (" << ToNarrow(g_Cpu.brand)
@@ -595,6 +598,7 @@ int RunSelfTests() {
   RunWheaSelfTests(CheckFn);
   RunFaultSelfTests(CheckFn);
   RunHandoffSelfTests(CheckFn);
+  RunReferenceSelfTests(CheckFn);
   std::cout << "Self-test: " << g_pass << " passed, " << g_fail << " failed"
             << (g_fail == 0 ? " - ALL PASSED" : "") << '\n';
   return g_fail;

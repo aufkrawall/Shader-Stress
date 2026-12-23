@@ -400,15 +400,19 @@ GoldenInput GoldenInputFor(int type) {
 
 uint64_t KnownGoldenValue(int type) {
 #if (defined(__x86_64__) || defined(_M_X64)) && !defined(SIMV5_PROBE_PHASE)
-  constexpr bool defaultKernels = SYNTH_BUF_KIB == 512 && SYNTH_ROUNDS == 1 &&
-                                  SYNTH_BLOCKS_SSE2 == 300 && SYNTH_BLOCKS_AVX2 == 300;
+  constexpr bool defaultKernels = DEFAULT_SYNTH_KERNELS;
   switch (type) {
+#if !defined(PLATFORM_MACOS) // no AVX-512 kernel there
+  case WL_AVX512: return defaultKernels ? GOLDEN_AVX512 : 0;
+#endif
   case WL_SCALAR: return defaultKernels ? 0x93b76b8c19837de7ull : 0;
   case WL_AVX2: return defaultKernels ? 0x658323a86c4d6bbdull : 0;
   case WL_SIMD_MIX: return defaultKernels && SIMD_MIX_BLOCKS == 300 ? 0x5f3469d03e9ec0d7ull : 0;
   case WL_SCALAR_SIM: return REALISTIC_V5_ACTIVE ? 0xe560917093a72630ull : 0;
   default: return 0;
   }
+#elif defined(__aarch64__) || defined(_M_ARM64)
+  return type == WL_SCALAR && DEFAULT_SYNTH_KERNELS ? GOLDEN_NEON : 0;
 #else
   (void)type;
   return 0;
