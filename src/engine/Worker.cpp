@@ -173,6 +173,7 @@ namespace {
 // every worker, as on an unstable system: the first report must stay complete.
 void InjectTestFault(uint64_t &result) {
   static std::atomic<bool> done{false};
+  if (g_RunOpts.testFault == TestFault::NoEventLog) return; // not a fault of a job (WheaMonitor.cpp)
   if (done.exchange(true) && g_RunOpts.testFault != TestFault::Crash) return;
   g_App.Log(L"Test fault injected (--test-fault)");
   switch (g_RunOpts.testFault) {
@@ -183,6 +184,7 @@ void InjectTestFault(uint64_t &result) {
     while (!StopRequested()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
     break;
   case TestFault::WrongResult: result ^= 1; break;
+  case TestFault::NoEventLog:
   case TestFault::None: break;
   }
 }

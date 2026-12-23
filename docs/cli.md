@@ -55,7 +55,7 @@ Windows ships one GUI executable plus a tiny `.com` launcher for the CLI path.
 | `--decomp-core` | `<n>` | `--mode decompress` | Runs one decoder on physical core rank N (1-based, in the topology's worker order). |
 | `--decomp-seed` | `<n>` | `--mode decompress` | First corpus seed as an unsigned decimal integer. Use the corpus seed from the error log to replay the same data. |
 | `--stop-on-error` | none | run commands | Ends the run at the first error (exit 5). The results show when and during which load it was found. If two cores disagree, the run goes on for up to 3 seconds until other runs of the job name the faulty one. |
-| `--stop-on-whea` | none | run commands, Windows | Ends the run (exit 5) when Windows reports a CPU or memory error, corrected or not. PCIe errors do not count. |
+| `--stop-on-whea` | none | run commands, Windows | Ends the run (exit 5) when Windows reports a CPU or memory error, corrected or not. PCIe errors do not count. If the event log cannot be read, the run does not start (exit 3). |
 | `--no-ram` | none | run commands | Never activates the RAM tester. |
 | `--no-io` | none | run commands | Never activates the storage tester (no temp file is written). |
 | `--no-decompress` | none | run commands | Assigns compute work where decompression workers would run (pure FP load). With `--mode storage`: raw pattern reads only, no compressed blocks. |

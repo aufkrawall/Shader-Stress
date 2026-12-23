@@ -83,7 +83,7 @@ void RunWheaSelfTests(SelfCheckFn check) {
     e.detail = std::to_wstring(i);
     lines += !log.Add(e).empty();
   }
-  Check(lines == 4 + (int)WheaLog::kMaxDistinct - 1 && log.Corrected() == 1000 && log.Uncorrected() == 100 &&
+  Check(lines == 4 + (int)WheaLog::kMaxDistinct && log.Corrected() == 1000 && log.Uncorrected() == 100 &&
             first.find(L"corrected CPU error (event 19, ApicId 0x6") != std::wstring::npos &&
             first.find(L"times") == std::wstring::npos && last.find(L"1000 times") != std::wstring::npos,
         "whea: every event is counted, repeats are logged at 1, 10, 100...", std::to_string(lines) + " lines");
@@ -102,6 +102,23 @@ void RunWheaSelfTests(SelfCheckFn check) {
             summary.find(L"uncorrected CPU error (event 18") != std::wstring::npos &&
             FormatWheaSummary({}).empty(),
         "whea: unfinished-run summary puts uncorrected errors ahead of corrected ones", ToNarrow(summary));
+  // Regression: corrected errors differ in their address. After 32 of them a fatal
+  // error was counted but not named, neither here nor in the log of a run.
+  std::vector<WheaEvent> flood(40, cpu);
+  for (size_t i = 0; i < flood.size(); ++i) flood[i].detail += L", MciAddr " + std::to_wstring(i);
+  WheaLog live;
+  for (const WheaEvent &e : flood) live.Add(e);
+  flood.push_back(pcieUncorr);
+  flood.push_back(cpuNoBank); // the last one caused the restart
+  const std::wstring full = FormatWheaSummary(flood, false, true);
+  Check(full.find(L"logged 2 uncorrected and at least 40 corrected hardware errors: uncorrected CPU error (event 18") !=
+                std::wstring::npos &&
+            full.find(L"; uncorrected PCIe error (event 17") != std::wstring::npos &&
+            live.Add(cpuNoBank).find(L"uncorrected CPU error (event 18") != std::wstring::npos,
+        "whea: a flood of different corrected errors does not hide a fatal one", ToNarrow(full));
+  Check(WheaQuery(0, WheaLevels::Uncorrected).find(L"and (Level=1 or Level=2)]]") != std::wstring::npos &&
+            WheaQuery(0, WheaLevels::Corrected).find(L"and (Level=3)]]") != std::wstring::npos,
+        "whea: a past run's uncorrected errors are read on their own", ToNarrow(WheaQuery(0, WheaLevels::Uncorrected)));
 
 #ifdef PLATFORM_WINDOWS
   // The real path from the subscription to the XML, with events every Windows
@@ -116,6 +133,16 @@ void RunWheaSelfTests(SelfCheckFn check) {
   } else {
     Check(!reader.Problem().empty(), "whea: an unreadable event log is reported", ToNarrow(reader.Problem()));
   }
+  for (const WheaLevels levels : {WheaLevels::Uncorrected, WheaLevels::Corrected})
+    Check(!reader.Available() || EventLogReader(L"System", WheaQuery(1, levels).c_str(), true).Available(),
+          "whea: Windows accepts the query for one kind of error");
+  // Regression: --stop-on-whea ran without a word when the log cannot be read.
+  const TestFault savedFault = g_RunOpts.testFault;
+  g_RunOpts.testFault = TestFault::NoEventLog;
+  const std::wstring problem = WheaProblem();
+  g_RunOpts.testFault = savedFault;
+  Check(!problem.empty() && WheaProblem().empty() == reader.Available(),
+        "whea: a run can tell beforehand that hardware errors cannot be watched", ToNarrow(problem));
   // The query for a past run, on the real log: accepted, and its time limit works
   // (checked with all events; there are usually no hardware errors).
   EventLogReader past(L"System", WheaQuery(1).c_str(), true);

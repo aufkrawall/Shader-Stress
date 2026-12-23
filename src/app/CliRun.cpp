@@ -446,6 +446,16 @@ static void PrintFinalResults(const CliOptions &options) {
 static int RunStressCommand(const CliOptions &options, const CliEnvironment &environment) {
   InitializeRuntime(options.quiet);
   ApplyRunOptions(options);
+  if (options.run.stopOnWhea) {
+    // Before the run: it could last all night without ever watching anything.
+    if (const std::wstring why = WheaProblem(); !why.empty()) {
+      g_App.Log(L"--stop-on-whea: hardware error log not available (" + why + L"), run not started");
+      std::cerr << "Error: --stop-on-whea cannot read the hardware errors in the Windows event log ("
+                << ToNarrow(why) << ").\n";
+      CleanupWorkers();
+      return (int)CliExitCode::EnvironmentError;
+    }
+  }
   if (options.powerWindowSeconds) {
     g_App.Log(L"Power measurement: benchmark job mix, compute workers only, no decompression/RAM/I/O; "
               L"limit " + std::to_wstring(options.powerWindowSeconds) + L" s; no benchmark score/hash.");

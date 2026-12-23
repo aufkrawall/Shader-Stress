@@ -52,6 +52,16 @@ const wchar_t *KindName(WheaKind k) {
   return L"hardware";
 }
 
+// "corrected CPU error (event 19, ApicId 0x3, MCABank 5)"
+std::wstring EventText(const WheaEvent &e) {
+  return std::wstring(e.corrected ? L"corrected " : L"uncorrected ") + KindName(e.kind) + L" error (event " +
+         std::to_wstring(e.id) + (e.detail.empty() ? std::wstring() : L", " + e.detail) + L")";
+}
+
+const wchar_t *Channel() {
+  return g_RunOpts.testFault == TestFault::NoEventLog ? L"ShaderStress-NoSuchLog" : L"System";
+}
+
 std::mutex s_mtx; // guards s_log (watchdog writes, GUI / CLI read)
 WheaLog s_log;
 std::unique_ptr<EventLogReader> s_reader; // watchdog thread only
@@ -113,62 +123,69 @@ void NameWheaCpu(WheaEvent &e) {
   }
 }
 
-std::wstring WheaQuery(uint64_t sinceEpochSec) {
+std::wstring WheaQuery(uint64_t sinceEpochSec, WheaLevels levels) {
   std::wstring time;
   if (sinceEpochSec) {
     const time_t t = (time_t)sinceEpochSec;
     std::tm utc{};
 #ifdef PLATFORM_WINDOWS
-    if (gmtime_s(&utc, &t) != 0) return WheaQuery(0);
+    if (gmtime_s(&utc, &t) != 0) return WheaQuery(0, levels);
 #else
-    if (!gmtime_r(&t, &utc)) return WheaQuery(0);
+    if (!gmtime_r(&t, &utc)) return WheaQuery(0, levels);
 #endif
     char text[40];
     strftime(text, sizeof(text), "%Y-%m-%dT%H:%M:%S.000Z", &utc);
     time = L" and TimeCreated[@SystemTime>='" + ToWide(text) + L"']";
   }
-  return L"*[System[Provider[@Name='Microsoft-Windows-WHEA-Logger'] and (Level=1 or Level=2 or Level=3)" + time + L"]]";
+  const wchar_t *const level = levels == WheaLevels::All           ? L"(Level=1 or Level=2 or Level=3)"
+                               : levels == WheaLevels::Uncorrected ? L"(Level=1 or Level=2)"
+                                                                   : L"(Level=3)";
+  return std::wstring(L"*[System[Provider[@Name='Microsoft-Windows-WHEA-Logger'] and ") + level + time + L"]]";
 }
 
-std::wstring FormatWheaSummary(const std::vector<WheaEvent> &events) {
-  WheaLog log;
-  std::vector<std::wstring> uncorr, corr;
-  for (const WheaEvent &e : events) {
-    const std::wstring line = log.Add(e);
-    if (line.empty()) continue;
-    const size_t at = line.find(L"reported a ");
-    if (at == std::wstring::npos) continue;
-    const std::wstring desc = line.substr(at + 11);
-    auto &bucket = e.corrected ? corr : uncorr;
-    if (bucket.size() < 2) bucket.push_back(desc);
-  }
-  std::vector<std::wstring> lines;
-  for (const auto &s : uncorr)
-    if (lines.size() < 2) lines.push_back(s);
-  for (const auto &s : corr)
-    if (lines.size() < 2) lines.push_back(s);
-  if (lines.empty()) return {};
-  std::wstring text = L"Since that run started, Windows logged " + std::to_wstring(log.Uncorrected()) +
-                      L" uncorrected and " + std::to_wstring(log.Corrected()) + L" corrected hardware errors: ";
-  for (size_t i = 0; i < lines.size(); ++i) text += (i ? L"; " : L"") + lines[i];
+std::wstring FormatWheaSummary(const std::vector<WheaEvent> &events, bool moreUncorrected, bool moreCorrected) {
+  if (events.empty()) return {};
+  size_t uncorrected = 0;
+  std::vector<std::wstring> named;
+  auto name = [&](const WheaEvent &e) {
+    const std::wstring text = EventText(e);
+    if (named.size() < 2 && std::find(named.begin(), named.end(), text) == named.end()) named.push_back(text);
+  };
+  // A fatal error is logged last, after the restart it caused.
+  for (size_t i = events.size(); i-- > 0;)
+    if (!events[i].corrected) ++uncorrected, name(events[i]);
+  for (const WheaEvent &e : events)
+    if (e.corrected) name(e);
+  auto count = [](size_t n, bool more) { return (more ? L"at least " : L"") + std::to_wstring(n); };
+  std::wstring text = L"Since that run started, Windows logged " + count(uncorrected, moreUncorrected) +
+                      L" uncorrected and " + count(events.size() - uncorrected, moreCorrected) +
+                      L" corrected hardware errors: ";
+  for (size_t i = 0; i < named.size(); ++i) text += (i ? L"; " : L"") + named[i];
   return text + L".";
 }
 
 std::wstring DescribeWheaSince(uint64_t sinceEpochSec) {
 #ifdef PLATFORM_WINDOWS
-  EventLogReader reader(L"System", WheaQuery(sinceEpochSec).c_str(), true);
   std::vector<WheaEvent> parsed;
-  for (int batch = 0; batch < 16; ++batch) {
-    const std::vector<std::wstring> events = reader.Poll();
-    for (const std::wstring &xml : events) {
-      WheaEvent e;
-      if (!ParseWheaEvent(xml, e)) continue;
-      NameWheaCpu(e);
-      parsed.push_back(std::move(e));
+  // Each kind on its own: a flood of corrected errors must not use up the limit
+  // before the fatal one is reached. True when there are more than the limit.
+  auto read = [&](WheaLevels levels, int batches) {
+    EventLogReader reader(L"System", WheaQuery(sinceEpochSec, levels).c_str(), true);
+    for (int batch = 0; batch < batches; ++batch) {
+      const std::vector<std::wstring> events = reader.Poll(64);
+      for (const std::wstring &xml : events) {
+        WheaEvent e;
+        if (!ParseWheaEvent(xml, e)) continue;
+        NameWheaCpu(e);
+        parsed.push_back(std::move(e));
+      }
+      if (events.size() < 64) return false;
     }
-    if (events.size() < 64) break;
-  }
-  return FormatWheaSummary(parsed);
+    return !reader.Poll(1).empty();
+  };
+  const bool moreUncorrected = read(WheaLevels::Uncorrected, 256);
+  const bool moreCorrected = read(WheaLevels::Corrected, 16);
+  return FormatWheaSummary(parsed, moreUncorrected, moreCorrected);
 #else
   (void)sinceEpochSec;
   return {};
@@ -178,13 +195,12 @@ std::wstring DescribeWheaSince(uint64_t sinceEpochSec) {
 std::wstring WheaLog::Add(const WheaEvent &e) {
   ++(e.corrected ? corrected_ : uncorrected_);
   cpuOrMemory_ += e.kind == WheaKind::Cpu || e.kind == WheaKind::Memory;
-  const std::wstring what = std::wstring(e.corrected ? L"corrected " : L"uncorrected ") + KindName(e.kind) +
-                            L" error (event " + std::to_wstring(e.id) +
-                            (e.detail.empty() ? std::wstring() : L", " + e.detail) + L")";
-  auto it = seen_.find(what);
-  if (it == seen_.end()) {
-    if (seen_.size() >= kMaxDistinct) return {};
-    it = seen_.emplace(what, 0).first;
+  const std::wstring what = EventText(e);
+  auto &seen = seen_[!e.corrected];
+  auto it = seen.find(what);
+  if (it == seen.end()) {
+    if (seen.size() >= kMaxDistinct) return {};
+    it = seen.emplace(what, 0).first;
   }
   const uint64_t n = ++it->second;
   uint64_t p = 1;
@@ -279,9 +295,14 @@ std::vector<std::wstring> EventLogReader::Poll(size_t) { return {}; }
 
 std::wstring EventLogReader::Problem() const { return impl_->problem; }
 
+std::wstring WheaProblem() {
+  const EventLogReader probe(Channel(), WheaQuery(0).c_str(), false);
+  return probe.Available() ? std::wstring() : probe.Problem();
+}
+
 void StartWheaMonitor() {
 #ifdef PLATFORM_WINDOWS
-  s_reader = std::make_unique<EventLogReader>(L"System", WheaQuery(0).c_str(), false);
+  s_reader = std::make_unique<EventLogReader>(Channel(), WheaQuery(0).c_str(), false);
   g_App.Log(s_reader->Available() ? std::wstring(L"WHEA: watching the Windows log for hardware errors")
                                   : L"WHEA: not available (" + s_reader->Problem() + L")");
 #endif

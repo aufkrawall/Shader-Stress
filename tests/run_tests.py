@@ -980,6 +980,16 @@ def test_smoke_untested_storage(b):
           "a storage test that cannot work is named in the results -> exit 3", f"exit {ret}: " + out + err)
 
 
+def test_smoke_whea_log_missing(b):
+    """--stop-on-whea used to run to the end although it could not watch anything."""
+    if not IS_WINDOWS:
+        return
+    ret, out, err = run(b, ["--mode", "steady", "--duration", "2", "--no-ram", "--no-io", "--isa", "scalar",
+                            "--stop-on-whea", "--test-fault", "nolog"] + LIGHT)
+    check(ret == 3 and "cannot read the hardware errors" in err and "Final Results" not in out,
+          "--stop-on-whea without a readable event log does not start -> exit 3", f"exit {ret}: " + out + err)
+
+
 def _interrupt(b, args, marker):
     """Starts a run, sends Ctrl+C (Windows: Ctrl+Break, handled alike) once the run
     record holds `marker`, returns the exit code and the output written by then."""
@@ -1446,6 +1456,7 @@ STRESS_TESTS = [
     test_smoke_isolated_ram_compile,
     test_repro_on_cpu,
     test_smoke_untested_storage,
+    test_smoke_whea_log_missing,
     test_smoke_interrupted,
     test_smoke_dynamic,
     test_smoke_frames,

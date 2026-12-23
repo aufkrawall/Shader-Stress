@@ -355,8 +355,8 @@ extern bool g_ForceNoAVX2;
 
 // Faults injected once into a run by the regression tests: the first compute
 // worker crashes, never returns from a job (without or with stop checks), or
-// computes one wrong result.
-enum class TestFault { None, Crash, Hang, Endless, WrongResult };
+// computes one wrong result. NoEventLog: the hardware error log cannot be read.
+enum class TestFault { None, Crash, Hang, Endless, WrongResult, NoEventLog };
 
 // Options that shape a stress run (CLI flags; GUI uses defaults).
 struct RunOptions {

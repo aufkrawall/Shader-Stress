@@ -22,29 +22,33 @@ bool ParseWheaEvent(const std::wstring &xml, WheaEvent &out);
 
 // Adds the logical CPU behind the event's APIC ID to `detail`.
 void NameWheaCpu(WheaEvent &e);
-// Query for the warnings and errors of the hardware error log since
+enum class WheaLevels { All, Uncorrected, Corrected };
+// Query for the warnings (corrected) and errors of the hardware error log since
 // `sinceEpochSec` (0 = all). Pure (unit tested).
-std::wstring WheaQuery(uint64_t sinceEpochSec);
+std::wstring WheaQuery(uint64_t sinceEpochSec, WheaLevels levels = WheaLevels::All);
 // What that log holds since then in one sentence, empty when nothing. A fatal
 // CPU error is only written after the restart it caused.
 std::wstring DescribeWheaSince(uint64_t sinceEpochSec);
-// Formats a sequence of parsed WHEA events into one summary sentence,
-// prioritizing uncorrected errors ahead of corrected ones. Pure (unit tested).
-std::wstring FormatWheaSummary(const std::vector<WheaEvent> &events);
+// Formats parsed WHEA events (oldest first) into one summary sentence: names two
+// different ones, the newest uncorrected errors before corrected ones. `more...`:
+// not all of that kind were read. Pure (unit tested).
+std::wstring FormatWheaSummary(const std::vector<WheaEvent> &events, bool moreUncorrected = false,
+                               bool moreCorrected = false);
 
 // Counts events and decides which are worth a log line.
 class WheaLog {
 public:
   static constexpr size_t kMaxDistinct = 32;
   // Log line for `e`, or empty: an identical event is logged at its 1st, 10th,
-  // 100th... occurrence, and at most kMaxDistinct different ones are listed.
+  // 100th... occurrence, and at most kMaxDistinct different ones are listed,
+  // corrected and uncorrected ones apart.
   std::wstring Add(const WheaEvent &e);
   uint64_t Corrected() const { return corrected_; }
   uint64_t Uncorrected() const { return uncorrected_; }
   uint64_t CpuOrMemory() const { return cpuOrMemory_; }
 
 private:
-  std::map<std::wstring, uint64_t> seen_;
+  std::map<std::wstring, uint64_t> seen_[2]; // corrected, uncorrected
   uint64_t corrected_ = 0, uncorrected_ = 0, cpuOrMemory_ = 0;
 };
 
@@ -66,6 +70,8 @@ private:
   std::unique_ptr<Impl> impl_;
 };
 
+// Why hardware errors cannot be watched on this computer, empty when they can.
+std::wstring WheaProblem();
 // The process-wide monitor, driven by the watchdog thread.
 void StartWheaMonitor();
 void PollWheaMonitor();
